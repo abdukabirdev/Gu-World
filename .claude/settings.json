@@ -1,0 +1,7 @@
+{
+  "enabledPlugins": {
+    "unity@unity-agent-plugin": true,
+    "unity@awesome-gamedev-agent-skills": true,
+    "disciplines@awesome-gamedev-agent-skills": true
+  }
+}
