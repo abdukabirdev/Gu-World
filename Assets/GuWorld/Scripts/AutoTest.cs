@@ -100,6 +100,9 @@ namespace GuWorld
                     yield return null;
                 }
 
+                // Patrols, bandits and wolves now meet the hero on the tour: dead, the rest of it measured the «Вы пали» page.
+                Game.Session.Godmode = true;
+
                 if (AutoTour.File_ != null)
                 {
                     yield return AutoTour.Run(game, AutoTour.File_, folder, Time.realtimeSinceStartup - began);
@@ -130,14 +133,17 @@ namespace GuWorld
                 foreach (var (name, at) in places)
                 {
                     n++;
+                    // Loaded first and settled, as in the big world below: measured 20 frames after the teleport, the
+                    // valley's places counted the streaming's hitches (6–10 fps on 2026-11-22, against 44–59 far off).
+                    Streamer.Instance?.LoadNow(at);
                     Game.Hero.Teleport(Game.Ground(at) + Vector3.up * 0.2f);
                     Game.Rig.Follow(Game.Hero, 0);
-                    yield return Frames(20);
-                    var start = Time.realtimeSinceStartup;
-                    yield return Frames(90);
-                    var fps = 90 / (Time.realtimeSinceStartup - start);
+                    yield return Settle();
+                    yield return Measure(90);
                     Shot(level, n, name);
-                    Note(string.Format("q{0} {1,-18} at ({2:0},{3:0},{4:0}) fps {5:0.0}", level, name, at.x, at.y, at.z, fps));
+                    Note(string.Format("q{0} {1,-18} at ({2:0},{3:0},{4:0}) {5}", level, name, at.x, at.y, at.z, measured));
+                    Strays(level, name);
+                    Census(level, name);
                     yield return Frames(2);
                 }
 
@@ -177,12 +183,12 @@ namespace GuWorld
                         Streamer.Instance?.LoadNow(at);
                         Game.Hero.Teleport(Game.Ground(at) + Vector3.up * 0.2f);
                         Game.Rig.Follow(Game.Hero, 0);
-                        yield return Frames(40);
-                        var start = Time.realtimeSinceStartup;
-                        yield return Frames(90);
-                        var fps = 90 / (Time.realtimeSinceStartup - start);
+                        yield return Settle();
+                        yield return Measure(90);
                         Shot(level, n, name);
-                        Note(string.Format("q{0} {1,-18} at ({2:0},{3:0}) fps {4:0.0}", level, name, at.x, at.z, fps));
+                        Note(string.Format("q{0} {1,-18} at ({2:0},{3:0}) {4}", level, name, at.x, at.z, measured));
+                        Strays(level, name);
+                        Census(level, name);
 
                         // The town and its people counted while standing in it (ROADMAP 13: the old log counted them at
                         // the end of the tour, far off at the marsh — «0 raised, 0 drawn far», «0 townsfolk shown»).
@@ -198,6 +204,23 @@ namespace GuWorld
                                 Note("q" + level + " in town: " + folk.Count());
                             }
                         }
+                    }
+
+                    // The valley again, warmed up: the first stops are measured while the town's far cells are still
+                    // being merged (a cell a frame) and the woods' grounds worked out.
+                    foreach (var (name, at) in new[] { ("village", new Vector3(0, 0, -16)), ("grove", At("grove")), ("border_stone", At("border_stone")) })
+                    {
+                        n++;
+                        Streamer.Instance?.LoadNow(at);
+                        Game.Hero.Teleport(Game.Ground(at) + Vector3.up * 0.2f);
+                        Game.Rig.Follow(Game.Hero, 0);
+                        yield return Settle();
+                        yield return new WaitForSecondsRealtime(4);
+                        yield return Measure(90);
+                        Shot(level, n, name + "_again");
+                        Note(string.Format("q{0} {1,-18} again {2}", level, name, measured));
+                        Strays(level, name + " again");
+                        Census(level, name + " again");
                     }
 
                     foreach (var town in Engine.FindAll<Town>())
@@ -297,6 +320,177 @@ namespace GuWorld
             {
                 yield return null;
             }
+        }
+
+        /// <summary>After a teleport: 40 frames and at least a second and a half, so what streams in has come.</summary>
+        static IEnumerator Settle()
+        {
+            var until = Time.realtimeSinceStartup + 1.5f;
+            yield return Frames(40);
+
+            while (Time.realtimeSinceStartup < until)
+            {
+                yield return null;
+            }
+        }
+
+        static string measured;
+
+        /// <summary>
+        /// `count` frames into `measured`: the average fps, the median frame's fps, the worst frame; the median main
+        /// thread and GPU times (which of the two holds the frame back) and the process's memory.
+        /// </summary>
+        static IEnumerator Measure(int count)
+        {
+            var times = new float[count];
+            var cpu = new List<double>();
+            var gpu = new List<double>();
+            var timing = new FrameTiming[1];
+            var start = Time.realtimeSinceStartup;
+            var last = start;
+
+            for (var i = 0; i < count; i++)
+            {
+                yield return null;
+                var now = Time.realtimeSinceStartup;
+                times[i] = now - last;
+                last = now;
+                FrameTimingManager.CaptureFrameTimings();
+
+                if (FrameTimingManager.GetLatestTimings(1, timing) > 0)
+                {
+                    cpu.Add(timing[0].cpuMainThreadFrameTime);
+                    gpu.Add(timing[0].gpuFrameTime);
+                }
+            }
+
+            var total = last - start;
+            Array.Sort(times);
+            cpu.Sort();
+            gpu.Sort();
+            // Unity's own reserve (the process's working set reads 0 in the player).
+            var memory = UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() / (1024 * 1024);
+            measured = string.Format("fps {0:0.0} median {1:0.0} worst {2:0} ms · main {3:0.0} ms gpu {4:0.0} ms · {5} MB",
+                count / total, 1 / times[count / 2], times[count - 1] * 1000,
+                cpu.Count > 0 ? cpu[cpu.Count / 2] : -1, gpu.Count > 0 ? gpu[gpu.Count / 2] : -1, memory);
+        }
+
+        /// <summary>
+        /// Meshes near the hero with a triangle longer than 120 m on an edge: on 2026-11-22 flat sand-coloured slivers
+        /// cut across the sky at the border stone and the market. Each is noted with its path, so it can be found.
+        /// </summary>
+        static void Strays(int level, string place)
+        {
+            var hero = Game.Hero.transform.position;
+
+            foreach (var filter in Engine.FindAll<MeshFilter>())
+            {
+                var mesh = filter.sharedMesh;
+                var renderer = filter.GetComponent<Renderer>();
+
+                // The sky and the far land are long on purpose (the far land is cut away round the hero by its shader).
+                if (mesh == null || !mesh.isReadable || renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy ||
+                    mesh.name == "Far land" || mesh.name == "Sky")
+                {
+                    continue;
+                }
+
+                if ((renderer.bounds.ClosestPoint(hero) - hero).sqrMagnitude > 400f * 400f)
+                {
+                    continue;
+                }
+
+                var vertices = mesh.vertices;
+                var triangles = mesh.triangles;
+                var scale = filter.transform.lossyScale;
+                var most = Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
+                var longest = 0f;
+
+                for (var i = 0; i + 2 < triangles.Length; i += 3)
+                {
+                    Vector3 a = vertices[triangles[i]], b = vertices[triangles[i + 1]], c = vertices[triangles[i + 2]];
+                    longest = Mathf.Max(longest, (a - b).sqrMagnitude, (b - c).sqrMagnitude, (c - a).sqrMagnitude);
+                }
+
+                longest = Mathf.Sqrt(longest) * most;
+
+                if (longest > 120f || float.IsNaN(longest))
+                {
+                    var path = filter.name;
+
+                    for (var up = filter.transform.parent; up != null; up = up.parent)
+                    {
+                        path = up.name + "/" + path;
+                    }
+
+                    Note(string.Format("q{0} {1}: long triangle {2:0} m in {3} (mesh {4}, {5} verts, bounds {6:0}×{7:0}×{8:0})", level, place, longest, path,
+                        mesh.name, vertices.Length, renderer.bounds.size.x, renderer.bounds.size.y, renderer.bounds.size.z));
+                }
+            }
+        }
+
+        /// <summary>
+        /// What stands about at a place (2026-11-22: the border stone took 70–105 ms of the main thread in the build at
+        /// the end of a tour but 34 ms in the editor fresh — something gathers): living beasts and fighters, people,
+        /// renderers, lights, particles; and what is held in memory, by kind. (The render counters read 0 in a release player.)
+        /// </summary>
+        static void Census(int level, string place)
+        {
+            var enemies = Engine.FindAll<Enemy>();
+            var awake = 0;
+            var hero = Game.Hero.transform.position;
+
+            foreach (var enemy in enemies)
+            {
+                if ((enemy.transform.position - hero).sqrMagnitude < 120 * 120)
+                {
+                    awake++;
+                }
+            }
+
+            var particles = 0;
+
+            foreach (var system in Engine.FindAll<ParticleSystem>())
+            {
+                if (system.isPlaying)
+                {
+                    particles++;
+                }
+            }
+
+            Note(string.Format("q{0} {1}: {2} enemies ({3} within 120 m), {4} npcs, {5} renderers, {6} lights, {7} particle systems playing, {8} colliders",
+                level, place, enemies.Length, awake, Engine.FindAll<Npc>().Length, Engine.FindAll<Renderer>().Length, Engine.FindAll<Light>().Length, particles,
+                Engine.FindAll<Collider>().Length));
+
+            // What is held in memory, by kind (2026-11-22: the process grew ~400 MB every 30 s of the tour, 1.5 → 6.9 GB).
+            long meshVertices = 0;
+            var meshes = Resources.FindObjectsOfTypeAll<Mesh>();
+
+            foreach (var mesh in meshes)
+            {
+                meshVertices += mesh.vertexCount;
+            }
+
+            long texels = 0;
+            var textures = Resources.FindObjectsOfTypeAll<Texture2D>();
+
+            foreach (var texture in textures)
+            {
+                texels += (long)texture.width * texture.height;
+            }
+
+            var renderTextures = Resources.FindObjectsOfTypeAll<RenderTexture>();
+            long rtTexels = 0;
+
+            foreach (var texture in renderTextures)
+            {
+                rtTexels += (long)texture.width * texture.height;
+            }
+
+            Note(string.Format("q{0} {1}: held {2} meshes ({3}k vertices), {4} textures ({5} Mpx), {6} render textures ({7} Mpx), {8} materials, {9} game objects, {10} terrain data, managed {11} MB",
+                level, place, meshes.Length, meshVertices / 1000, textures.Length, texels / 1000000, renderTextures.Length, rtTexels / 1000000,
+                Resources.FindObjectsOfTypeAll<Material>().Length, Resources.FindObjectsOfTypeAll<GameObject>().Length,
+                Resources.FindObjectsOfTypeAll<TerrainData>().Length, GC.GetTotalMemory(false) / (1024 * 1024)));
         }
 
         static void Shot(int level, int n, string name) =>

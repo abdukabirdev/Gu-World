@@ -40,6 +40,25 @@ namespace GuWorld.World
         readonly Dictionary<Material, Material> instanced = new Dictionary<Material, Material>();
         readonly Matrix4x4[] chunk = new Matrix4x4[1023];
 
+        /// <summary>
+        /// A far cell merged: its houses' far meshes made into one mesh per material, under one holder that is shown
+        /// while the cell is drawn from afar. Almost every house and piece of wall is a model of its own, so the
+        /// instanced batches drew one house a call: 2782 calls a frame in Gu Yue, 6–14 fps in the valley (2026-11-22).
+        /// </summary>
+        class Merged
+        {
+            public GameObject Holder;
+            public readonly List<MeshRenderer> Renderers = new List<MeshRenderer>();
+            /// <summary>Parts whose meshes cannot be read (an artist's model): still drawn in batches.</summary>
+            public readonly List<(Batch batch, Matrix4x4 matrix)> Rest = new List<(Batch, Matrix4x4)>();
+            public int Vertices;
+        }
+
+        readonly Dictionary<long, Merged> merged = new Dictionary<long, Merged>();
+        readonly Queue<long> toMerge = new Queue<long>();
+        readonly HashSet<long> mergeQueued = new HashSet<long>();
+        readonly HashSet<long> farNow = new HashSet<long>();
+
         static long Key(int x, int z) => ((long)x << 32) ^ (uint)z;
 
         public static Town Make(Transform parent, SettlementPlan plan)
@@ -92,6 +111,20 @@ namespace GuWorld.World
                 {
                     raised[cell].Add(made);
                     Windows(made, building);
+                }
+            }
+
+            // A far cell merged a frame; the batches stop drawing it at the next look round (soon, not in a second).
+            while (toMerge.Count > 0)
+            {
+                var key = toMerge.Dequeue();
+                mergeQueued.Remove(key);
+
+                if (farNow.Contains(key) && !merged.ContainsKey(key))
+                {
+                    Merge(key);
+                    wait = Mathf.Min(wait, 0.25f);
+                    break;
                 }
             }
 
@@ -164,6 +197,7 @@ namespace GuWorld.World
             }
 
             var nearNow = new HashSet<long>();
+            farNow.Clear();
 
             for (var dz = -reach; dz <= reach; dz++)
             {
@@ -208,6 +242,23 @@ namespace GuWorld.World
                         }
                     }
 
+                    farNow.Add(key);
+
+                    if (merged.TryGetValue(key, out var done))
+                    {
+                        foreach (var (batch, matrix) in done.Rest)
+                        {
+                            batch.Matrices.Add(matrix);
+                        }
+
+                        continue;
+                    }
+
+                    if (mergeQueued.Add(key))
+                    {
+                        toMerge.Enqueue(key);
+                    }
+
                     foreach (var building in buildings)
                     {
                         var foot = Foot(building);
@@ -218,6 +269,24 @@ namespace GuWorld.World
                             part.Matrices.Add(matrix * part.Local);
                         }
                     }
+                }
+            }
+
+            // The merged cells shown while far (and casting shadows as the picture level now says).
+            var shadows = Quality.Level >= 2 ? ShadowCastingMode.On : ShadowCastingMode.Off;
+
+            foreach (var pair in merged)
+            {
+                var show = farNow.Contains(pair.Key);
+
+                if (pair.Value.Holder.activeSelf != show)
+                {
+                    pair.Value.Holder.SetActive(show);
+                }
+
+                foreach (var renderer in pair.Value.Renderers)
+                {
+                    renderer.shadowCastingMode = shadows;
                 }
             }
 
@@ -274,6 +343,61 @@ namespace GuWorld.World
                     }
                 }
             }
+        }
+
+        /// <summary>Merges a cell's far meshes, one mesh per material, in the world's frame (the holder stands at the origin).</summary>
+        void Merge(long key)
+        {
+            var cell = new Merged();
+            var byMaterial = new Dictionary<Material, List<CombineInstance>>();
+
+            foreach (var building in cells[key])
+            {
+                var matrix = Matrix4x4.TRS(Foot(building), Quaternion.Euler(0, building.Yaw, 0), Vector3.one * building.Scale);
+
+                foreach (var part in Parts(building.Model))
+                {
+                    if (part.Mesh == null || part.Material == null)
+                    {
+                        continue;
+                    }
+
+                    if (!part.Mesh.isReadable)
+                    {
+                        cell.Rest.Add((part, matrix * part.Local));
+                        continue;
+                    }
+
+                    if (!byMaterial.TryGetValue(part.Material, out var list))
+                    {
+                        byMaterial[part.Material] = list = new List<CombineInstance>();
+                    }
+
+                    list.Add(new CombineInstance { mesh = part.Mesh, subMeshIndex = part.Submesh, transform = matrix * part.Local });
+                }
+            }
+
+            cell.Holder = new GameObject("Far cell " + (int)(key >> 32) + "," + (int)(uint)key);
+            cell.Holder.transform.SetParent(transform, false);
+            cell.Holder.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+
+            foreach (var pair in byMaterial)
+            {
+                var mesh = new Mesh { name = cell.Holder.name + " " + pair.Key.name, indexFormat = IndexFormat.UInt32 };
+                mesh.CombineMeshes(pair.Value.ToArray(), true, true, false);
+                cell.Vertices += mesh.vertexCount;
+                // Drawn only: the copy in memory is let go.
+                mesh.UploadMeshData(true);
+                var part = new GameObject(pair.Key.name);
+                part.transform.SetParent(cell.Holder.transform, false);
+                part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = part.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = pair.Key;
+                renderer.shadowCastingMode = Quality.Level >= 2 ? ShadowCastingMode.On : ShadowCastingMode.Off;
+                cell.Renderers.Add(renderer);
+            }
+
+            merged[key] = cell;
         }
 
         /// <summary>A model's far meshes: its last level of detail's renderers, each a batch per submesh.</summary>
@@ -379,7 +503,30 @@ namespace GuWorld.World
                 }
             }
 
-            return $"{plan.Def.Name}: {up} raised, {drawn} drawn far";
+            var shown = 0;
+            var vertices = 0;
+            var calls = 0;
+
+            foreach (var pair in merged)
+            {
+                vertices += pair.Value.Vertices;
+
+                if (pair.Value.Holder.activeSelf)
+                {
+                    shown++;
+                    calls += pair.Value.Renderers.Count;
+                }
+            }
+
+            foreach (var batches in farParts.Values)
+            {
+                foreach (var batch in batches)
+                {
+                    calls += (batch.Matrices.Count + chunk.Length - 1) / chunk.Length;
+                }
+            }
+
+            return $"{plan.Def.Name}: {up} raised, {drawn} drawn far in batches, {shown} of {merged.Count} merged far cells shown ({vertices} vertices merged), ~{calls} far draws";
         }
     }
 }

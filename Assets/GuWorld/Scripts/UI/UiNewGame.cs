@@ -76,9 +76,8 @@ namespace GuWorld.UI
             var hungerRow = hunger.Stack<HorizontalLayoutGroup>(12, null, TextAnchor.MiddleLeft);
             hungerRow.childForceExpandWidth = false;
             UiKit.Label("Голод Гу", hunger, 15, UiKit.Text).Size(52, 90, 0);
-            var hungerChoices = UiKit.Rect("Choices", hunger);
-            hungerChoices.Size(52, 400, 0);
-            UiKit.Choices(hungerChoices, new[] { "Нет", "Мягкий", "Как в каноне" }, (int)newRules.Hunger, i => { newRules.Hunger = (HungerRule)i; Redraw(); }, 15);
+            // Straight into the laid-out row: inside a bare holder the choices kept a default 100 px and the three words ran together.
+            UiKit.Choices(hunger, new[] { "Нет", "Мягкий", "Как в каноне" }, (int)newRules.Hunger, i => { newRules.Hunger = (HungerRule)i; Redraw(); }, 15);
 
             RuleToggle(line, "Гу сами едят из сумки", newRules.AutoFeed, on => newRules.AutoFeed = on);
             RuleToggle(line, "Переходы между фонарями стоят камней", newRules.TravelCosts, on => newRules.TravelCosts = on);

@@ -439,6 +439,13 @@ namespace GuWorld.UI
             row.Stack<HorizontalLayoutGroup>(6, null, TextAnchor.MiddleLeft).childForceExpandWidth = true;
             row.Size(48, -1, 1);
 
+            // In a holder with no layout of its own the row kept Unity's default 100 px, and the words ran into each
+            // other (settings, the new game's rules, the developer's tabs: seen 2026-11-22). There it fills the holder.
+            if (parent.GetComponent<LayoutGroup>() == null)
+            {
+                row.Fill();
+            }
+
             for (var i = 0; i < options.Count; i++)
             {
                 var index = i;

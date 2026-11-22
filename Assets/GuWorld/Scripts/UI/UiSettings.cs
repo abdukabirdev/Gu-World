@@ -416,7 +416,16 @@ namespace GuWorld.UI
         {
             var row = Row(list, name, hint);
             var holder = UiKit.Rect("Choices", row);
-            holder.Size(48, Mathf.Min(460, 96 * options.Count), 0);
+            // Each button as wide as the longest word needs (spaced capitals, ~10 px a letter at 11 px), at least 96.
+            var longest = 0;
+
+            foreach (var option in options)
+            {
+                longest = Mathf.Max(longest, option.Length);
+            }
+
+            var each = Mathf.Max(96, longest * 10 + 32);
+            holder.Size(48, Mathf.Min(620, each * options.Count + 6 * (options.Count - 1)), 0);
             UiKit.Choices(holder, options, chosen, i => { pick(i); Game.Ui.Redraw(); }, 14);
         }
 

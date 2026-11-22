@@ -610,8 +610,12 @@ namespace GuWorld.World
                     continue;
                 }
 
-                foreach (var thing in list)
+                var grounds = GroundsOf(Key(x, z), list);
+
+                for (var i = 0; i < list.Count; i++)
                 {
+                    var thing = list[i];
+                    var ground = grounds[i];
                     var distance = Vector2.Distance(here, new Vector2(thing.At.X, thing.At.Z));
 
                     if (distance > far)
@@ -631,7 +635,7 @@ namespace GuWorld.World
                         var size = Mathf.Clamp(thing.Height / 40f, 0.6f, 2.2f);
                         var lod = distance < lodReach[0] * detail * size ? 0 : distance < lodReach[1] * detail * size ? 1 : distance < lodReach[2] * detail * size ? 2 : 3;
 
-                        if (AddTree(thing, lod))
+                        if (AddTree(thing, lod, ground))
                         {
                             drawn++;
                         }
@@ -650,7 +654,7 @@ namespace GuWorld.World
                         var shape = Shape(thing);
                         var batch = BatchOf(1L << 40 | (long)((int)thing.Kind * 100 + thing.Seed % 6), shape, thing.Kind == Strewn.Boulder ? vertexLit : swaying,
                             thing.Kind == Strewn.Boulder && distance < lodReach[1] && Quality.Level >= 1 ? ShadowCastingMode.On : ShadowCastingMode.Off);
-                        batch.Matrices.Add(Matrix4x4.TRS(new Vector3(thing.At.X, Ground.HeightAt(thing.At.X, thing.At.Z) - 0.05f, thing.At.Z), Quaternion.Euler(0, thing.Yaw, 0), Vector3.one * thing.Scale));
+                        batch.Matrices.Add(Matrix4x4.TRS(new Vector3(thing.At.X, ground - 0.05f, thing.At.Z), Quaternion.Euler(0, thing.Yaw, 0), Vector3.one * thing.Scale));
                         drawn++;
                     }
                 }
@@ -659,8 +663,34 @@ namespace GuWorld.World
             Drawn = drawn;
         }
 
+        /// <summary>
+        /// The ground under each thing of a cell, worked out once: the height of the land costs ~13 µs a call (the
+        /// big world's plan), and the look round asked it for every tree and stone in reach each second — 30–50 ms
+        /// at once in the valley (2026-11-22).
+        /// </summary>
+        readonly Dictionary<long, float[]> grounds = new Dictionary<long, float[]>();
+
+        float[] GroundsOf(long key, List<Instance> list)
+        {
+            if (grounds.TryGetValue(key, out var known) && known.Length == list.Count)
+            {
+                return known;
+            }
+
+            known = new float[list.Count];
+
+            for (var i = 0; i < list.Count; i++)
+            {
+                known[i] = Ground.HeightAt(list[i].At.X, list[i].At.Z);
+            }
+
+            grounds[key] = known;
+
+            return known;
+        }
+
         /// <summary>A tree into its variant's batch at a level of detail; false if its variant is not ready yet.</summary>
-        bool AddTree(in Instance thing, int lod)
+        bool AddTree(in Instance thing, int lod, float ground)
         {
             if (thing.Species < 0 || thing.Species >= Trees.All.Length)
             {
@@ -686,7 +716,7 @@ namespace GuWorld.World
             }
 
             batch.Shadows = shadows;
-            batch.Matrices.Add(Matrix4x4.TRS(new Vector3(thing.At.X, Ground.HeightAt(thing.At.X, thing.At.Z) - 0.1f, thing.At.Z), Quaternion.Euler(0, yaw, 0), Vector3.one * scale));
+            batch.Matrices.Add(Matrix4x4.TRS(new Vector3(thing.At.X, ground - 0.1f, thing.At.Z), Quaternion.Euler(0, yaw, 0), Vector3.one * scale));
 
             return true;
         }

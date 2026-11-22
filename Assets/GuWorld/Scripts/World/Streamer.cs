@@ -111,7 +111,9 @@ namespace GuWorld.World
             var cells = Quality.Level >= 2 ? 200 : 128;
             var data = Shapes.FarLand(plan, cells, 4);
             var mesh = Meshes.From(data, "Far land");
-            var lit = Actors.Models.VertexLit(Color.white, 0);
+            // Its own shader: cut away round the hero where the terrain is up (FarHole).
+            var shader = Resources.Load<Shader>("Shaders/FarLand");
+            var lit = shader != null ? new Material(shader) { name = "Far land" } : Actors.Models.VertexLit(Color.white, 0);
             far = Actors.Models.Part("Far land", transform, mesh, lit, Vector3.zero, Vector3.one);
             far.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
@@ -165,6 +167,43 @@ namespace GuWorld.World
                     break;
                 }
             }
+
+            Shader.SetGlobalVector(FarHoleId, new Vector4(focus.x, focus.z, FarHole(focus), 0));
+        }
+
+        static readonly int FarHoleId = Shader.PropertyToID("_GuFarHole");
+
+        /// <summary>
+        /// How far round the hero the far land is cut away: to the nearest ground whose tile is not up (a tile still
+        /// coming, or beyond the ring), less a margin — so the cut never opens onto the sky.
+        /// </summary>
+        float FarHole(Vector3 focus)
+        {
+            var cx = Mathf.FloorToInt((focus.x + Regions.Half) / TileSize);
+            var cz = Mathf.FloorToInt((focus.z + Regions.Half) / TileSize);
+            var nearest = float.MaxValue;
+
+            for (var dz = -radius - 1; dz <= radius + 1; dz++)
+            {
+                for (var dx = -radius - 1; dx <= radius + 1; dx++)
+                {
+                    var x = cx + dx;
+                    var z = cz + dz;
+
+                    if (x >= 0 && z >= 0 && x < Count && z < Count && tiles.TryGetValue(Key(x, z), out var tile) && tile.Applied)
+                    {
+                        continue;
+                    }
+
+                    var x0 = -Regions.Half + x * TileSize;
+                    var z0 = -Regions.Half + z * TileSize;
+                    var ox = Mathf.Max(x0 - focus.x, 0, focus.x - (x0 + TileSize));
+                    var oz = Mathf.Max(z0 - focus.z, 0, focus.z - (z0 + TileSize));
+                    nearest = Mathf.Min(nearest, Mathf.Sqrt(ox * ox + oz * oz));
+                }
+            }
+
+            return Mathf.Max(0, nearest - 30);
         }
 
         /// <summary>Marks the tiles round a point as wanted, queues those not yet made, takes down those far away.</summary>
