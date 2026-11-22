@@ -124,3 +124,11 @@ InitTestScene*.unity*
 # Baked from the generators in the editor (Gu World → Generators): made again on each machine, not kept.
 /Assets/GuWorld/Generated/
 /Assets/GuWorld/Generated.meta
+
+# The Performance Testing package drops its run reports here (PerformanceTestRunInfo.json) when a play-mode run
+# is cut short; the game's own resources live in Assets/GuWorld/Resources, so nothing real is kept here.
+/Assets/Resources/
+/Assets/Resources.meta
+
+# Claude's throwaway scripts for `unity command script eval --file` (outside Assets so Unity does not compile them)
+/AgentScripts/
