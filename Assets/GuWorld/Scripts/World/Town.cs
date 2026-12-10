@@ -360,6 +360,31 @@ namespace GuWorld.World
             return copy;
         }
 
+        /// <summary>Whether anything of the town stands or is drawn round the hero now (the autotest counts only those).</summary>
+        public bool Busy
+        {
+            get
+            {
+                foreach (var list in raised.Values)
+                {
+                    if (list.Count > 0)
+                    {
+                        return true;
+                    }
+                }
+
+                foreach (var batches in farParts.Values)
+                {
+                    if (batches.Count > 0 && batches[0].Matrices.Count > 0)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
         /// <summary>How many houses stand as prefabs and how many are drawn from afar (for the autotest's log).</summary>
         public string Count()
         {

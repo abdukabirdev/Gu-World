@@ -81,6 +81,26 @@ namespace GuWorld
             File.WriteAllText(Path.Combine(folder, "report.txt"), report.ToString());
         }
 
+        /// <summary>The counts of every town and crowd that has something round the hero now (the rest, far off, read 0 and are left out).</summary>
+        static void NoteHere(int level, string stop)
+        {
+            foreach (var town in Engine.FindAll<Town>())
+            {
+                if (town.Busy)
+                {
+                    Note("q" + level + "   at " + stop + ": " + town.Count());
+                }
+            }
+
+            foreach (var folk in Engine.FindAll<Townsfolk>())
+            {
+                if (folk.Shown > 0)
+                {
+                    Note("q" + level + "   at " + stop + ": " + folk.Count());
+                }
+            }
+        }
+
         static IEnumerator Run(Game game)
         {
             // -quality N: the old three levels (0 light, 1 ordinary, 2 high = the presets low, medium, high); -preset N: one of the five.
@@ -183,7 +203,13 @@ namespace GuWorld
                         var fps = 90 / (Time.realtimeSinceStartup - start);
                         Shot(level, n, name);
                         Note(string.Format("q{0} {1,-18} at ({2:0},{3:0}) fps {4:0.0}", level, name, at.x, at.z, fps));
+                        // The settlements' houses and people as they stand here: a town raises houses and gives
+                        // bodies only round the hero, so they are counted at each stop (counted once after the
+                        // tour, at its last and farthest stop, they all read 0 — the old "0 raised, 0 drawn far").
+                        NoteHere(level, name);
                     }
+
+                    Note("q" + level + " after the tour (the hero at its last stop, far from every town: zeros here are expected):");
 
                     foreach (var town in Engine.FindAll<Town>())
                     {

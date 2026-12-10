@@ -226,6 +226,7 @@ static class WorldChecks
         check(farLand.VertexCount == 33 * 33 && Enumerable.Range(0, farLand.VertexCount).All(i => farLand.Normals[i * 3 + 1] > 0), "world: the far land faces up");
 
         Atlas(plan, check, report);
+        AutotestReach.Run(plan, check, report);
         Picture(plan, Path.Combine(outDir, "world.png"), 1024, -Regions.Half, -Regions.Half, Regions.Half * 2, true);
         Picture(plan, Path.Combine(outDir, "valley.png"), 768, -520, -520, 1040, true);
 

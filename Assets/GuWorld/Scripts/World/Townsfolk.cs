@@ -99,7 +99,10 @@ namespace GuWorld.World
         }
 
         /// <summary>How many have bodies now and how many exist (for the autotest's log).</summary>
-        public string Count() => $"{active.Count} townsfolk shown of {walkers.Count} ({made} bodies made)";
+        public string Count() => $"{name}: {active.Count} townsfolk shown of {walkers.Count} ({made} bodies made)";
+
+        /// <summary>How many have bodies now (0 when the hero is away from this settlement).</summary>
+        public int Shown => active.Count;
 
         void Update()
         {
