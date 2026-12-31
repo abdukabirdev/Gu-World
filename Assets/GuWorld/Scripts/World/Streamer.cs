@@ -22,6 +22,8 @@ namespace GuWorld.World
         class Tile
         {
             public int X, Z;
+            /// <summary>The height its terrain lies at (the mountain is taller than one terrain's own heights are fine).</summary>
+            public float Floor;
             public Terrain Terrain;
             public float[,] Heights;
             public float[,,] Alphas;
@@ -44,7 +46,14 @@ namespace GuWorld.World
         volatile bool stopping;
 
         static long Key(int x, int z) => ((long)x << 32) ^ (uint)z;
-        static int Count => (int)(Regions.Half * 2 / TileSize);
+        static int Count => (int)(Half * 2 / TileSize);
+        static float Half => Massif.On ? Massif.Half : Regions.Half;
+        /// <summary>How much height one terrain holds, metres; its layers' number.</summary>
+        static float Tall => Massif.On ? 800 : Land.MaxHeight;
+        static int Kinds => Massif.On ? 8 : Surface.Layers;
+        /// <summary>The mountain's layers as its shader takes them: grass, floor, rock, scree; moss, soil, mud.</summary>
+        static readonly int[] mountain = { Surface.Grass, Surface.ForestFloor, Surface.Rock, Surface.Gravel, Surface.Moss, Surface.Dirt, Surface.Mud, Surface.Earth };
+        Shader face;
 
         public static Streamer Make(Transform parent, WorldPlan plan)
         {
@@ -64,9 +73,21 @@ namespace GuWorld.World
             heightRes = Quality.Level >= 2 ? 513 : Quality.Level == 1 ? 257 : 129;
             alphaRes = Quality.Level >= 2 ? 512 : 256;
             radius = Quality.Level >= 2 ? 2 : 1;
-            layers = new TerrainLayer[Surface.Layers];
+            layers = new TerrainLayer[Kinds];
 
-            for (var i = 0; i < layers.Length; i++)
+            if (Massif.On)
+            {
+                // Relief every metre: the brooks are two and three wide. The layers' own pictures are the shader's (MountainScene).
+                heightRes = Quality.Level >= 1 ? 513 : 257;
+                face = Resources.Load<Shader>("Shaders/MountainGround");
+
+                for (var i = 0; i < layers.Length; i++)
+                {
+                    layers[i] = new TerrainLayer { name = "Mountain " + i, diffuseTexture = Texture2D.grayTexture, tileSize = new Vector2(5, 5) };
+                }
+            }
+
+            for (var i = 0; i < layers.Length && !Massif.On; i++)
             {
                 layers[i] = Resources.Load<TerrainLayer>("Terrain/" + Surface.LayerNames[i]);
 
@@ -86,7 +107,10 @@ namespace GuWorld.World
                 thread.Start();
             }
 
-            MakeFar();
+            if (!Massif.On)
+            {
+                MakeFar();
+            }
         }
 
         void OnDestroy()
@@ -122,19 +146,33 @@ namespace GuWorld.World
 
         Tile TileAt(float x, float z)
         {
-            var tx = Mathf.FloorToInt((x + Regions.Half) / TileSize);
-            var tz = Mathf.FloorToInt((z + Regions.Half) / TileSize);
+            var tx = Mathf.FloorToInt((x + Half) / TileSize);
+            var tz = Mathf.FloorToInt((z + Half) / TileSize);
 
             return tiles.TryGetValue(Key(tx, tz), out var tile) ? tile : null;
         }
 
-        /// <summary>The ground's height as the terrain has it where a tile is up, the plan's elsewhere.</summary>
-        public float Height(Vector3 at)
+        /// <summary>The ground's height as the terrain has it where a tile is up, the plan's elsewhere; with what the living world dug there.</summary>
+        public float Height(Vector3 at) => Base(at) + LivingField.Dug(at.x, at.z);
+
+        /// <summary>The land's own height, without holes and dents.</summary>
+        public float Base(Vector3 at)
         {
             var tile = TileAt(at.x, at.z);
 
             return tile != null && tile.Applied ? tile.Terrain.SampleHeight(at) + tile.Terrain.transform.position.y : plan.Land.Height(at.x, at.z);
         }
+
+        /// <summary>The terrain under a point, if its tile is up.</summary>
+        public Terrain TerrainAt(float x, float z)
+        {
+            var tile = TileAt(x, z);
+
+            return tile != null && tile.Applied ? tile.Terrain : null;
+        }
+
+        /// <summary>A terrain was given to another tile, or taken down: whatever was cut in it is no longer its own.</summary>
+        public static event System.Action<Terrain> Changed;
 
         /// <summary>True if the ground under a point is solid (its tile is up).</summary>
         public bool Ready(Vector3 at)
@@ -148,8 +186,7 @@ namespace GuWorld.World
 
         void Update()
         {
-            var hero = Game.Hero;
-            var focus = hero != null ? hero.transform.position : Game.Rig != null ? Game.Rig.transform.position : Vector3.zero;
+            var focus = Game.Focus;
             wait -= Time.unscaledDeltaTime;
 
             if (wait <= 0)
@@ -179,8 +216,8 @@ namespace GuWorld.World
         /// </summary>
         float FarHole(Vector3 focus)
         {
-            var cx = Mathf.FloorToInt((focus.x + Regions.Half) / TileSize);
-            var cz = Mathf.FloorToInt((focus.z + Regions.Half) / TileSize);
+            var cx = Mathf.FloorToInt((focus.x + Half) / TileSize);
+            var cz = Mathf.FloorToInt((focus.z + Half) / TileSize);
             var nearest = float.MaxValue;
 
             for (var dz = -radius - 1; dz <= radius + 1; dz++)
@@ -195,8 +232,8 @@ namespace GuWorld.World
                         continue;
                     }
 
-                    var x0 = -Regions.Half + x * TileSize;
-                    var z0 = -Regions.Half + z * TileSize;
+                    var x0 = -Half + x * TileSize;
+                    var z0 = -Half + z * TileSize;
                     var ox = Mathf.Max(x0 - focus.x, 0, focus.x - (x0 + TileSize));
                     var oz = Mathf.Max(z0 - focus.z, 0, focus.z - (z0 + TileSize));
                     nearest = Mathf.Min(nearest, Mathf.Sqrt(ox * ox + oz * oz));
@@ -209,8 +246,8 @@ namespace GuWorld.World
         /// <summary>Marks the tiles round a point as wanted, queues those not yet made, takes down those far away.</summary>
         void Want(Vector3 focus)
         {
-            var cx = Mathf.FloorToInt((focus.x + Regions.Half) / TileSize);
-            var cz = Mathf.FloorToInt((focus.z + Regions.Half) / TileSize);
+            var cx = Mathf.FloorToInt((focus.x + Half) / TileSize);
+            var cz = Mathf.FloorToInt((focus.z + Half) / TileSize);
 
             foreach (var tile in tiles.Values)
             {
@@ -232,7 +269,7 @@ namespace GuWorld.World
                         continue;
                     }
 
-                    var centre = new Vector2(-Regions.Half + (x + 0.5f) * TileSize, -Regions.Half + (z + 0.5f) * TileSize);
+                    var centre = new Vector2(-Half + (x + 0.5f) * TileSize, -Half + (z + 0.5f) * TileSize);
                     order.Add((x, z, (centre - new Vector2(focus.x, focus.z)).sqrMagnitude));
                 }
             }
@@ -268,6 +305,7 @@ namespace GuWorld.World
                     if (tile.Terrain != null)
                     {
                         tile.Terrain.gameObject.SetActive(false);
+                        Changed?.Invoke(tile.Terrain);
                         spare.Enqueue(tile.Terrain);
                     }
 
@@ -283,6 +321,25 @@ namespace GuWorld.World
             if (gone.Count > 0)
             {
                 Neighbours();
+            }
+        }
+
+        /// <summary>Asks for the tiles round a point without waiting for them; <see cref="Missing"/> tells how many are still to come.</summary>
+        public void Call(Vector3 focus) => Want(focus);
+
+        /// <summary>How many of the tiles wanted now are not up yet.</summary>
+        public int Missing
+        {
+            get
+            {
+                var n = tiles.Count == 0 ? 1 : 0;
+
+                foreach (var tile in tiles.Values)
+                {
+                    n += tile.Wanted && !tile.Applied ? 1 : 0;
+                }
+
+                return n;
             }
         }
 
@@ -382,8 +439,8 @@ namespace GuWorld.World
                     return;
                 }
 
-                var x0 = -Regions.Half + tile.X * TileSize;
-                var z0 = -Regions.Half + tile.Z * TileSize;
+                var x0 = -Half + tile.X * TileSize;
+                var z0 = -Half + tile.Z * TileSize;
                 var heights = new float[heightRes, heightRes];
                 var land = plan.Land;
                 var step = TileSize / (heightRes - 1);
@@ -392,11 +449,37 @@ namespace GuWorld.World
                 {
                     for (var i = 0; i < heightRes; i++)
                     {
-                        heights[j, i] = land.Height(x0 + i * step, z0 + j * step) / Land.MaxHeight;
+                        heights[j, i] = land.Height(x0 + i * step, z0 + j * step);
                     }
                 }
 
-                var alphas = new float[alphaRes, alphaRes, Surface.Layers];
+                var tall = Tall;
+                var floor = 0f;
+
+                if (Massif.On)
+                {
+                    floor = float.MaxValue;
+
+                    foreach (var h in heights)
+                    {
+                        floor = Mathf.Min(floor, h);
+                    }
+
+                    // By whole steps of a terrain's own heights, so that two tiles agree along their edge.
+                    var grain = tall / 32766;
+                    floor = Mathf.Floor((floor - 12) / grain) * grain;
+                }
+
+                for (var j = 0; j < heightRes; j++)
+                {
+                    for (var i = 0; i < heightRes; i++)
+                    {
+                        heights[j, i] = (heights[j, i] - floor) / tall;
+                    }
+                }
+
+                var kinds = Kinds;
+                var alphas = new float[alphaRes, alphaRes, kinds];
                 var weights = new float[Surface.Layers];
                 var cell = TileSize / alphaRes;
 
@@ -409,17 +492,18 @@ namespace GuWorld.World
                     {
                         var x = x0 + (i + 0.5f) * cell;
                         var hi = Mathf.Clamp(Mathf.RoundToInt((i + 0.5f) / alphaRes * (heightRes - 1)), 1, heightRes - 2);
-                        var sx = (heights[hj, hi + 1] - heights[hj, hi - 1]) * Land.MaxHeight / (2 * step);
-                        var sz = (heights[hj + 1, hi] - heights[hj - 1, hi]) * Land.MaxHeight / (2 * step);
-                        plan.Surface.Paint(new Vec2(x, z), heights[hj, hi] * Land.MaxHeight, Mathf.Sqrt(sx * sx + sz * sz), weights);
+                        var sx = (heights[hj, hi + 1] - heights[hj, hi - 1]) * tall / (2 * step);
+                        var sz = (heights[hj + 1, hi] - heights[hj - 1, hi]) * tall / (2 * step);
+                        plan.Surface.Paint(new Vec2(x, z), heights[hj, hi] * tall + floor, Mathf.Sqrt(sx * sx + sz * sz), weights);
 
-                        for (var k = 0; k < Surface.Layers; k++)
+                        for (var k = 0; k < kinds; k++)
                         {
-                            alphas[j, i, k] = weights[k];
+                            alphas[j, i, k] = weights[Massif.On ? mountain[k] : k];
                         }
                     }
                 }
 
+                tile.Floor = floor;
                 tile.Heights = heights;
                 tile.Alphas = alphas;
                 tile.Computed = true;
@@ -443,8 +527,8 @@ namespace GuWorld.World
                 data = new TerrainData { name = "Ground tile" };
                 data.heightmapResolution = heightRes;
                 data.alphamapResolution = alphaRes;
-                data.baseMapResolution = 256;
-                data.size = new Vector3(TileSize, Land.MaxHeight, TileSize);
+                data.baseMapResolution = Massif.On ? 16 : 256;
+                data.size = new Vector3(TileSize, Tall, TileSize);
                 data.terrainLayers = layers;
                 var made = Terrain.CreateTerrainGameObject(data);
                 made.transform.SetParent(transform, false);
@@ -459,14 +543,31 @@ namespace GuWorld.World
                 terrain.drawInstanced = false;
                 terrain.heightmapPixelError = Quality.Level >= 2 ? 4 : Quality.Level == 1 ? 7 : 12;
                 terrain.basemapDistance = Quality.Level >= 2 ? 260 : 140;
+
+                if (Massif.On && face != null)
+                {
+                    // One shader for all its layers, near and far; each terrain has its own weights.
+                    terrain.materialTemplate = new Material(face) { name = "Mountain ground" };
+                    terrain.basemapDistance = 20000;
+                    terrain.heightmapPixelError = Quality.Level >= 2 ? 3 : Quality.Level == 1 ? 6 : 10;
+                }
+
                 terrain.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
             }
 
             data = terrain.terrainData;
             data.SetHeights(0, 0, tile.Heights);
             data.SetAlphamaps(0, 0, tile.Alphas);
+
+            if (Massif.On && face != null)
+            {
+                var weights = data.alphamapTextures;
+                terrain.materialTemplate.SetTexture("_Weights0", weights[0]);
+                terrain.materialTemplate.SetTexture("_Weights1", weights[1]);
+            }
+
             terrain.gameObject.name = $"Ground {tile.X},{tile.Z}";
-            terrain.transform.position = new Vector3(-Regions.Half + tile.X * TileSize, 0, -Regions.Half + tile.Z * TileSize);
+            terrain.transform.position = new Vector3(-Half + tile.X * TileSize, tile.Floor, -Half + tile.Z * TileSize);
             terrain.gameObject.SetActive(true);
             terrain.Flush();
             tile.Terrain = terrain;

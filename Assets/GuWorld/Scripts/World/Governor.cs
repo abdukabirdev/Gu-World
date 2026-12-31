@@ -97,6 +97,13 @@ namespace GuWorld.World
         void Apply()
         {
             QualitySettings.shadowDistance = baseShadows * Mathf.Lerp(0.5f, 1, (Detail - 0.4f) / 0.6f);
+            // The pipeline goes by its own number.
+            var urp = UnityEngine.Rendering.Universal.UniversalRenderPipeline.asset;
+
+            if (urp != null)
+            {
+                urp.shadowDistance = QualitySettings.shadowDistance;
+            }
         }
     }
 }

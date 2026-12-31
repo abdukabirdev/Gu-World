@@ -1,0 +1,425 @@
+using System.Collections;
+using GuWorld.Actors;
+using GuWorld.Core;
+using GuWorld.Core.Gen;
+using GuWorld.Core.Living;
+using GuWorld.UI;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UI;
+
+namespace GuWorld.World
+{
+    /// <summary>
+    /// The game as it is now: the bare mountain and nothing else — no houses, no people, no beasts to fight, no story.
+    /// It opens straight on the mountain (<see cref="Massif"/>), lets one walk or fly over it, turn the weather and the
+    /// hour, and try the living ground, trees and stones with a few plain forces. The old game is started with `-oldworld`.
+    /// </summary>
+    public sealed class EmptyMap : MonoBehaviour
+    {
+        public static EmptyMap Instance { get; private set; }
+
+        /// <summary>Places worth a look: where one stands, which way one looks (degrees from north, up).</summary>
+        public static readonly (string name, float x, float z, float turn, float up)[] Spots =
+        {
+            ("Поляна против водопада", 760, 5480, 176, 11), ("Великий водопад", 1160, 4520, 223, 18), ("Луг под вершиной", 1840, 3520, 221, 12), ("Опушка старого леса", 2000, -520, 317, 8),
+            ("Ручей на восточном склоне", 2797, 1020, 0, 3), ("Чёрное болото", 4790, 3790, 62, -4), ("Река у подножия", 5560, 5790, 60, -4),
+            ("Ивы у ручья", 2300, 1049, 100, -3), ("Западные скалы", -1500, -500, 200, -4), ("Под самой вершиной", 260, 1420, 320, 6), ("Склон над лесом", 2215, 1085, 100, -10),
+        };
+
+        readonly struct Force
+        {
+            public readonly string Name;
+            public readonly ImpactKind Kind;
+            public readonly float Power, Radius;
+            /// <summary>It goes the way one looks, not down into the ground.</summary>
+            public readonly bool Along;
+
+            public Force(string name, ImpactKind kind, float power, float radius, bool along)
+            {
+                Name = name;
+                Kind = kind;
+                Power = power;
+                Radius = radius;
+                Along = along;
+            }
+        }
+
+        static readonly Force[] forces =
+        {
+            new Force("Рубка", ImpactKind.Cut, 14, 1.2f, true), new Force("Удар", ImpactKind.Blow, 40, 1.2f, true), new Force("Взрыв", ImpactKind.Blast, 18, 3, false),
+            new Force("Огонь", ImpactKind.Fire, 6, 1.7f, false), new Force("Вода", ImpactKind.Water, 8, 2.6f, false), new Force("Мороз", ImpactKind.Cold, 12, 4, false),
+            new Force("Молния", ImpactKind.Lightning, 8, 2.4f, false), new Force("Ветер", ImpactKind.Wind, 14, 9, true),
+        };
+
+        static readonly (Key key, Sky sky)[] skies = { (Key.Digit1, Sky.Clear), (Key.Digit2, Sky.Cloudy), (Key.Digit3, Sky.Rain), (Key.Digit4, Sky.Storm), (Key.Digit5, Sky.Fog), (Key.Digit6, Sky.Snow) };
+
+        int force, spot;
+        float bolt = 6;
+        bool shown = true;
+        float wait;
+        Canvas canvas;
+        Text where, help, said;
+        float saidFor;
+        Image dot;
+        /// <summary>Everything stands and one may walk.</summary>
+        public bool Ready { get; private set; }
+
+        public static void Make(Transform parent)
+        {
+            var made = new GameObject("Empty map");
+            made.transform.SetParent(parent, false);
+            Instance = made.AddComponent<EmptyMap>();
+            Instance.StartCoroutine(Instance.Starting());
+        }
+
+        // ------------------------------------------------------------------ Loading
+
+        IEnumerator Starting()
+        {
+            var began = Time.realtimeSinceStartup;
+            Game.Ui.Loading("Гора Цинмао");
+            Game.Ui.LoadingProgress(0.03f, "Рельеф");
+            yield return null;
+            yield return null;
+            Game.Enter(new Session(Session.NewGame("Гость", Beginnings.Reference, null, 1)));
+
+            // The engine opens files on this thread only; they are unpacked on others.
+            foreach (var name in Massif.Files)
+            {
+                var file = Resources.Load<TextAsset>("Mountain/" + name);
+
+                if (file == null)
+                {
+                    Debug.LogError("GU World: the mountain's file " + name + " is missing");
+                    Game.Ui.LoadingProgress(0, "Нет файла горы: " + name);
+                    yield break;
+                }
+
+                Massif.Hold(name, file.bytes);
+                Resources.UnloadAsset(file);
+            }
+
+            var cards = Resources.Load<TextAsset>("Mountain/cards").bytes;
+            MountainScene.Work work = null;
+            var making = System.Threading.Tasks.Task.Run(() =>
+            {
+                Core.Gen.Flora.Cards.Read(cards);
+                var made = WorldPlan.Get();
+                work = MountainScene.Prepare();
+
+                return made;
+            });
+
+            while (!making.IsCompleted)
+            {
+                Game.Ui.LoadingProgress(0.05f + 0.25f * (1 - Mathf.Exp(-(Time.realtimeSinceStartup - began) / 3)), "Рельеф, реки, скалы");
+                yield return null;
+            }
+
+            if (making.Exception != null)
+            {
+                Debug.LogError("GU World: the mountain could not be made: " + making.Exception);
+                Game.Ui.LoadingProgress(0, "Гора не собралась, подробности в журнале ошибок");
+                yield break;
+            }
+
+            var plan = making.Result;
+            Debug.Log("GU World: " + plan.Report());
+            Ground.Plan = plan;
+            var world = new GameObject("World").transform;
+            var start = Spots[0];
+            Streamer.Make(world, plan);
+            Game.Ui.LoadingProgress(0.32f, "Дальние склоны");
+            yield return null;
+            var scene = MountainScene.Make(world, plan, work);
+            Game.Rig.transform.SetPositionAndRotation(new Vector3(start.x, Massif.Smooth(start.x, start.z) + 2, start.z), Quaternion.Euler(-start.up, start.turn, 0));
+            yield return null;
+
+            for (var i = 0; i < 24; i++)
+            {
+                scene.Fit(16);
+                yield return null;
+            }
+
+            Game.Ui.LoadingProgress(0.45f, "Лес, камни");
+            Forest.Make(world, plan);
+            FarWoods.Make(world, plan);
+            yield return null;
+            GrassField.Make(world, plan);
+            LivingField.Make(world, plan);
+            Governor.Make(world);
+            WeatherFx.Make(world);
+            Atmosphere.Hour = 9.5f;
+            Atmosphere.Forced = Sky.Clear;
+            Atmosphere.Settle();
+            var walker = Wanderer.Make(world);
+            Build();
+            yield return Stand(start, share => Game.Ui.LoadingProgress(0.5f + 0.48f * share, share < 0.5f ? "Земля и лес" : "Трава и листва"));
+            Game.Ui.LoadingProgress(1, "Готово");
+            Debug.Log($"GU World: the empty map stood after {Time.realtimeSinceStartup - began:0.0} s; {Forest.Count()}");
+            Game.Play(true);
+            yield return null;
+            Game.Ui.Show(Ui.Page.None);
+            Ready = true;
+        }
+
+        /// <summary>Stands the wanderer at a place and waits until the ground, the woods and the far slopes are there.</summary>
+        public IEnumerator Stand((string name, float x, float z, float turn, float up) at, System.Action<float> tell = null)
+        {
+            var walker = Wanderer.Instance;
+            walker.Held = true;
+            var foot = new Vector3(at.x, Ground.Plan.Land.Height(at.x, at.z) + 0.1f, at.z);
+
+            // Not into a tree or a stone: the nearest free step beside it.
+            for (var i = 1; i < 40 && Taken(foot); i++)
+            {
+                var way = Quaternion.Euler(0, i * 137.5f, 0) * Vector3.forward * (0.5f * Mathf.Sqrt(i) + 0.5f);
+                foot = new Vector3(at.x + way.x, Ground.Plan.Land.Height(at.x + way.x, at.z + way.z) + 0.1f, at.z + way.z);
+            }
+
+            walker.Stand(foot, at.turn, -at.up);
+            Streamer.Instance.Call(foot);
+            var began = Time.realtimeSinceStartup;
+            var most = 1f;
+
+            while (Time.realtimeSinceStartup - began < 60)
+            {
+                yield return null;
+                var left = Streamer.Instance.Missing * 40 + Forest.Missing + FarWoods.Waiting;
+                most = Mathf.Max(most, left);
+                tell?.Invoke(1 - left / most);
+
+                if (left == 0 && Time.realtimeSinceStartup - began > 1)
+                {
+                    break;
+                }
+            }
+
+            foot.y = Ground.SampleHeight(foot) + 0.05f;
+            walker.Stand(foot, at.turn, -at.up);
+            walker.Held = false;
+        }
+
+        static bool Taken(Vector3 foot)
+        {
+            int cx = Mathf.FloorToInt(foot.x / Scatter.CellSize), cz = Mathf.FloorToInt(foot.z / Scatter.CellSize);
+
+            foreach (var thing in Ground.Plan.Scatter.Cell(cx, cz))
+            {
+                var room = thing.Kind == Strewn.Tree ? 1.3f : thing.Kind == Strewn.Boulder ? thing.Scale * 0.6f + 0.4f : 1;
+
+                if (new Vector2(thing.At.X - foot.x, thing.At.Z - foot.z).sqrMagnitude < room * room)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // ------------------------------------------------------------------ The lines over the picture
+
+        void Build()
+        {
+            canvas = UiKit.Canvas("Empty map", 5);
+            canvas.transform.SetParent(transform, false);
+            where = UiKit.Label("", canvas.transform, 26, UiKit.GoldText).Shadowed();
+            where.rectTransform.TopLeft(36, 30, 900, 36);
+            help = UiKit.Label("", canvas.transform, 19, UiKit.Text2, TextAnchor.UpperLeft).Shadowed();
+            help.rectTransform.TopLeft(36, 72, 760, 220);
+            help.lineSpacing = 1.15f;
+            said = UiKit.Label("", canvas.transform, 24, UiKit.Text, TextAnchor.LowerCenter).Shadowed();
+            said.rectTransform.anchorMin = said.rectTransform.anchorMax = new Vector2(0.5f, 0);
+            said.rectTransform.pivot = new Vector2(0.5f, 0);
+            said.rectTransform.anchoredPosition = new Vector2(0, 120);
+            said.rectTransform.sizeDelta = new Vector2(1200, 40);
+            dot = UiKit.Image("Dot", canvas.transform, new Color(1, 1, 1, 0.75f), UiKit.Plain);
+            dot.rectTransform.At(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(4, 4));
+            dot.raycastTarget = false;
+            Tell();
+        }
+
+        /// <summary>A line at the foot of the screen for a few seconds.</summary>
+        public void Say(string line)
+        {
+            if (said != null)
+            {
+                said.text = line;
+                saidFor = 3.2f;
+            }
+        }
+
+        void Tell()
+        {
+            var hour = Atmosphere.Hour;
+            var height = Game.Focus.y;
+            where.text = $"{Weather.Name(Atmosphere.Sky)} · {(int)hour:00}:{(int)(hour % 1 * 60):00} · высота {height:0} м";
+            help.text = "WASD — идти · Shift — бежать · Пробел — прыжок · F — полёт\n" +
+                        "1–6 — погода: ясно, облачно, дождь, гроза, туман, снег · 0 — сама\n" +
+                        "T — на час вперёд · N — другое место\n" +
+                        $"Левая кнопка — сила: {forces[force].Name} · Q, E — другая\n" +
+                        "H — убрать подсказки · Esc — меню";
+        }
+
+        public void Hide(bool all)
+        {
+            if (canvas != null)
+            {
+                canvas.enabled = !all;
+            }
+        }
+
+        // ------------------------------------------------------------------ Every frame
+
+        void Update()
+        {
+            if (!Ready || !Game.Playing || Game.Session == null)
+            {
+                return;
+            }
+
+            canvas.gameObject.SetActive(!Game.Busy);
+            saidFor -= Time.unscaledDeltaTime;
+            said.color = new Color(1, 1, 1, Mathf.Clamp01(saidFor / 0.8f));
+
+            if (Game.Frozen)
+            {
+                return;
+            }
+
+            // The rules keep the clock: the living world grows back by its days.
+            Game.Session.SetClock(Atmosphere.Hour);
+            Game.Session.SetSky(Atmosphere.Sky);
+            wait -= Time.deltaTime;
+
+            if (wait <= 0 && shown)
+            {
+                wait = 0.5f;
+                Tell();
+            }
+
+            Storm();
+
+            if (Game.Busy || CameraRig.Photo.HasValue)
+            {
+                return;
+            }
+
+            foreach (var (key, sky) in skies)
+            {
+                if (Keys.Down(key))
+                {
+                    Atmosphere.Forced = sky;
+                    Game.Say("Погода: " + Weather.Name(sky).ToLowerInvariant());
+                }
+            }
+
+            if (Keys.Down(Key.Digit0))
+            {
+                Atmosphere.Forced = null;
+                Game.Say("Погода меняется сама");
+            }
+
+            if (Keys.Down(Key.T))
+            {
+                Atmosphere.Pass(Keys.Shift ? 23 : 1);
+            }
+
+            if (Keys.Down(Key.H))
+            {
+                shown = !shown;
+                where.enabled = help.enabled = shown;
+            }
+
+            if (Keys.Down(Key.Q) || Keys.Down(Key.E))
+            {
+                force = (force + (Keys.Down(Key.E) ? 1 : forces.Length - 1)) % forces.Length;
+                Game.Say("Сила: " + forces[force].Name);
+                wait = 0;
+            }
+
+            if (Keys.Down(Key.N) && !Wanderer.Instance.Held)
+            {
+                spot = (spot + 1) % Spots.Length;
+                Game.Say(Spots[spot].name);
+                StartCoroutine(Stand(Spots[spot]));
+            }
+
+            if (Keys.LeftDown && !Wanderer.Instance.Held)
+            {
+                Strike(forces[force]);
+            }
+        }
+
+        /// <summary>In a thunderstorm lightning looks for the tallest thing about: now a far tree, now one close by, which splits and may burn.</summary>
+        void Storm()
+        {
+            if (Atmosphere.Sky != Sky.Storm || Atmosphere.Gloom < 0.6f)
+            {
+                return;
+            }
+
+            bolt -= Time.deltaTime;
+
+            if (bolt > 0)
+            {
+                return;
+            }
+
+            bolt = Random.Range(5f, 16f);
+            var close = Random.value < 0.3f;
+            var way = Random.insideUnitCircle.normalized * (close ? Random.Range(16f, 45f) : Random.Range(150f, 900f));
+            var at = Game.Focus + new Vector3(way.x, 0, way.y);
+            at.y = Ground.HeightAt(at.x, at.z);
+            var tall = 0f;
+
+            if (close)
+            {
+                var near = new System.Collections.Generic.List<Forest.Stand>();
+                Forest.Near(at, 14, true, near);
+
+                foreach (var tree in near)
+                {
+                    if (tree.Height > tall)
+                    {
+                        tall = tree.Height;
+                        at = tree.At;
+                    }
+                }
+            }
+
+            Lightning.Strike(at + Vector3.up * (close ? 130 : 480) + new Vector3(Random.Range(-30f, 30f), 0, Random.Range(-30f, 30f)), at + Vector3.up * tall);
+            Atmosphere.Lighten();
+
+            if (close)
+            {
+                LivingField.Strike(new Impact(ImpactKind.Lightning, 9, LivingField.To(at + Vector3.up * Mathf.Min(1.5f, tall)), LivingField.To(Vector3.down), 2.4f));
+            }
+        }
+
+        void Strike(in Force with)
+        {
+            var eye = Game.Rig.transform.position;
+            var way = Game.Rig.transform.forward;
+
+            if (!Physics.Raycast(eye + way * 0.4f, way, out var hit, 70, ~0, QueryTriggerInteraction.Ignore))
+            {
+                return;
+            }
+
+            var at = hit.point;
+            var ground = at.y < Ground.SampleHeight(at) + 0.6f;
+            var goes = with.Along ? (with.Kind == ImpactKind.Cut ? new Vector3(way.x, way.y * 0.3f, way.z) : way).normalized : Vector3.down;
+
+            if (with.Kind == ImpactKind.Lightning)
+            {
+                Lightning.Strike(at + Vector3.up * 110 + way * 12, at);
+                Atmosphere.Lighten();
+            }
+
+            LivingField.Strike(new Impact(with.Kind, with.Power, LivingField.To(at), LivingField.To(goes), with.Radius), ground || !with.Along);
+            Game.Shake(with.Kind == ImpactKind.Blast ? 0.4f : 0.1f);
+        }
+    }
+}

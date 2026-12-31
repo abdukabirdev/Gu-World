@@ -10,19 +10,54 @@ namespace GuWorld.Core.Gen
         public float Yaw;
         public float Scale;
         public int Kind;
+        /// <summary>Which of the kind's models (<see cref="Grass.Models"/>).</summary>
+        public int Look;
+        /// <summary>It lies on the ground and follows its slope (fallen leaves).</summary>
+        public bool Lies;
     }
 
     /// <summary>
     /// The grass and the small things of the ground, planted by cells near the hero: tufts where the
     /// ground is grass (by the surface's own paint, so it matches the ground's texture), tall grass in the
-    /// meadows' damp hollows, flowers in patches, ferns on the forest floor, reeds at the water — none on
-    /// roads, streets, in water, on rock or under houses. Deterministic per cell; the meshes are made
-    /// here too (two-sided blades whose colour darkens to the root).
+    /// meadows' damp hollows, flowers in patches, on the forest floor ferns, fallen leaves of its own trees
+    /// and mushrooms, reeds at the water — none on roads, streets, in water, on rock or under houses.
+    /// Deterministic per cell. The models are made by hand (<see cref="Models"/>); the meshes made here
+    /// (two-sided blades whose colour darkens to the root) stand in where a model is missing.
     /// </summary>
     public static class Grass
     {
-        public const int Tufts = 0, Tall = 1, FlowersWhite = 2, FlowersRed = 3, FlowersYellow = 4, Fern = 5, Reed = 6;
-        public const int Kinds = 7;
+        public const int Tufts = 0, Tall = 1, FlowersWhite = 2, FlowersRed = 3, FlowersYellow = 4, Fern = 5, Reed = 6, FlowersBlue = 7, Litter = 8, Mushroom = 9;
+        public const int Kinds = 10;
+
+        /// <summary>The models of each kind (Resources/Flora). Of the grass the first three are low, the others stand to the knee; the fallen leaves are in the order of <see cref="LeavesOf"/>.</summary>
+        public static readonly string[][] Models =
+        {
+            new[] { "Grass_Low", "Grass_Low_B", "Sedge_Hummock", "Grass_Mid", "Grass_Mid_B" },
+            new[] { "Grass_Tall", "Grass_Silver" },
+            new[] { "Flower_WhiteHeart", "Flower_WhiteHeart_B" },
+            new[] { "Flower_Red", "Flower_Pink" },
+            new[] { "Flower_Gold" },
+            new[] { "Fern_Small", "Fern_Wide", "Fern_Big" },
+            new[] { "Reed_Short", "Reed_Tall", "Cattail" },
+            new[] { "Flower_Blue", "Flower_Violet" },
+            new[] { "Leaves_Maple", "Leaves_Brown", "Leaves_Willow", "Needles", "Twigs" },
+            new[] { "Mushroom_Brown", "Mushroom_Red", "Mushroom_Pale" },
+        };
+
+        /// <summary>What lies under the trees of a wood.</summary>
+        static int LeavesOf(Biome biome)
+        {
+            switch (biome)
+            {
+                case Biome.Maple: return 0;
+                case Biome.Bamboo:
+                case Biome.Riverbank: return 2;
+                case Biome.PineForest:
+                case Biome.Fir: return 3;
+                case Biome.Deadwood: return 4;
+                default: return 1;
+            }
+        }
 
         static readonly Noise patches = new Noise(8831);
 
@@ -51,14 +86,16 @@ namespace GuWorld.Core.Gen
                     }
 
                     var wet = world.Waters.Wet(p, out var level);
-                    var nearWater = world.Waters.Nearest(p, out var toWater, out _, out var width, out _) && toWater < width * 0.5f + 3;
+                    // On the bare mountain reeds stand only where the water is quiet, not along the falling brooks.
+                    var quiet = !Massif.On || Massif.Steep(x, z) < 6;
+                    var nearWater = quiet && world.Waters.Nearest(p, out var toWater, out _, out var width, out _) && toWater < width * 0.5f + 3;
 
                     // Reeds stand in the shallows and at the water's edge; nothing else grows in water.
                     if (wet)
                     {
-                        if (level - height < 0.6f && rng.Chance(0.5f))
+                        if (quiet && level - height < 0.6f && rng.Chance(Massif.On ? 0.12f : 0.5f))
                         {
-                            into.Add(new Tuft { X = x, Y = height, Z = z, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.8f, 1.3f), Kind = Reed });
+                            into.Add(new Tuft { X = x, Y = height, Z = z, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.8f, 1.3f), Kind = Reed, Look = rng.Range(0, 3) });
                         }
 
                         continue;
@@ -70,28 +107,26 @@ namespace GuWorld.Core.Gen
                     }
 
                     // The surface's paint already keeps grass off streets, yards, rock and the forest floor.
-                    world.Surface.Paint(p, height, slope, weights);
+                    var biome = world.Surface.Paint(p, height, slope, weights);
 
                     var grass = weights[Surface.Grass];
                     var forest = weights[Surface.ForestFloor] + weights[Surface.Moss];
 
                     if (nearWater && rng.Chance(0.25f))
                     {
-                        into.Add(new Tuft { X = x, Y = height, Z = z, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.7f, 1.1f), Kind = Reed });
+                        into.Add(new Tuft { X = x, Y = height, Z = z, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.7f, 1.1f), Kind = Reed, Look = rng.Range(0, 3) });
                         continue;
                     }
 
                     if (forest > 0.5f)
                     {
-                        if (rng.Chance(0.12f * forest))
-                        {
-                            into.Add(new Tuft { X = x, Y = height, Z = z, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.7f, 1.3f), Kind = Fern });
-                        }
+                        Floor(x, height, z, slope, forest, biome, ref rng, into);
 
                         continue;
                     }
 
-                    if (!rng.Chance(grass * grass))
+                    // On the bare mountain the paint is a blend everywhere: grass thins with it, it does not vanish.
+                    if (!rng.Chance(Massif.On ? grass * (0.65f + 0.35f * grass) + 0.35f * forest : grass * grass))
                     {
                         continue;
                     }
@@ -102,21 +137,70 @@ namespace GuWorld.Core.Gen
 
                     if (patch > 0.38f && rng.Chance(0.35f))
                     {
-                        kind = FlowersWhite + (int)(Math.Abs(patches.Perlin(x * 0.013f + 7, z * 0.013f)) * 7) % 3;
+                        // Each patch in its own colour.
+                        var colour = (int)(Math.Abs(patches.Perlin(x * 0.013f + 7, z * 0.013f)) * 9) % 4;
+                        kind = colour == 3 ? FlowersBlue : FlowersWhite + colour;
                     }
                     else if (patch < -0.25f && land.Moisture(p) > 0.45f)
                     {
                         kind = Tall;
                     }
 
-                    into.Add(new Tuft { X = x, Y = height, Z = z, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.75f, 1.25f), Kind = kind });
+                    // Low grass and high in patches of their own; now and then a tuft of the other sort.
+                    var look = kind == Tufts ? (patches.Perlin(x * 0.045f - 40, z * 0.045f + 11) + rng.Range(-0.2f, 0.2f) > 0.05f ? 3 + rng.Range(0, 2) : rng.Range(0, 3))
+                        : kind == Tall ? (patches.Perlin(x * 0.03f + 60, z * 0.03f) > 0.1f ? 1 : 0) : rng.Range(0, Models[kind].Length);
+                    into.Add(new Tuft { X = x, Y = height, Z = z, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.75f, 1.25f), Kind = kind, Look = look });
                 }
             }
         }
 
+        /// <summary>One place of the forest floor: ferns in thickets, the leaves its trees have dropped, thin grass where light comes in, a mushroom here and there.</summary>
+        static void Floor(float x, float height, float z, float slope, float forest, Biome biome, ref Rng rng, List<Tuft> into)
+        {
+            var thicket = patches.Perlin(x * 0.045f + 50, z * 0.045f - 20);
+            var needles = biome == Biome.PineForest || biome == Biome.Fir;
+            var tuft = new Tuft { X = x, Y = height, Z = z, Yaw = rng.Range(0f, 360f) };
+            var pick = rng.Value() / forest;
+            var ferns = Math.Max(0.015f, 0.10f + 0.42f * thicket);
+            var leaves = slope < 0.6f ? (Massif.On ? 0.19f : 0.11f) : 0;
+            var grass = (needles ? 0.09f : 0.2f) * Math.Max(0.2f, 1 - 1.6f * thicket) * (Massif.On ? 1.9f : 1);
+
+            if (pick < ferns)
+            {
+                tuft.Kind = Fern;
+                tuft.Look = thicket > 0.18f ? 1 + rng.Range(0, 2) : rng.Range(0, 2);
+                tuft.Scale = rng.Range(0.75f, 1.25f);
+            }
+            else if (pick < ferns + leaves)
+            {
+                tuft.Kind = Litter;
+                tuft.Look = rng.Chance(0.12f) ? 4 : LeavesOf(biome);
+                tuft.Scale = rng.Range(0.8f, 1.3f) * (Massif.On ? 0.52f : 1);
+                tuft.Lies = true;
+            }
+            else if (pick < ferns + leaves + grass)
+            {
+                tuft.Kind = Tufts;
+                tuft.Look = rng.Range(0, 3);
+                tuft.Scale = rng.Range(0.7f, 1.15f);
+            }
+            else if (pick < ferns + leaves + grass + 0.006f)
+            {
+                tuft.Kind = Mushroom;
+                tuft.Look = rng.Range(0, 3);
+                tuft.Scale = rng.Range(0.8f, 1.5f);
+            }
+            else
+            {
+                return;
+            }
+
+            into.Add(tuft);
+        }
+
         // ------------------------------------------------------------------ Meshes
 
-        /// <summary>The mesh of a kind of tuft (its origin at its root, ~0.3–1.6 m tall).</summary>
+        /// <summary>The mesh of a kind of tuft made in code, for when its models are missing (its origin at its root, ~0.3–1.6 m tall).</summary>
         public static MeshData Mesh(int kind)
         {
             var k = new Kit();
@@ -133,9 +217,10 @@ namespace GuWorld.Core.Gen
                 case FlowersWhite:
                 case FlowersRed:
                 case FlowersYellow:
+                case FlowersBlue:
                 {
                     Blades(k, ref rng, 6, 0.22f, 0.35f, 0.2f, Tint.Hex(0x5E8A3A), Tint.Hex(0x9AC070));
-                    var petal = kind == FlowersWhite ? Tint.Hex(0xF4F0F0) : kind == FlowersRed ? Tint.Hex(0xD84040) : Tint.Hex(0xF0C840);
+                    var petal = kind == FlowersWhite ? Tint.Hex(0xF4F0F0) : kind == FlowersRed ? Tint.Hex(0xD84040) : kind == FlowersBlue ? Tint.Hex(0x6078D0) : Tint.Hex(0xF0C840);
 
                     for (var f = 0; f < 4; f++)
                     {
@@ -159,6 +244,20 @@ namespace GuWorld.Core.Gen
                         Leaf(k, new V3(0, 0.02f, 0), mid, tip, across, Tint.Hex(0x3E6A2E), Tint.Hex(0x7AA850));
                     }
 
+                    break;
+                case Litter:
+                    for (var f = 0; f < 9; f++)
+                    {
+                        var at = new V3(rng.Range(-0.6f, 0.6f), 0.02f, rng.Range(-0.6f, 0.6f));
+                        var turn = rng.Range(0f, 6.28f);
+                        var to = new V3((float)Math.Sin(turn), 0, (float)Math.Cos(turn)) * 0.09f;
+                        Leaf(k, at, at + to * 0.5f + new V3(0, 0.02f, 0), at + to, new V3(to.Z, 0, -to.X) * 0.4f, Tint.Hex(0x7A5A30), Tint.Hex(0xA87A3C));
+                    }
+
+                    break;
+                case Mushroom:
+                    k.Post(0, 0, 0, 0.012f, 0.01f, 0.06f, 5, Tint.Hex(0xD8CCB0));
+                    k.Ball(new V3(0, 0.07f, 0), 0.04f, 0.6f, 6, 3, Tint.Hex(0x8A5A34));
                     break;
                 default:
                     Blades(k, ref rng, 8, 1.0f, 1.6f, 0.18f, Tint.Hex(0x5A6E3A), Tint.Hex(0xB8A868));

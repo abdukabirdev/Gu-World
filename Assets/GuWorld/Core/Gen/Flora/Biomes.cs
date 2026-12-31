@@ -29,6 +29,9 @@ namespace GuWorld.Core.Gen.Flora
         public float Patchiness = 0.5f;
         /// <summary>Added to every tree's turned leaves (a grove in full autumn, blossom time).</summary>
         public float Season;
+        /// <summary>The small trees of the understorey: how many to 1000 m², their kinds and shares.</summary>
+        public float Young;
+        public (string kind, float share)[] YoungTrees = new (string, float)[0];
         /// <summary>What grows under the trees (shrubs, boulders, reeds), per 1000 m², with sizes.</summary>
         public (Strewn kind, float perThousand, float min, float max)[] Undergrowth = new (Strewn, float, float, float)[0];
         /// <summary>The colour the far land is tinted (r, g, b multipliers) where this biome grows.</summary>
@@ -44,60 +47,70 @@ namespace GuWorld.Core.Gen.Flora
             {
                 Biome = Biome.PineForest, Name = "Pine forest", Density = 2.6f, Stature = 0.55f, Crowding = 0.6f, Wind = 6, Age = 0.5f, Patchiness = 0.6f,
                 Trees = new[] { ("pine", 0.78f), ("fir", 0.1f), ("camphor", 0.06f), ("deadwood", 0.06f) },
+                Young = 2.2f, YoungTrees = new[] { ("young_pine", 0.52f), ("young_fir", 0.14f), ("young_oak", 0.2f), ("snag", 0.14f) },
                 Undergrowth = new[] { (Strewn.Boulder, 0.25f, 0.8f, 2.4f), (Strewn.Shrub, 0.8f, 0.7f, 1.3f) },
             },
             new BiomeProfile
             {
                 Biome = Biome.Fir, Name = "Fir forest", Density = 3.2f, Stature = 0.6f, StatureSpread = 0.35f, Crowding = 0.8f, Wind = 4, Age = 0.6f, Patchiness = 0.35f,
                 Trees = new[] { ("fir", 0.8f), ("pine", 0.08f), ("birch", 0.07f), ("deadwood", 0.05f) },
+                Young = 2f, YoungTrees = new[] { ("young_fir", 0.74f), ("young_pine", 0.12f), ("snag", 0.14f) },
                 Undergrowth = new[] { (Strewn.Boulder, 0.4f, 0.8f, 2.6f), (Strewn.Shrub, 0.5f, 0.6f, 1.1f) },
             },
             new BiomeProfile
             {
                 Biome = Biome.Broadleaf, Name = "Broadleaf wood", Density = 2.3f, Stature = 0.5f, Crowding = 0.45f, Wind = 5, Age = 0.5f, Patchiness = 0.55f,
                 Trees = new[] { ("camphor", 0.4f), ("plum", 0.22f), ("maple", 0.14f), ("pine", 0.14f), ("birch", 0.1f) },
+                Young = 2.4f, YoungTrees = new[] { ("young_oak", 0.46f), ("young_maple", 0.2f), ("wild_plum", 0.18f), ("great_oak", 0.08f), ("snag", 0.08f) },
                 Undergrowth = new[] { (Strewn.Shrub, 1.6f, 0.7f, 1.4f), (Strewn.Boulder, 0.1f, 0.6f, 1.6f) },
             },
             new BiomeProfile
             {
                 Biome = Biome.Maple, Name = "Maple grove", Density = 2.4f, Stature = 0.55f, Crowding = 0.5f, Wind = 4, Age = 0.6f, Patchiness = 0.4f, Season = 0.1f,
                 Trees = new[] { ("maple", 0.75f), ("camphor", 0.15f), ("birch", 0.1f) },
+                Young = 2.2f, YoungTrees = new[] { ("young_maple", 0.7f), ("young_oak", 0.24f), ("snag", 0.06f) },
                 Undergrowth = new[] { (Strewn.Shrub, 1.2f, 0.6f, 1.2f), (Strewn.Boulder, 0.15f, 0.6f, 1.8f) },
             },
             new BiomeProfile
             {
                 Biome = Biome.Bamboo, Name = "Bamboo grove", Density = 3.4f, Stature = 0.6f, Crowding = 0.7f, Wind = 5, Age = 0.4f, Patchiness = 0.3f,
                 Trees = new[] { ("bamboo", 1f) },
+                Young = 6f, YoungTrees = new[] { ("spear_bamboo", 1f) },
                 Undergrowth = new[] { (Strewn.Shrub, 0.4f, 0.6f, 1.1f) },
             },
             new BiomeProfile
             {
                 Biome = Biome.Deadwood, Name = "Dead slopes", Density = 1f, Stature = 0.4f, StatureSpread = 0.4f, Crowding = 0.2f, Wind = 8, Age = 0.9f, Patchiness = 0.7f,
                 Trees = new[] { ("deadwood", 0.65f), ("pine", 0.25f), ("birch", 0.1f) },
+                Young = 1.6f, YoungTrees = new[] { ("snag", 0.75f), ("young_pine", 0.25f) },
                 Undergrowth = new[] { (Strewn.Boulder, 0.6f, 0.8f, 3f) },
             },
             new BiomeProfile
             {
                 Biome = Biome.Rock, Name = "Rock", Density = 0.14f, Stature = 0.25f, Crowding = 0, Wind = 8, Age = 0.8f, Patchiness = 0.8f,
                 Trees = new[] { ("pine", 0.8f), ("deadwood", 0.2f) },
+                Young = 0.5f, YoungTrees = new[] { ("young_pine", 0.85f), ("snag", 0.15f) },
                 Undergrowth = new[] { (Strewn.Boulder, 1.4f, 1f, 4.5f) },
             },
             new BiomeProfile
             {
                 Biome = Biome.Marsh, Name = "Marsh", Density = 0.5f, Stature = 0.35f, Crowding = 0.1f, Wind = 6, Age = 0.6f, Patchiness = 0.7f,
                 Trees = new[] { ("willow", 0.55f), ("deadwood", 0.45f) },
+                Young = 0.9f, YoungTrees = new[] { ("young_willow", 0.5f), ("snag", 0.5f) },
                 Undergrowth = new[] { (Strewn.Reeds, 4f, 0.7f, 1.4f), (Strewn.Shrub, 0.5f, 0.6f, 1f) },
             },
             new BiomeProfile
             {
                 Biome = Biome.Riverbank, Name = "Riverbank", Density = 0.45f, Stature = 0.55f, Crowding = 0.1f, Wind = 4, Age = 0.6f, Patchiness = 0.6f,
                 Trees = new[] { ("willow", 0.7f), ("plum", 0.15f), ("birch", 0.15f) },
+                Young = 1.4f, YoungTrees = new[] { ("young_willow", 0.7f), ("wild_plum", 0.18f), ("young_oak", 0.12f) },
                 Undergrowth = new[] { (Strewn.Reeds, 2.4f, 0.6f, 1.2f), (Strewn.Boulder, 0.6f, 0.6f, 1.8f) },
             },
             new BiomeProfile
             {
                 Biome = Biome.Meadow, Name = "Meadow", Density = 0.24f, Stature = 0.5f, Crowding = 0, Wind = 7, Age = 0.6f, Patchiness = 0.8f,
                 Trees = new[] { ("plum", 0.35f), ("pine", 0.3f), ("camphor", 0.15f), ("maple", 0.1f), ("birch", 0.1f) },
+                Young = 0.5f, YoungTrees = new[] { ("wild_plum", 0.35f), ("young_oak", 0.3f), ("great_oak", 0.15f), ("young_pine", 0.2f) },
                 Undergrowth = new[] { (Strewn.Shrub, 0.6f, 0.6f, 1.2f), (Strewn.Boulder, 0.12f, 0.8f, 2f) },
             },
         };

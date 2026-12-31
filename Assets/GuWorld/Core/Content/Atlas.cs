@@ -125,6 +125,12 @@ namespace GuWorld.Core
         /// <summary>The place a point is in (the smallest that holds it), or null in the wilds.</summary>
         public static PlaceDef PlaceAt(MapPoint at)
         {
+            // The bare mountain has no places of the plan.
+            if (Gen.Massif.On)
+            {
+                return null;
+            }
+
             PlaceDef best = null;
 
             foreach (var place in Places)
@@ -141,6 +147,11 @@ namespace GuWorld.Core
         /// <summary>The settlement a point is in, or null.</summary>
         public static SettlementDef SettlementAt(MapPoint at)
         {
+            if (Gen.Massif.On)
+            {
+                return null;
+            }
+
             if (!Big)
             {
                 return null;

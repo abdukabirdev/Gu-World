@@ -68,7 +68,7 @@ namespace GuWorld.UI
             loadingShare = loadingShown = 0;
             var middle = Centre(stage, 760, 330, 300);
             UiKit.Disp(loadingText, middle, 40, UiKit.GoldText, TextAnchor.MiddleCenter).Size(50);
-            UiKit.Lbl("Гора Цинмао · деревня Гу Юэ", middle, 11, UiKit.Muted, 0.4f, TextAnchor.MiddleCenter).Size(16);
+            UiKit.Lbl(WorldMode.Empty ? "Преподобный Гу · пустая карта" : "Гора Цинмао · деревня Гу Юэ", middle, 11, UiKit.Muted, 0.4f, TextAnchor.MiddleCenter).Size(16);
             Gap(middle, 26);
 
             // The bar: a hairline and a gold fill growing to the share made.
@@ -85,7 +85,7 @@ namespace GuWorld.UI
             loadingStep = UiKit.Label("", middle, 13, UiKit.Muted, TextAnchor.MiddleCenter);
             loadingStep.Size(20);
             Gap(middle, 34);
-            loadingTip = UiKit.Label(LoadingTips[tipAt % LoadingTips.Length], middle, 16, UiKit.Text2, TextAnchor.UpperCenter);
+            loadingTip = UiKit.Label(Tips[tipAt % Tips.Length], middle, 16, UiKit.Text2, TextAnchor.UpperCenter);
             loadingTip.horizontalOverflow = HorizontalWrapMode.Wrap;
             loadingTip.lineSpacing = 1.15f;
             loadingTip.Size(60);
@@ -108,7 +108,7 @@ namespace GuWorld.UI
             {
                 tipTime = 0;
                 tipAt++;
-                loadingTip.text = LoadingTips[tipAt % LoadingTips.Length];
+                loadingTip.text = Tips[tipAt % Tips.Length];
             }
         }
 
@@ -134,6 +134,13 @@ namespace GuWorld.UI
 
         void PausePage()
         {
+            if (WorldMode.Empty)
+            {
+                EmptyPause();
+
+                return;
+            }
+
             var stage = Dim(UiKit.Hex(0x2A3A50, 0.35f), "靜");
             UiKit.Orbit(stage, 620, UiKit.Gold.A(0.08f), 140, 10);
             UiKit.Orbit(stage, 820, UiKit.Gold.A(0.05f), -220, 0);

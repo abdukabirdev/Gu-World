@@ -170,15 +170,21 @@ namespace GuWorld.World
                     var colour = Models.Rgb(item != null ? item.Colour : 0x9FEFC4);
                     body = new GameObject("Plant");
                     body.transform.SetParent(t, false);
+                    var grown = GrassField.Herb(Def.Content, Def.Id, body.transform, out var top);
+                    var bloom = grown ? Mathf.Max(0.12f, top * 0.8f) : 0.5f;
                     var leaf = Models.Lit(Color.Lerp(colour, new Color(0.15f, 0.4f, 0.2f), 0.6f));
 
-                    for (var i = 0; i < 4; i++)
+                    for (var i = 0; i < 4 && !grown; i++)
                     {
                         Models.Shape("Leaf", body.transform, PrimitiveType.Sphere, leaf, new Vector3(Mathf.Sin(i * 1.6f) * 0.14f, 0.22f, Mathf.Cos(i * 1.6f) * 0.14f), new Vector3(0.1f, 0.5f, 0.24f), Quaternion.Euler(0, i * 90, 24));
                     }
 
-                    Models.Shape("Bloom", body.transform, PrimitiveType.Sphere, Models.Glow(colour), new Vector3(0, 0.5f, 0), Vector3.one * 0.16f);
-                    glow = Models.Part("Glow", body.transform, Models.Quad, Models.Glow(new Color(colour.r, colour.g, colour.b, 0.45f)), new Vector3(0, 0.5f, 0), Vector3.one * 1.1f);
+                    if (!grown)
+                    {
+                        Models.Shape("Bloom", body.transform, PrimitiveType.Sphere, Models.Glow(colour), new Vector3(0, 0.5f, 0), Vector3.one * 0.16f);
+                    }
+
+                    glow = Models.Part("Glow", body.transform, Models.Quad, Models.Glow(new Color(colour.r, colour.g, colour.b, grown ? 0.3f : 0.45f)), new Vector3(0, bloom, 0), Vector3.one * 1.1f);
                     glow.AddComponent<Billboard>();
                     break;
                 }

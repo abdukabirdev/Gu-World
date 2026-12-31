@@ -81,6 +81,8 @@ namespace GuWorld.Core.Gen.Flora
     public sealed class TreeModel
     {
         public TreeSpecies Species;
+        /// <summary>The name of its file, for a model made by hand (null for a grown one).</summary>
+        public string Name;
         public int Seed;
         public TreeParams Asked;
         public float Height;
@@ -98,6 +100,8 @@ namespace GuWorld.Core.Gen.Flora
         public MeshData Collision;
         /// <summary>The trunk and the limbs one can climb, for the climber.</summary>
         public List<TreeLimb> Climb = new List<TreeLimb>();
+        /// <summary>The way up a model made by hand, foothold by foothold, each within a jump of the last (empty when it cannot be climbed).</summary>
+        public V3[] Steps = new V3[0];
         public int Limbs, Cards;
     }
 

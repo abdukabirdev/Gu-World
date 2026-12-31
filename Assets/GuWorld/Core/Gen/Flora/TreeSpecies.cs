@@ -121,6 +121,28 @@ namespace GuWorld.Core.Gen.Flora
         public int Vines;
         /// <summary>Glowing moss in the bark's hollows (the ancient trees).</summary>
         public bool Glow;
+
+        /// <summary>
+        /// Its models made by hand (Resources/Flora), when it has them: a tree of the kind wears the one nearest
+        /// its height and lean. Where a model's file is missing the generator grows one like it.
+        /// </summary>
+        public TreeModelled[] Models;
+
+        /// <summary>A kind like this one with its own name, size and models: the great trees' small kin of the understorey.</summary>
+        public TreeSpecies As(string id, string name, float min, float max, params TreeModelled[] models)
+        {
+            var kin = (TreeSpecies)MemberwiseClone();
+            kin.Id = id;
+            kin.Name = name;
+            kin.MinHeight = min;
+            kin.MaxHeight = max;
+            kin.Models = models;
+            kin.Vines = 0;
+            kin.Fungus = 0;
+            kin.Glow = false;
+
+            return kin;
+        }
     }
 
     /// <summary>The kinds of tree of the mountain, by id.</summary>
@@ -227,8 +249,60 @@ namespace GuWorld.Core.Gen.Flora
             Bark = "bark_bamboo", BarkTile = 0.8f, Moss = 0, Lichen = 0, Fungus = 0,
         };
 
-        /// <summary>Every kind of tree, in a fixed order (variants are numbered by it).</summary>
-        public static readonly TreeSpecies[] All = { Pine, Fir, Cypress, Camphor, Maple, Plum, Willow, Birch, Deadwood, Ancient, Bamboo };
+        /// <summary>Pines of a man's age, crooked ones on the cliffs, broken and fallen ones among them.</summary>
+        public static readonly TreeSpecies YoungPine = Pine.As("young_pine", "Young pine", 2, 18,
+            new TreeModelled("Pine_Sprout", 1.6f), new TreeModelled("Pine_Fallen", 3.4f, 85, 1), new TreeModelled("Pine_Young", 5.7f), new TreeModelled("Pine_Cliff", 8.2f, 44, -3),
+            new TreeModelled("Pine_Broken", 9.5f), new TreeModelled("Pine_Adult", 15.4f), new TreeModelled("Pine_Old", 18.6f));
+
+        /// <summary>Firs from a knee-high spire to a full-grown one.</summary>
+        public static readonly TreeSpecies YoungFir = Fir.As("young_fir", "Young fir", 1.5f, 27,
+            new TreeModelled("Fir_Sprout", 1.2f), new TreeModelled("Fir_Young", 5.4f), new TreeModelled("Fir_Broken", 8.8f), new TreeModelled("Fir_Lean", 12.2f, 25, 11),
+            new TreeModelled("Fir_Adult", 16.8f), new TreeModelled("Fir_Old", 27.4f));
+
+        /// <summary>The broadleaf wood's own trees, small beside the camphors.</summary>
+        public static readonly TreeSpecies YoungOak = Camphor.As("young_oak", "Oak", 2.5f, 16,
+            new TreeModelled("Broad_Sprout", 2.1f), new TreeModelled("Broad_Young", 5.6f), new TreeModelled("Broad_Broken", 8.2f), new TreeModelled("Broad_Lean", 10.7f, 32, 4),
+            new TreeModelled("Broad_Adult", 11.7f), new TreeModelled("Broad_Old", 16.3f));
+
+        /// <summary>Maples as tall as a house.</summary>
+        public static readonly TreeSpecies YoungMaple = Maple.As("young_maple", "Young maple", 2, 12.5f,
+            new TreeModelled("Maple_Sprout", 1.8f), new TreeModelled("Maple_Young", 5f), new TreeModelled("Maple_Broken", 6.1f, 18, -144), new TreeModelled("Maple_Lean", 7.7f, 33, -14),
+            new TreeModelled("Maple_Adult", 8.8f), new TreeModelled("Maple_Old", 12.5f));
+
+        /// <summary>Plums gone wild, bent and split by the snow.</summary>
+        public static readonly TreeSpecies WildPlum = Plum.As("wild_plum", "Wild plum", 1.8f, 8.5f,
+            new TreeModelled("Plum_Sprout", 1.6f), new TreeModelled("Plum_Young", 3.8f), new TreeModelled("Plum_Broken", 4.6f, 14, 100), new TreeModelled("Plum_Lean", 5.7f, 42, 15),
+            new TreeModelled("Plum_Adult", 6.1f), new TreeModelled("Plum_Old", 8.3f));
+
+        /// <summary>Willows at the water's edge.</summary>
+        public static readonly TreeSpecies YoungWillow = Willow.As("young_willow", "Young willow", 2, 11.5f,
+            new TreeModelled("Willow_Sprout", 1.9f), new TreeModelled("Willow_Young", 4.7f), new TreeModelled("Willow_Broken", 7.5f), new TreeModelled("Willow_Lean", 8.3f, 39, 1),
+            new TreeModelled("Willow_Adult", 9.3f), new TreeModelled("Willow_Old", 11.7f));
+
+        /// <summary>Spear bamboo: single stems and small clumps, among the giant clumps.</summary>
+        public static readonly TreeSpecies SpearBamboo = Bamboo.As("spear_bamboo", "Spear bamboo", 1.5f, 20,
+            new TreeModelled("Bamboo_Sprout", 1.4f, 19, 61), new TreeModelled("Bamboo_Young", 5.7f), new TreeModelled("Bamboo_Cut", 12.5f), new TreeModelled("Bamboo_Lean", 13.5f, 21, 6),
+            new TreeModelled("Bamboo_Adult", 14.2f), new TreeModelled("Bamboo_Single", 14.6f), new TreeModelled("Bamboo_Old", 19.8f));
+
+        /// <summary>Dead trunks: hollow, leaning, lying.</summary>
+        public static readonly TreeSpecies Snag = Deadwood.As("snag", "Snag", 3, 12.5f,
+            new TreeModelled("Dead_Log", 2f, 85, 0), new TreeModelled("Dead_Snag", 3.2f), new TreeModelled("Dead_Lean", 5.9f, 65, -9), new TreeModelled("Dead_Young", 6.4f),
+            new TreeModelled("Dead_Adult", 11f), new TreeModelled("Dead_Hollow", 12.4f));
+
+        /// <summary>Broad old oaks one can climb limb by limb, hollow ones, fallen ones.</summary>
+        public static readonly TreeSpecies GreatOak = Camphor.As("great_oak", "Great oak", 13, 27,
+            new TreeModelled("Giant_Fallen", 3.8f, 85, -1), new TreeModelled("Giant_Young", 13.2f), new TreeModelled("Giant_Lean", 19.3f, 27, 14),
+            new TreeModelled("Giant_Hollow", 19.9f), new TreeModelled("Giant_Old_A", 25.2f), new TreeModelled("Giant_Old_B", 27.2f));
+
+        /// <summary>Every kind of tree, in a fixed order (variants are numbered by it): the great ones the generator grows, then their small kin made by hand.</summary>
+        public static readonly TreeSpecies[] All =
+        {
+            Pine, Fir, Cypress, Camphor, Maple, Plum, Willow, Birch, Deadwood, Ancient, Bamboo,
+            YoungPine, YoungFir, YoungOak, YoungMaple, WildPlum, YoungWillow, SpearBamboo, Snag, GreatOak,
+        };
+
+        /// <summary>How many of them the generator grows.</summary>
+        public const int Grown = 11;
 
         static Dictionary<string, TreeSpecies> byId;
 

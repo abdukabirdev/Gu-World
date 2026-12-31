@@ -70,6 +70,11 @@ namespace GuWorld.Core.Gen
         {
             this.world = world;
 
+            if (Massif.On)
+            {
+                return;
+            }
+
             // Everything placed by hand (the settlements' own people and things are inside them, and the settlements are kept clear anyway).
             foreach (var thing in Atlas.AllThings)
             {
@@ -99,6 +104,11 @@ namespace GuWorld.Core.Gen
         /// <summary>Everything strewn in the cell (cx, cz) of 64 m.</summary>
         public List<Instance> Cell(int cx, int cz)
         {
+            if (Massif.On)
+            {
+                return MountainWoods.Cell(world, cx, cz);
+            }
+
             var result = new List<Instance>();
             var rng = new Rng(cx, cz, 9901);
             var origin = new Vec2(cx * CellSize, cz * CellSize);
@@ -232,7 +242,97 @@ namespace GuWorld.Core.Gen
                 }
             }
 
+            Understorey(cx, cz, result, trees);
+
             return result;
+        }
+
+        /// <summary>
+        /// The small trees between the great ones: their own numbers, so what stood in a cell before them stands as it
+        /// did. They keep off the great trunks and one another, and grow thinner under a closed crown.
+        /// </summary>
+        void Understorey(int cx, int cz, List<Instance> into, List<(Vec2 at, float room)> trees)
+        {
+            const float step = 8;
+            var rng = new Rng(cx, cz, 5511);
+            var origin = new Vec2(cx * CellSize, cz * CellSize);
+            var steps = (int)(CellSize / step);
+            var young = new List<(Vec2 at, float room)>();
+
+            for (var j = 0; j < steps; j++)
+            {
+                for (var i = 0; i < steps; i++)
+                {
+                    var p = origin + new Vec2((i + rng.Value()) * step, (j + rng.Value()) * step);
+                    var chance = rng.Value();
+
+                    // The densest wood takes four places in ten: the rest need not ask the land.
+                    if (chance > 0.42f || Math.Abs(p.X) > Regions.Half - 60 || Math.Abs(p.Z) > Regions.Half - 60)
+                    {
+                        continue;
+                    }
+
+                    var height = world.Land.Height(p);
+                    var slope = world.Land.Slope(p.X, p.Z, 2.5f);
+                    var profile = Biomes.Of(world.Surface.BiomeAt(p, height, slope, world.Land.Moisture(p)));
+
+                    if (profile == null || profile.YoungTrees.Length == 0 || slope > 0.85f)
+                    {
+                        continue;
+                    }
+
+                    var patch = Noise.Smooth(-0.3f, 0.5f, density.Fbm(p.X * 0.011f + 31, p.Z * 0.011f - 17, 3));
+
+                    if (chance > profile.Young * step * step / 1000 * (0.35f + 1.3f * patch) * Woods.TreeLine(height) || !Allowed(p, 3))
+                    {
+                        continue;
+                    }
+
+                    var shares = new float[profile.YoungTrees.Length];
+
+                    for (var k = 0; k < shares.Length; k++)
+                    {
+                        shares[k] = profile.YoungTrees[k].share;
+                    }
+
+                    var species = Flora.Trees.Get(profile.YoungTrees[rng.Weighted(shares)].kind);
+
+                    if (species == null)
+                    {
+                        continue;
+                    }
+
+                    // Many small, few tall.
+                    var share = rng.Value();
+                    var tall = species.MinHeight + (species.MaxHeight - species.MinHeight) * share * share;
+                    var room = Math.Max(1.6f, tall * 0.35f);
+                    var crowded = false;
+
+                    foreach (var (at, other) in trees)
+                    {
+                        crowded |= Vec2.Distance(at, p) < 2.2f + 0.16f * other + room * 0.35f;
+                    }
+
+                    foreach (var (at, other) in young)
+                    {
+                        crowded |= Vec2.Distance(at, p) < (room + other) * 0.5f;
+                    }
+
+                    if (crowded)
+                    {
+                        continue;
+                    }
+
+                    young.Add((p, room));
+                    var downhill = Downhill(p);
+                    var lean = Math.Min(30, slope * 34) * rng.Value();
+                    into.Add(new Instance
+                    {
+                        Kind = Strewn.Tree, At = p, Yaw = rng.Range(0f, 360f), Scale = 1, Seed = (int)(rng.Next() & 0xFFFFFF), Species = Biomes.KindIndex(species.Id),
+                        Height = tall, Lean = lean, LeanTo = (float)(Math.Atan2(downhill.Z, downhill.X) * 180 / Math.PI), Crowding = 0.4f, Age = 0.4f,
+                    });
+                }
+            }
         }
 
         /// <summary>How far apart trees stand, centre to centre: about their crowns' width, less where crowded.</summary>

@@ -97,6 +97,8 @@ namespace GuWorld.Core
         public List<Tally> BanditsBeaten = new List<Tally>();
         /// <summary>The hour of the day, 0–24.</summary>
         public float Hour = 9;
+        /// <summary>What was done to the land, the trees and the stones, as text (Living.LivingWorld.Save); "" for an untouched world.</summary>
+        public string Living = "";
 
         // ---------------------------------------------------------------- The wider world (version 2)
 

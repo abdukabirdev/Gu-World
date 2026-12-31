@@ -138,7 +138,7 @@ namespace GuWorld.Core
         }
 
         /// <summary>The height above which the rain falls as snow, metres.</summary>
-        public const float SnowLine = 420;
+        public static float SnowLine => Gen.Massif.On ? Gen.Massif.SnowLine : 420;
 
         public static string Name(Sky sky)
         {

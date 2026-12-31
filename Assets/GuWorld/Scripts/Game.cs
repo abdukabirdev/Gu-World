@@ -134,6 +134,34 @@ namespace GuWorld
             Apply();
         }
 
+        /// <summary>
+        /// The faint shade in the corners (ambient occlusion). It asks for the depth of the whole scene first, so every tree is
+        /// drawn once more: too dear for what one sees of it. In the editor it is left alone, there it would be written into the project.
+        /// </summary>
+        public static void Corners(UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urp, bool on)
+        {
+            if (Application.isEditor)
+            {
+                return;
+            }
+
+            foreach (var data in urp.rendererDataList)
+            {
+                if (data == null)
+                {
+                    continue;
+                }
+
+                foreach (var feature in data.rendererFeatures)
+                {
+                    if (feature != null && feature.GetType().Name.Contains("AmbientOcclusion"))
+                    {
+                        feature.SetActive(on);
+                    }
+                }
+            }
+        }
+
         /// <summary>The numbers that take effect at once (the tier's own wait for the world to be built again).</summary>
         static void Apply()
         {
@@ -147,6 +175,16 @@ namespace GuWorld
                 urp.renderScale = Now.Scale;
                 urp.shadowDistance = Now.Shadows;
                 urp.msaaSampleCount = Now.Msaa;
+
+                // On the bare mountain a hundred and fifty trees a hectare are drawn again for every ring of the shadow map: two rings unless the card is a strong one.
+                if (WorldMode.Empty)
+                {
+                    urp.shadowCascadeCount = Now.Tier >= 2 ? 4 : 2;
+                    urp.cascade2Split = 0.28f;
+                    // Nothing on the map looks through a copy of the picture.
+                    urp.supportsCameraOpaqueTexture = false;
+                    Corners(urp, Now.Tier >= 2);
+                }
             }
 
             if (Game.Rig != null)
@@ -174,6 +212,12 @@ namespace GuWorld
     public static class WorldMode
     {
         public static bool Big = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-smallworld") < 0;
+
+        /// <summary>
+        /// Only the bare mountain made in Blender (World/Mountain): no houses, no people, no hero, no enemies, no story.
+        /// This is the game now; the whole of the old one is still here and starts with `-oldworld` on the command line.
+        /// </summary>
+        public static readonly bool Empty = Big && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-oldworld") < 0;
     }
 
     /// <summary>
@@ -189,6 +233,23 @@ namespace GuWorld
         public static CameraRig Rig { get; private set; }
         public static Ui Ui { get; private set; }
         public static bool Playing { get; private set; }
+
+        /// <summary>Whether there is anyone the world is made round: the hero, or whoever walks the empty map.</summary>
+        public static bool Someone => Hero != null || Wanderer.Instance != null;
+
+        /// <summary>The place the world is made round: the hero's, the wanderer's on the empty map, else the camera's.</summary>
+        public static Vector3 Focus => CameraRig.Photo.HasValue && WorldMode.Empty ? CameraRig.Photo.Value.at : Hero != null ? Hero.transform.position : Wanderer.Instance != null ? Wanderer.Instance.transform.position : Rig != null ? Rig.transform.position : Vector3.zero;
+
+        /// <summary>The empty map begins: a guest's session keeps its days, nothing is ever saved.</summary>
+        public static void Enter(Session guest)
+        {
+            SandboxOnly = true;
+            Session = guest;
+            Time.timeScale = 1;
+        }
+
+        /// <summary>The empty map stands and may be walked.</summary>
+        public static void Play(bool on) => Playing = on;
 
         /// <summary>The world stands still (a menu is open).</summary>
         public static bool Frozen => Time.timeScale == 0;
@@ -355,6 +416,7 @@ namespace GuWorld
         {
             ErrorLog.Start();
             AutoTest.Detect();
+            Core.Gen.Massif.On = WorldMode.Empty;
             Quality.Load();
             Prefs.ApplyScreen();
             runner = new GameObject("Runner").AddComponent<Runner>();
@@ -365,6 +427,19 @@ namespace GuWorld
             Sound.AudioDirector.Make(transform);
             Ui = new GameObject("Interface").AddComponent<Ui>();
             Ui.transform.SetParent(transform, false);
+
+            if (WorldMode.Empty)
+            {
+                if (AutoTest.On)
+                {
+                    AutoMap.Start(this);
+                }
+
+                EmptyMap.Make(transform);
+
+                return;
+            }
+
             Ui.Show(AutoTest.On ? Ui.Page.Title : Ui.Page.Splash);
 
             if (AutoTest.On)
@@ -406,7 +481,7 @@ namespace GuWorld
         public static void Save()
         {
             // Nothing of the immortal aperture is kept: the save waits until the hero is back.
-            if (AutoTest.On || Session == null || !Playing || Session.Dead || Session.InSandbox || World.Rooms.Inside || SandboxOnly)
+            if (WorldMode.Empty || AutoTest.On || Session == null || !Playing || Session.Dead || Session.InSandbox || World.Rooms.Inside || SandboxOnly)
             {
                 return;
             }
@@ -420,6 +495,7 @@ namespace GuWorld
             }
 
             Session.State.Hour = Atmosphere.Hour;
+            Session.State.Living = LivingField.Saved(Session.State.Living);
 
             try
             {
@@ -620,6 +696,8 @@ namespace GuWorld
                     yield return null;
                     GrassField.Make(world.transform, plan);
                     Debug.Log("GU World load: GrassField made");
+                    LivingField.Make(world.transform, plan);
+                    Debug.Log("GU World load: LivingField made");
                     Governor.Make(world.transform);
                     Debug.Log("GU World load: Governor made");
                     Ui.LoadingProgress(0.86f, "Люди");
@@ -969,7 +1047,17 @@ namespace GuWorld
 
             hitStopping = false;
         }
-        public static void Say(string line) => Ui?.Toast(line);
+        public static void Say(string line)
+        {
+            if (WorldMode.Empty)
+            {
+                EmptyMap.Instance?.Say(line);
+            }
+            else
+            {
+                Ui?.Toast(line);
+            }
+        }
         public static Coroutine Run(IEnumerator routine) => Instance.runner.StartCoroutine(routine);
 
         public static void EnemyKilled(Enemy enemy)

@@ -4,7 +4,8 @@
 // colour of depth (clear and green at the shallows, dark teal in the deep, seen through by the
 // scene's depth), foam where the water meets the bank and where it runs fast, and the fog.
 // The mesh's vertex colour carries the flow: rg = the way it runs (x, z) * 0.5 + 0.5, b = how far
-// from the bank (0 at the edge, 1 in the middle), a = how fast. Found by name (GuWorld/Water).
+// from the bank (0 at the edge, 1 in the middle), a = how fast; its uv the metres across and along,
+// its normal how the stream falls. Found by name (GuWorld/Water).
 Shader "GuWorld/Water"
 {
     Properties
@@ -21,6 +22,10 @@ Shader "GuWorld/Water"
         _FoamShore("Foam at the bank (metres)", Range(0, 2)) = 0.6
         _FoamRapids("Foam in rapids", Range(0, 2)) = 1
         _Opacity("Least opacity", Range(0, 1)) = 0.55
+        [NoScaleOffset] _Rim("How high the land stands round it, by the ways from its middle", 2D) = "black" {}
+        _PoolAt("Its middle (x, z), its radius, 1 if there is a rim (2: a stream that comes out of it)", Vector) = (0, 0, 1, 0)
+        _FallWay("Where a fall comes down: its way, half its width, how high; the pool's own level", Vector) = (0, 0, 0, 0)
+        _Mirror("How much of the sky it mirrors", Range(0, 1)) = 1
     }
 
     SubShader
@@ -45,6 +50,7 @@ Shader "GuWorld/Water"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Mountain.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _Deep;
@@ -59,7 +65,13 @@ Shader "GuWorld/Water"
                 half _FoamShore;
                 half _FoamRapids;
                 half _Opacity;
+                float4 _PoolAt;
+                float4 _FallWay;
+                half _Mirror;
             CBUFFER_END
+
+            TEXTURE2D(_Rim);
+            SAMPLER(sampler_Rim);
 
             // The sky's colours, set by the game's atmosphere every frame (a fallback grey-blue if not).
             half4 _GW_SkyTop;
@@ -68,6 +80,7 @@ Shader "GuWorld/Water"
             struct Attributes
             {
                 float4 positionOS : POSITION;
+                float3 normalOS : NORMAL;
                 float2 uv : TEXCOORD0;
                 half4 colour : COLOR;
             };
@@ -79,7 +92,8 @@ Shader "GuWorld/Water"
                 float4 screen : TEXCOORD1;
                 half4 colour : TEXCOORD2;
                 float2 uv : TEXCOORD3;
-                half fog : TEXCOORD4;
+                // How the stream falls; the fog's share.
+                half4 lean : TEXCOORD4;
             };
 
             Varyings Vertex(Attributes input)
@@ -91,7 +105,7 @@ Shader "GuWorld/Water"
                 output.screen = ComputeScreenPos(position.positionCS);
                 output.colour = input.colour;
                 output.uv = input.uv;
-                output.fog = ComputeFogFactor(position.positionCS.z);
+                output.lean = half4(TransformObjectToWorldNormal(input.normalOS), ComputeFogFactor(position.positionCS.z));
                 return output;
             }
 
@@ -138,6 +152,13 @@ Shader "GuWorld/Water"
                 return slope;
             }
 
+            // The white of rapids: streaks torn along the current, winding round what lies in the bed (q: metres across and along).
+            float Torn(float2 q)
+            {
+                q.x += (NoiseGrad(q * float2(0.60, 0.38) + 3.7).x - 0.5) * 1.1;
+                return NoiseGrad(q * float2(1.25, 0.30)).x * 0.40 + NoiseGrad(q * float2(3.9, 0.95) + 7.7).x * 0.36 + NoiseGrad(q * float2(11.0, 3.1) + 3.1).x * 0.24;
+            }
+
             half4 Fragment(Varyings input) : SV_Target
             {
                 float3 world = input.positionWS;
@@ -161,7 +182,8 @@ Shader "GuWorld/Water"
                 // Fine ripples that do not follow the current (the wind's).
                 slope += Waves(world.xz * 1.9 + _Time.y * float2(0.31, -0.23)) * _Ripples * 0.25;
 
-                float3 normal = normalize(float3(-slope.x, 1, -slope.y));
+                float3 fall = normalize(input.lean.xyz);
+                float3 normal = normalize(float3(fall.x / max(0.2, fall.y) - slope.x, 1, fall.z / max(0.2, fall.y) - slope.y));
                 float3 view = normalize(GetWorldSpaceViewDir(world));
 
                 // The depth of water under this point, from the scene's depth (if the camera keeps it).
@@ -180,6 +202,9 @@ Shader "GuWorld/Water"
                 Light sun = GetMainLight(TransformWorldToShadowCoord(world));
                 half shadow = lerp(0.55, 1, sun.shadowAttenuation);
                 water *= (0.35 + 0.65 * saturate(dot(normal, sun.direction) * 0.5 + 0.5)) * shadow;
+                // By night and under a storm the water and its foam are as dark as all else.
+                half3 bright = saturate((sun.color * (0.30 + 0.35 * shadow * GuSunAt(world)) + SampleSH(half3(0, 1, 0))) * 0.95);
+                water *= bright;
                 water += SampleSH(normal) * 0.12;
 
                 // The sky reflected (Fresnel, Schlick's with the water's 0.02).
@@ -188,6 +213,48 @@ Shader "GuWorld/Water"
                 half3 top = _GW_SkyTop.a > 0 ? _GW_SkyTop.rgb : half3(0.25, 0.35, 0.5);
                 half3 horizon = _GW_SkyHorizon.a > 0 ? _GW_SkyHorizon.rgb : half3(0.55, 0.62, 0.7);
                 half3 sky = lerp(horizon, top, saturate(reflected.y * 1.6));
+                // Where the mountain stands between the water and the sun, it is mostly the mountain that is mirrored.
+                half open = _GuCover.x == 0 ? 1 : lerp(0.42, 1, GuSunAt(world));
+
+                // A pool under a wall mirrors the wall as high as it stands, and the white of the fall in it.
+                float2 from = world.xz - _PoolAt.xy;
+                // The stream that leaves it takes over by its edge, and mirrors the wall no farther than it is seen there.
+                float out_ = length(from) / max(1, _PoolAt.z);
+                half its = _PoolAt.w > 1.5 ? (1 - smoothstep(1.0, 2.2, out_)) * step(abs(world.y - _FallWay.w), 8) : _PoolAt.w;
+
+                [branch] if (its > 0.004)
+                {
+                    float2 way = reflected.xz / max(0.001, length(reflected.xz));
+                    float along = dot(from, way);
+                    float to = max(3, -along + sqrt(max(0, along * along + _PoolAt.z * _PoolAt.z - dot(from, from))));
+                    float2 hit = from + way * to;
+                    float round = atan2(hit.x, hit.y) * 0.15915494;
+                    float steep = max(0, reflected.y) / max(0.02, length(reflected.xz)) * to / _PoolAt.z;
+                    float rim = SAMPLE_TEXTURE2D_LOD(_Rim, sampler_Rim, float2(round, 0.5), 0).r * 4;
+                    half3 lights = SampleSH(half3(0, 0.6, 0)) + sun.color * 0.30 * GuSunAt(world + float3(0, 50, 0));
+                    half3 stone = half3(0.120, 0.117, 0.110) * lights * (0.60 + 0.80 * GuPatch(float2(round * 110, steep * 9)));
+                    float off = abs(frac(round - _FallWay.x + 0.5) - 0.5);
+                    half white = smoothstep(_FallWay.y * 1.7, _FallWay.y * 0.6, off) * smoothstep(_FallWay.z * 1.05, _FallWay.z * 0.9, steep);
+                    stone = lerp(stone, _Foam.rgb * lights * 0.75, white * 0.85);
+                    sky = lerp(sky, stone, smoothstep(-0.08, 0.08, rim - steep) * its);
+                    open = lerp(open, 1, its);
+                }
+
+                // A river between its banks mirrors the far one, as high as its slope and its trees stand, not the bare sky down to the water.
+                // Looked down upon it shows its own depth: the bank would lie on it in blots.
+                half low = _GuCover.x != 0 && _Mirror > 0.9 ? smoothstep(0.40, 0.14, view.y) * (1 - its) * 0.75 : 0;
+
+                [branch] if (low > 0.004)
+                {
+                    float flat_ = max(0.02, length(reflected.xz));
+                    float2 there = world.xz + reflected.xz / flat_ * 55;
+                    half3 bank = SAMPLE_TEXTURE2D_LOD(_GuLand, sampler_GuLand, there / (GU_HALF * 2) + 0.5, 1).rgb;
+                    float rim = 0.05 + 0.32 * GuPatch(there * 0.045);
+                    half3 lit = SampleSH(half3(0, 0.6, 0)) + sun.color * 0.30 * GuSunAt(world);
+                    sky = lerp(sky, bank * lit * 0.85, smoothstep(-0.12, 0.10, rim - max(0, reflected.y) / flat_) * low);
+                }
+
+                sky *= open * _Mirror;
                 half3 colour = lerp(water, sky, saturate(fresnel * 0.85));
 
                 // The sun's glitter.
@@ -195,17 +262,31 @@ Shader "GuWorld/Water"
                 half glitter = pow(saturate(dot(normal, half_)), 180) * _Sun * shadow;
                 colour += sun.color * glitter;
 
-                // Foam: a band at the bank where the water is shallow, and the white of rapids.
-                float foamNoise = NoiseGrad(world.xz * 0.9 - flow * _Time.y * run * 0.5).x;
-                half shore = saturate(1 - depth / max(0.01, _FoamShore)) * step(0.35, foamNoise + 0.25);
-                half rapids = saturate((speed - 0.45) * 2.5) * _FoamRapids * step(0.55, foamNoise + speed * 0.3);
-                half foam = saturate(shore * 0.8 + rapids);
-                colour = lerp(colour, _Foam.rgb * (0.6 + 0.4 * shadow), foam);
+                // Foam: a broken band where the water meets the bank and the stones, and the white of rapids.
+                float foamNoise = NoiseGrad(world.xz * 2.3 + _Time.y * float2(0.21, -0.17)).x;
+                half shore = saturate(1 - depth / max(0.01, _FoamShore)) * smoothstep(0.30, 0.62, foamNoise);
+                half rapids = 0;
+                half body = 0.5;
+
+                [branch] if (speed > 0.32 && _FoamRapids > 0)
+                {
+                    // The same two phases, in the stream's own metres; what the blend takes from the contrast is given back.
+                    float reach = (0.7 + 2.6 * speed) / 0.35;
+                    float a = Torn(input.uv - float2(0, phaseA * reach)) - 0.5;
+                    float b = Torn(input.uv - float2(4.1, phaseB * reach + 9.3)) - 0.5;
+                    body = 0.5 + (a * weightA + b * (1 - weightA)) / sqrt(max(0.3, weightA * weightA + (1 - weightA) * (1 - weightA)));
+                    half least = lerp(0.70, 0.50, saturate((speed - 0.32) * 1.6));
+                    rapids = smoothstep(least, least + 0.17, body) * saturate(_FoamRapids) * saturate(middle * 6);
+                }
+
+                half foam = saturate(shore * 0.6 + rapids * 0.86);
+                colour = lerp(colour, _Foam.rgb * (0.5 + 0.35 * shadow) * (0.62 + 0.6 * body) * bright, foam);
 
                 // Seen through where it is shallow, and at the bank it thins out to nothing.
                 half alpha = saturate(lerp(_Opacity, 1, 1 - shallowShare) + fresnel * 0.4 + foam);
                 alpha *= saturate(depth * 4);
-                colour = MixFog(colour, input.fog);
+                alpha *= _PoolAt.w > 1.5 && its > 0 ? smoothstep(0.86, 1.04, out_) : 1;
+                colour = _GuCover.x == 0 ? MixFog(colour, input.lean.w) : GuAir(colour, world);
 
                 return half4(colour, alpha);
             }

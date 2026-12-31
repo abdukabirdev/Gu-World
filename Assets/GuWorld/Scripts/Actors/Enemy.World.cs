@@ -235,7 +235,7 @@ namespace GuWorld.Actors
                             {
                                 AfflictHero(skill);
                             }
-                        });
+                        }).Carry(Core.Living.Impact.Of(skill, gu.Path, GuDamage(gu), World.LivingField.To(from), World.LivingField.To(direction)));
                     }
 
                     yield return Still(0.4f);
@@ -270,6 +270,7 @@ namespace GuWorld.Actors
                     Telegraph.Circle(centre, skill.Shape == SkillShape.Nova ? radius : radius * 0.6f, 0.85f, hue);
                     yield return Still(0.85f, skill.Shape == SkillShape.Cone);
                     Effects.Wave(centre, hue, radius, 0.45f);
+                    World.LivingField.Strike(Core.Living.Impact.Of(skill, gu.Path, GuDamage(gu), World.LivingField.To(Game.Ground(centre) + Vector3.up * 0.2f), World.LivingField.To(skill.Shape == SkillShape.Nova ? Vector3.down : transform.forward)));
 
                     if (Hero != null && (Hero.transform.position - centre).magnitude <= (skill.Shape == SkillShape.Nova ? radius : radius * 0.6f) + Hero.Radius && !Hero.Airborne)
                     {
@@ -294,6 +295,7 @@ namespace GuWorld.Actors
                     for (var i = 0; i < strikes && alive; i++)
                     {
                         Effects.Pillar(spot, hue, skill.Radius * 0.5f, 10, 0.35f);
+                        World.LivingField.Strike(Core.Living.Impact.Of(skill, gu.Path, GuDamage(gu) * 0.6f, World.LivingField.To(Game.Ground(spot) + Vector3.up * 0.1f), World.LivingField.To(Vector3.down)));
 
                         if (Hero != null && (Hero.transform.position - spot).magnitude <= skill.Radius + Hero.Radius)
                         {

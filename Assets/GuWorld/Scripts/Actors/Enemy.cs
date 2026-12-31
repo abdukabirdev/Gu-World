@@ -721,6 +721,13 @@ namespace GuWorld.Actors
             yield return Still(heavy ? 0.6f : 0.45f, false);
         }
 
+        /// <summary>Its strength upon the world: by its own damage, the same measure as the hero's.</summary>
+        Core.Living.Impact Force(Core.Living.ImpactKind kind, float share, Vector3 at, Vector3 way, float radius) =>
+            new Core.Living.Impact(kind, Def.Damage * share / Core.Living.Impact.DamagePerPower, World.LivingField.To(at), World.LivingField.To(way), radius);
+
+        /// <summary>A blow of its weight on the ground it stands on.</summary>
+        void Shakes(Core.Living.ImpactKind kind, float share, float radius) => World.LivingField.Strike(Force(kind, share, transform.position, Vector3.down, radius));
+
         IEnumerator Slam(float radius, float windup, float power)
         {
             var mark = Telegraph.Circle(transform.position, radius, windup);
@@ -740,6 +747,7 @@ namespace GuWorld.Actors
 
             Effects.Wave(transform.position, colour, radius, 0.45f);
             Game.Shake(0.35f);
+            Shakes(Core.Living.ImpactKind.Blow, power, radius * 0.4f);
 
             if (HeroInReach(radius) && !Hero.Airborne)
             {
@@ -766,7 +774,7 @@ namespace GuWorld.Actors
                     {
                         HitHero(Def.Damage, transform.position);
                     }
-                });
+                }).Carry(Force(Core.Living.ImpactKind.Blow, 0.7f, from, target - from, 0.55f));
                 yield return Still(0.25f);
             }
 
@@ -791,7 +799,7 @@ namespace GuWorld.Actors
                     {
                         HitHero(Def.Damage, transform.position);
                     }
-                });
+                }).Carry(Force(Core.Living.ImpactKind.Cut, 1, from, direction, 1));
             }
 
             yield return Still(0.5f, false);
@@ -808,12 +816,20 @@ namespace GuWorld.Actors
             yield return Still(0.95f, false);
             Animate("run", 2);
             var struck = false;
+            var felt = 0f;
 
             for (var gone = 0f; gone < length && alive;)
             {
                 var step = 24 * Time.deltaTime;
                 gone += step;
                 Walk(direction * 24, Time.deltaTime);
+
+                if (gone - felt > 2)
+                {
+                    // Saplings break before it, trunks shake.
+                    felt = gone;
+                    World.LivingField.Strike(Force(Core.Living.ImpactKind.Blow, 1.5f, transform.position + Vector3.up * 0.8f + direction * Radius, direction, Radius + 0.3f), false);
+                }
 
                 if (!struck && HeroInReach(Def.AttackRange))
                 {
@@ -841,6 +857,7 @@ namespace GuWorld.Actors
             yield return Dash(by, 0.7f, 4.5f);
             Effects.Wave(transform.position, colour, radius, 0.5f);
             Game.Shake(0.5f);
+            Shakes(Core.Living.ImpactKind.Blow, 1.8f, radius * 0.45f);
 
             if (HeroInReach(radius) && !Hero.Airborne)
             {
@@ -955,6 +972,7 @@ namespace GuWorld.Actors
             foreach (var spot in spots)
             {
                 Effects.Pillar(spot, colour, 3, 14, 0.5f);
+                World.LivingField.Strike(Force(Core.Living.ImpactKind.Blast, 1.3f, Game.Ground(spot), Vector3.down, 2.2f));
 
                 if (Hero != null && Hero.Alive && (Hero.transform.position - spot).magnitude < 4 + Hero.Radius)
                 {

@@ -56,6 +56,23 @@ namespace GuWorld.Core.Gen
                 clock.Restart();
             }
 
+            if (Massif.On)
+            {
+                // The bare mountain made in Blender: the land, its water and what grows on it, nothing else.
+                Massif.Read();
+                Stage("mountain");
+                Land = new Land();
+                Waters = new Waters(Land);
+                Land.SetWaters(Waters);
+                Stage("waters");
+                Roads = new Roads();
+                Surface = new Surface(this);
+                Scatter = new Scatter(this);
+                Stage("surface");
+
+                return;
+            }
+
             Land = new Land();
             Stage("land");
             Waters = new Waters(Land);

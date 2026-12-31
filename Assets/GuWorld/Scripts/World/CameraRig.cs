@@ -41,7 +41,8 @@ namespace GuWorld.World
             var rig = root.AddComponent<CameraRig>();
             rig.view = root.AddComponent<Camera>();
             rig.view.nearClipPlane = 0.15f;
-            rig.view.farClipPlane = 3200;
+            // On the bare mountain one sees the ranges thirty-six kilometres away.
+            rig.view.farClipPlane = WorldMode.Empty ? 46000 : 3200;
             rig.view.fieldOfView = 58;
             rig.view.clearFlags = CameraClearFlags.SolidColor;
             root.AddComponent<AudioListener>();
@@ -81,6 +82,16 @@ namespace GuWorld.World
                 var colours = profile.Add<ColorAdjustments>(true);
                 colours.contrast.Override(8);
                 colours.saturation.Override(6);
+
+                if (WorldMode.Empty)
+                {
+                    // Snow and pale rock in the full sun keep their shape instead of burning out.
+                    var tones = profile.Add<Tonemapping>(true);
+                    tones.mode.Override(TonemappingMode.Neutral);
+                    colours.contrast.Override(12);
+                    vignette.intensity.Override(0.2f);
+                }
+
                 volume.profile = profile;
             }
 
@@ -114,8 +125,31 @@ namespace GuWorld.World
 
         void LateUpdate()
         {
+            if (Photo.HasValue && WorldMode.Empty)
+            {
+                transform.position = Photo.Value.at;
+                transform.rotation = Photo.Value.turn;
+
+                return;
+            }
+
+            if (Wanderer.Instance != null)
+            {
+                // The empty map: whoever walks it carries the camera (World/Mountain/Wanderer); the pointer is free in the menu only.
+                var walks = Game.Playing && !Game.Busy && !Game.Frozen;
+                Cursor.lockState = walks ? CursorLockMode.Locked : CursorLockMode.None;
+                Cursor.visible = !walks;
+
+                return;
+            }
+
             if (hero == null)
             {
+                if (WorldMode.Empty)
+                {
+                    return;
+                }
+
                 // The title: a slow turn over where the village will be.
                 transform.rotation = Quaternion.Euler(16, Time.unscaledTime * 2.5f, 0);
                 Cursor.lockState = CursorLockMode.None;

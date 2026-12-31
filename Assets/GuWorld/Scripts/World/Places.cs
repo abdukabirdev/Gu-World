@@ -162,7 +162,7 @@ namespace GuWorld.World
         }
 
         /// <summary>Spray at a waterfall's foot: soft white puffs rising and drifting, a mist that stays.</summary>
-        static void Spray(Transform parent, Waters.Fall fall)
+        public static void Spray(Transform parent, Waters.Fall fall)
         {
             var foot = new Vector3(fall.Foot.X, fall.Bottom + 0.3f, fall.Foot.Z);
             var spray = new GameObject("Spray");

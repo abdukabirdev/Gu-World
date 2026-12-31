@@ -92,6 +92,36 @@ static partial class Program
             return failures == 0 ? 0 : 1;
         }
 
+        // The bare mountain made in Blender, alone: `mountain`, and `mountain land` paints its picture from afar.
+        if (Array.IndexOf(args, "mountain") >= 0)
+        {
+            MountainChecks.Run(repo, Check, Array.IndexOf(args, "land") >= 0);
+
+            foreach (var line in notes)
+            {
+                Console.WriteLine(line);
+            }
+
+            Console.WriteLine(failures == 0 ? "\nALL MOUNTAIN CHECKS PASSED" : $"\n{failures} MOUNTAIN CHECK(S) FAILED");
+
+            return failures == 0 ? 0 : 1;
+        }
+
+        // The living world alone: soil, trees, stones, fire, water and their chains.
+        if (Array.IndexOf(args, "living") >= 0)
+        {
+            LivingRules();
+
+            foreach (var line in notes)
+            {
+                Console.WriteLine(line);
+            }
+
+            Console.WriteLine(failures == 0 ? "\nALL LIVING CHECKS PASSED" : $"\n{failures} LIVING CHECK(S) FAILED");
+
+            return failures == 0 ? 0 : 1;
+        }
+
         Content(repo);
         Rules();
         MoreRules();
@@ -116,6 +146,7 @@ static partial class Program
         MoveRules();
         BlowRules();
         FreshRules();
+        LivingRules();
         var report = new List<string>();
 
         if (Array.IndexOf(args, "audio") >= 0 || Array.IndexOf(args, "all") >= 0)

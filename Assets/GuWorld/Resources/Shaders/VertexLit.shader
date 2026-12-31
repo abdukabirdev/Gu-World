@@ -13,6 +13,7 @@ Shader "GuWorld/VertexLit"
         _Wrap("Light wrap (half-Lambert share)", Range(0, 1)) = 0.35
         _Ambient("Ambient share", Range(0, 2)) = 0.9
         _Sway("Sway in the wind (by height)", Range(0, 0.2)) = 0
+        [Toggle] _Seen("Vertex colours as the eye sees them (from Blender)", Float) = 0
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
     }
 
@@ -31,7 +32,10 @@ Shader "GuWorld/VertexLit"
             half _Wrap;
             half _Ambient;
             half _Sway;
+            half _Seen;
         CBUFFER_END
+
+        #include "Living.hlsl"
 
         // Plants lean with the wind: more at the top, a slow wave across the world.
         float3 Swayed(float3 positionOS, float3 positionWS)
@@ -39,6 +43,14 @@ Shader "GuWorld/VertexLit"
             float wave = sin(_Time.y * 1.3 + positionWS.x * 0.11 + positionWS.z * 0.07) + 0.4 * sin(_Time.y * 2.9 + positionWS.z * 0.23);
             positionWS.x += wave * _Sway * max(0, positionOS.y);
             positionWS.z += wave * _Sway * 0.6 * max(0, positionOS.y);
+
+            // Only what sways gives way to a blow (grass, reeds, shrubs; not boulders and bridges).
+            if (_Sway > 0.001)
+            {
+                float3 foot = TransformObjectToWorld(float3(0, 0, 0));
+                positionWS += GuShock(foot, positionWS.y - foot.y, 0);
+            }
+
             return positionWS;
         }
         ENDHLSL
@@ -61,8 +73,11 @@ Shader "GuWorld/VertexLit"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
+            // Drawn many at once they have no light probes of their own: with the arrays asked for, the sky's light came as nothing.
+            #pragma instancing_options nolightprobe nolightmap
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Mountain.hlsl"
 
             struct Attributes
             {
@@ -79,7 +94,8 @@ Shader "GuWorld/VertexLit"
                 float2 uv : TEXCOORD0;
                 float3 positionWS : TEXCOORD1;
                 half3 normalWS : TEXCOORD2;
-                half fog : TEXCOORD3;
+                // The fog's share; the sun that comes past the clouds and the mountain.
+                half2 fog : TEXCOORD3;
                 half4 colour : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
@@ -98,8 +114,8 @@ Shader "GuWorld/VertexLit"
                 output.positionCS = TransformWorldToHClip(positionWS);
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
-                output.fog = ComputeFogFactor(output.positionCS.z);
-                output.colour = input.colour;
+                output.fog = half2(GuFar(positionWS, output.positionCS.z), GuSunAt(positionWS));
+                output.colour = half4(lerp(input.colour.rgb, input.colour.rgb * (input.colour.rgb * (input.colour.rgb * 0.305306011 + 0.682171111) + 0.012522878), _Seen), input.colour.a);
 
                 return output;
             }
@@ -113,11 +129,12 @@ Shader "GuWorld/VertexLit"
                 Alpha(texel.a, half4(1, 1, 1, 1), _Cutoff);
                 half3 albedo = texel.rgb * input.colour.rgb;
                 half3 normal = normalize(input.normalWS) * IS_FRONT_VFACE(face, 1, -1);
+                albedo = GuCovered(albedo, input.positionWS, normal.y, 0.25);
                 float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
                 Light main = GetMainLight(shadowCoord, input.positionWS, half4(1, 1, 1, 1));
                 half lambert = dot(normal, main.direction);
                 half wrapped = saturate((lambert + _Wrap) / (1 + _Wrap));
-                half3 light = main.color * main.distanceAttenuation * wrapped * lerp(0.35, 1, main.shadowAttenuation);
+                half3 light = main.color * main.distanceAttenuation * input.fog.y * wrapped * lerp(0.35, 1, main.shadowAttenuation);
                 half3 ambient = max(half3(0, 0, 0), SampleSH(normal)) * _Ambient;
 
                 #if defined(_ADDITIONAL_LIGHTS)
@@ -132,7 +149,7 @@ Shader "GuWorld/VertexLit"
                 #endif
 
                 half3 colour = albedo * (light + ambient);
-                colour = MixFog(colour, input.fog);
+                colour = GuMisted(colour, input.fog.x);
 
                 return half4(colour, 1);
             }

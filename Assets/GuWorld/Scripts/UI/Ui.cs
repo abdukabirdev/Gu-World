@@ -114,7 +114,7 @@ namespace GuWorld.UI
                 Game.Hero.Sit(page == Page.Spring);
             }
 
-            hudRoot.gameObject.SetActive(Game.Playing && (page == Page.None || page == Page.Talk || page == Page.Dialogue || page == Page.Spring));
+            hudRoot.gameObject.SetActive(Game.Playing && !WorldMode.Empty && (page == Page.None || page == Page.Talk || page == Page.Dialogue || page == Page.Spring));
 
             switch (page)
             {
@@ -221,7 +221,7 @@ namespace GuWorld.UI
         public void Loading(string text)
         {
             loadingText = text;
-            tipAt = UnityEngine.Random.Range(0, LoadingTips.Length);
+            tipAt = UnityEngine.Random.Range(0, Tips.Length);
             Show(Page.Loading);
         }
 
@@ -267,8 +267,12 @@ namespace GuWorld.UI
             TickFps();
             TickSaving();
             TickLoading();
-            TickHud();
-            DevTick();
+
+            if (!WorldMode.Empty)
+            {
+                TickHud();
+                DevTick();
+            }
 
             if (!Game.Playing || Time.frameCount == born)
             {
@@ -278,6 +282,13 @@ namespace GuWorld.UI
             // A question is open: it alone answers the keys (UiAsk).
             if (Modal.Open)
             {
+                return;
+            }
+
+            if (WorldMode.Empty)
+            {
+                EmptyKeys();
+
                 return;
             }
 

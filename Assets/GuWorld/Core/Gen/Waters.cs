@@ -48,6 +48,13 @@ namespace GuWorld.Core.Gen
 
         public Waters(Land land)
         {
+            if (Massif.On)
+            {
+                Mountain();
+
+                return;
+            }
+
             var noise = new Noise(5501);
 
             // Rivers that flow into another come after it, so they can meet its water.
@@ -63,6 +70,45 @@ namespace GuWorld.Core.Gen
 
             var pool = new Pool { At = Regions.BaiPool, Radius = Regions.BaiPoolRadius, Level = LevelAt(Regions.BaiPool, out _) };
             Pools.Add(pool);
+        }
+
+        /// <summary>
+        /// The bare mountain's rivers: their courses and widths come from Blender, their levels from the land itself — a
+        /// little above the lowest it has been from the source down, so the water fills its bed and never runs uphill.
+        /// </summary>
+        void Mountain()
+        {
+            foreach (var course in Massif.Courses())
+            {
+                var count = course.X.Length;
+                var river = new River { Def = new RiverDef { Id = course.Name, Name = Massif.NameOf(course.Name), WidthFrom = course.Width[0], WidthTo = course.Width[count - 1] } };
+                var ground = new float[count];
+
+                for (var i = 0; i < count; i++)
+                {
+                    river.Points.Add(new Vec2(course.X[i], course.Z[i]));
+                    river.Widths.Add(course.Width[i]);
+                    ground[i] = Massif.Smooth(course.X[i], course.Z[i]);
+                }
+
+                // Where it runs into another river, it meets that river's water.
+                var mouth = Nearest(river.Points[count - 1], out var toOther, out var otherLevel, out var otherWidth, out _) && toOther < otherWidth * 0.5f + 20 ? otherLevel : float.MinValue;
+                var running = float.MaxValue;
+
+                for (var i = 0; i < count; i++)
+                {
+                    var mean = (ground[Math.Max(0, i - 1)] + ground[i] + ground[Math.Min(count - 1, i + 1)]) / 3;
+                    running = Math.Min(running, Math.Min(mean, ground[i] + 0.6f) + 0.10f + 0.02f * course.Width[i]);
+                    river.Levels.Add(Math.Max(running, mouth));
+                }
+
+                river.Length = Lines.Length(river.Points);
+                index.Add(river.Points, Rivers.Count);
+                Rivers.Add(river);
+            }
+
+            Falls.Add(new Fall { River = "Upper", Lip = Massif.Lip, Foot = Massif.Foot, Top = Massif.LipLevel, Bottom = Massif.PoolLevel, Width = Massif.FallWidth });
+            Pools.Add(new Pool { At = Massif.PoolAt, Radius = Massif.PoolRadius, Level = Massif.PoolLevel });
         }
 
         River Build(RiverDef def, Land land, Noise noise)
@@ -283,6 +329,19 @@ namespace GuWorld.Core.Gen
                 return true;
             }
 
+            if (Massif.On)
+            {
+                var dx = (p.X - Massif.MarshAt.X) / (Massif.MarshHalfX * 1.3f);
+                var dz = (p.Z - Massif.MarshAt.Z) / (Massif.MarshHalfZ * 1.3f);
+
+                if (dx * dx + dz * dz < 1 && Massif.Relief(p.X, p.Z) < Massif.MarshLevel)
+                {
+                    level = Massif.MarshLevel;
+
+                    return true;
+                }
+            }
+
             level = float.NaN;
             return false;
         }
@@ -290,6 +349,11 @@ namespace GuWorld.Core.Gen
         /// <summary>The ground with the beds cut: wadeable beds, banks easing up, low land beside the water lifted so it holds.</summary>
         public float Carve(Vec2 p, float h)
         {
+            if (Massif.On)
+            {
+                return MountainGround.Carve(this, p, h);
+            }
+
             if (Nearest(p, out var distance, out var level, out var width, out _))
             {
                 var half = width * 0.5f;

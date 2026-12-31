@@ -53,6 +53,9 @@ namespace GuWorld.Core.Gen
         int search;
         const byte Open = 0, Water = 1, Settled = 2, Blocked = 3;
 
+        /// <summary>No roads at all (the bare mountain).</summary>
+        public Roads() { }
+
         public Roads(Land land, Waters waters)
         {
             size = (int)(Regions.Half * 2 / Cell);

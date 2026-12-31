@@ -18,6 +18,7 @@ Shader "GuWorld/TreeBark"
         _Cutoff("Alpha cut-off", Range(0, 1)) = 0.5
         _Wrap("Light wrap (half-Lambert share)", Range(0, 1)) = 0.3
         _Ambient("Ambient share", Range(0, 2)) = 0.9
+        _State("Burnt, wet, frozen (the living world)", Vector) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -36,7 +37,10 @@ Shader "GuWorld/TreeBark"
             half _Ambient;
             half _MossTile;
             half _Bump;
+            half4 _State;
         CBUFFER_END
+
+        #include "Living.hlsl"
 
         TEXTURE2D(_HeightMap);
         TEXTURE2D(_MossMap);
@@ -60,8 +64,11 @@ Shader "GuWorld/TreeBark"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
+            // Drawn many at once they have no light probes of their own: with the arrays asked for, the sky's light came as nothing.
+            #pragma instancing_options assumeuniformscaling nolightprobe nolightmap
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Mountain.hlsl"
 
             struct Attributes
             {
@@ -78,8 +85,10 @@ Shader "GuWorld/TreeBark"
                 float2 uv : TEXCOORD0;
                 float3 positionWS : TEXCOORD1;
                 half3 normalWS : TEXCOORD2;
-                half fog : TEXCOORD3;
+                // The fog's share; the sun that comes past the clouds and the mountain.
+                half2 fog : TEXCOORD3;
                 half4 colour : COLOR;
+                float3 own : TEXCOORD4;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -92,11 +101,14 @@ Shader "GuWorld/TreeBark"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
                 float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
+                float3 foot = TransformObjectToWorld(float3(0, 0, 0));
+                positionWS += GuShock(foot, positionWS.y - foot.y, 1);
                 output.positionWS = positionWS;
+                output.own = input.positionOS.xyz;
                 output.positionCS = TransformWorldToHClip(positionWS);
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 output.uv = input.uv;
-                output.fog = ComputeFogFactor(output.positionCS.z);
+                output.fog = half2(GuFar(positionWS, output.positionCS.z), GuSunAt(positionWS));
                 output.colour = input.colour;
 
                 return output;
@@ -112,12 +124,27 @@ Shader "GuWorld/TreeBark"
                 half3 bark = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uv).rgb * _BaseColor.rgb;
                 half barkHeight = SAMPLE_TEXTURE2D(_HeightMap, sampler_BaseMap, uv).r;
                 half3 moss = SAMPLE_TEXTURE2D(_MossMap, sampler_BaseMap, mossUV).rgb;
+                // The mountain's moss is no brighter than its meadows.
+                moss = _GuCover.x == 0 ? moss : lerp(dot(moss, half3(0.3, 0.59, 0.11)), moss, 0.58) * 0.82;
                 half mossHeight = SAMPLE_TEXTURE2D(_MossHeight, sampler_BaseMap, mossUV).r;
 
                 // Moss where the vertices call for it, creeping up out of the bark's hollows first.
                 half cover = saturate((input.colour.r * 2 - 1 + (mossHeight - 0.5) * 0.9 + (0.5 - barkHeight) * 0.5) * 3 + 0.5);
-                half3 albedo = lerp(bark, moss, cover) * input.colour.g;
-                float height = lerp(barkHeight, 0.55 + mossHeight * 0.45, cover) * _Bump;
+                half3 albedo = GuTouched(lerp(bark, moss, cover * saturate(1 - _State.x * 2)) * input.colour.g, _State, input.own);
+                // The relief is read a step coarser than the picture: between two dots its finest grain is only noise, and the sun made black specks of it.
+                half barkLies = SAMPLE_TEXTURE2D_BIAS(_HeightMap, sampler_BaseMap, uv, 1.6).r;
+                half mossLies = SAMPLE_TEXTURE2D_BIAS(_MossHeight, sampler_BaseMap, mossUV, 1.6).r;
+                half coverLies = saturate((input.colour.r * 2 - 1 + (mossLies - 0.5) * 0.9 + (0.5 - barkLies) * 0.5) * 3 + 0.5);
+                float height = lerp(barkLies, 0.55 + mossLies * 0.45, coverLies) * _Bump;
+
+                // Up against the trunk one dot of the picture covers many of the screen's, and its steps showed as a grid:
+                // there the relief gives way to a finer grain.
+                uint wide, tall;
+                _HeightMap.GetDimensions(wide, tall);
+                half close = 1 - saturate(1.25 * min(length(float2(ddx(uv.x), ddy(uv.x))) * wide, length(float2(ddx(uv.y), ddy(uv.y))) * tall));
+                half grain = SAMPLE_TEXTURE2D_BIAS(_MossHeight, sampler_BaseMap, mossUV * 2.7, 0.7).r;
+                height = lerp(height, grain * _Bump * 0.2, close);
+                albedo *= 1 + (grain - 0.5) * 0.6 * close;
 
                 // The relief: the normal turned by the height's slopes across the screen (no tangents needed).
                 float3 normal = normalize(input.normalWS);
@@ -126,14 +153,17 @@ Shader "GuWorld/TreeBark"
                 float3 r1 = cross(dpy, normal);
                 float3 r2 = cross(normal, dpx);
                 float det = dot(dpx, r1);
-                float3 slope = sign(det) * (ddx(height) * r1 + ddy(height) * r2);
-                normal = normalize(abs(det) * normal - slope);
+                float3 slope = sign(det) * (ddx(height) * r1 + ddy(height) * r2) / max(1e-9, abs(det));
+                // No steeper than bark is.
+                slope *= min(1, 1.3 / max(1e-4, length(slope)));
+                normal = normalize(normal - slope);
 
+                albedo = GuCovered(albedo, input.positionWS, normal.y, 0.35);
                 float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
                 Light main = GetMainLight(shadowCoord, input.positionWS, half4(1, 1, 1, 1));
                 half lambert = dot(normal, main.direction);
                 half wrapped = saturate((lambert + _Wrap) / (1 + _Wrap));
-                half3 light = main.color * main.distanceAttenuation * wrapped * lerp(0.3, 1, main.shadowAttenuation);
+                half3 light = main.color * main.distanceAttenuation * input.fog.y * wrapped * lerp(0.3, 1, main.shadowAttenuation);
                 half3 ambient = max(half3(0, 0, 0), SampleSH(normal)) * _Ambient;
 
                 #if defined(_ADDITIONAL_LIGHTS)
@@ -147,8 +177,8 @@ Shader "GuWorld/TreeBark"
                 LIGHT_LOOP_END
                 #endif
 
-                half3 colour = albedo * (light + ambient);
-                colour = MixFog(colour, input.fog);
+                half3 colour = albedo * (light + ambient) + GuEmbers(_State, input.own);
+                colour = GuMisted(colour, input.fog.x);
 
                 return half4(colour, 1);
             }

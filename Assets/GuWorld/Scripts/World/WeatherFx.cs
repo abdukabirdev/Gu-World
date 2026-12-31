@@ -13,7 +13,10 @@ namespace GuWorld.World
     /// </summary>
     public class WeatherFx : MonoBehaviour
     {
-        ParticleSystem rain, snow, mist;
+        ParticleSystem rain, snow, mist, splash;
+        // On the bare mountain the drops are as bright as the day is.
+        Material drops;
+        static readonly int TintId = Shader.PropertyToID("_BaseColor");
         float strikeWait = 8;
 
         public static WeatherFx Make(Transform parent)
@@ -21,9 +24,22 @@ namespace GuWorld.World
             var root = new GameObject("Weather");
             root.transform.SetParent(parent, false);
             var weather = root.AddComponent<WeatherFx>();
-            weather.rain = weather.Fall("Rain", new Color(0.75f, 0.82f, 0.9f, 0.35f), 18, 0.05f, 0.9f, true);
-            weather.snow = weather.Fall("Snow", new Color(1, 1, 1, 0.8f), 2.2f, 0.12f, 0.12f, false);
+            weather.drops = WorldMode.Empty ? new Material(Models.Glow(Color.white, false)) { name = "Rain and snow" } : Models.Glow(Color.white, false);
+
+            if (WorldMode.Empty)
+            {
+                // One right before the eye is not drawn: it would be a pale band over half of the picture.
+                weather.drops.SetFloat("_Near", 1.1f);
+            }
+
+            weather.rain = weather.Fall("Rain", new Color(0.75f, 0.82f, 0.9f, WorldMode.Empty ? 0.5f : 0.35f), 18, WorldMode.Empty ? 0.032f : 0.05f, 0.9f, true);
+            weather.snow = weather.Fall("Snow", new Color(1, 1, 1, 0.8f), 2.2f, WorldMode.Empty ? 0.075f : 0.12f, 0.12f, false);
             weather.mist = weather.Mist();
+
+            if (WorldMode.Empty)
+            {
+                weather.splash = weather.Splashes();
+            }
 
             return weather;
         }
@@ -38,16 +54,19 @@ namespace GuWorld.World
             main.loop = true;
             main.startLifetime = 26 / speed;
             main.startSpeed = speed;
-            main.startSize = size;
+            main.startSize = WorldMode.Empty && !streaks ? new ParticleSystem.MinMaxCurve(size * 0.6f, size * 1.35f) : new ParticleSystem.MinMaxCurve(size);
             main.startColor = colour;
-            main.maxParticles = Quality.Level >= 2 ? 3000 : Quality.Level == 1 ? 1600 : 700;
+            main.maxParticles = (Quality.Level >= 2 ? 3000 : Quality.Level == 1 ? 1600 : 700) * (WorldMode.Empty && !streaks ? 3 : 1);
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.gravityModifier = 0;
+            // A looping system out of sight is stopped, and before its first drop it is always out of sight: it never began.
+            main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate;
             var emission = particles.emission;
             emission.rateOverTime = 0;
             var shape = particles.shape;
             shape.shapeType = ParticleSystemShapeType.Box;
-            shape.scale = new Vector3(44, 1, 44);
+            // Turned to pour downward: its third side is the depth of the cloud, the first two lie over the ground.
+            shape.scale = WorldMode.Empty ? new Vector3(30, 30, streaks ? 4 : 14) : new Vector3(44, 44, 1);
             holder.transform.localRotation = Quaternion.Euler(90, 0, 0);
             var velocity = particles.velocityOverLifetime;
             velocity.enabled = !streaks;
@@ -62,7 +81,7 @@ namespace GuWorld.World
             }
 
             var renderer = holder.GetComponent<ParticleSystemRenderer>();
-            renderer.sharedMaterial = Models.Glow(Color.white, false);
+            renderer.sharedMaterial = drops;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
 
@@ -102,6 +121,49 @@ namespace GuWorld.World
             return particles;
         }
 
+        /// <summary>Where the drops strike the ground about the walker: they are put there one by one (Update).</summary>
+        ParticleSystem Splashes()
+        {
+            var holder = new GameObject("Splashes");
+            holder.transform.SetParent(transform, false);
+            var particles = holder.AddComponent<ParticleSystem>();
+            particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = particles.main;
+            main.loop = true;
+            main.startLifetime = 0.16f;
+            main.startSpeed = 0;
+            main.maxParticles = 200;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate;
+            var emission = particles.emission;
+            emission.rateOverTime = 0;
+            var grows = particles.sizeOverLifetime;
+            grows.enabled = true;
+            grows.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.Linear(0, 0.35f, 1, 1));
+            var renderer = holder.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = drops;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            particles.Play();
+
+            return particles;
+        }
+
+        float owed;
+
+        void Splash(Vector3 at, float rate)
+        {
+            owed = Mathf.Min(owed + rate * Time.deltaTime, 12);
+
+            while (owed >= 1)
+            {
+                owed--;
+                var round = Random.insideUnitCircle * 13;
+                var spot = new Vector3(at.x + round.x, 0, at.z + round.y);
+                spot.y = Ground.SampleHeight(spot) + 0.04f;
+                splash.Emit(new ParticleSystem.EmitParams { position = spot, startSize = Random.Range(0.05f, 0.13f), startColor = new Color(0.86f, 0.90f, 0.95f, 0.45f), velocity = Vector3.up * 0.5f }, 1);
+            }
+        }
+
         static void Rate(ParticleSystem particles, float rate)
         {
             var emission = particles.emission;
@@ -137,9 +199,30 @@ namespace GuWorld.World
             var scale = Quality.Level >= 2 ? 1f : Quality.Level == 1 ? 0.6f : 0.3f;
             rain.transform.position = at + Vector3.up * 16 + camera.transform.forward * 8;
             snow.transform.position = at + Vector3.up * 12 + camera.transform.forward * 6;
-            mist.transform.position = new Vector3(at.x, Game.Ground(at).y + 2, at.z);
-            Rate(rain, sky == Sky.Rain || sky == Sky.Storm ? (sky == Sky.Storm ? 1400 : 800) * strength * scale : 0);
-            Rate(snow, sky == Sky.Snow ? 420 * strength * scale : 0);
+            mist.transform.position = new Vector3(at.x, Mathf.Max(Game.Ground(at).y + 2, at.y - 12), at.z);
+            Rate(rain, sky == Sky.Rain || sky == Sky.Storm ? (sky == Sky.Storm ? 1400 : WorldMode.Empty ? 1300 : 800) * strength * scale : 0);
+
+            if (splash != null)
+            {
+                var lamp = RenderSettings.sun;
+                var lit = RenderSettings.ambientSkyColor * 1.15f + (lamp != null ? lamp.color * (lamp.intensity * 0.16f) : Color.black);
+                drops.SetColor(TintId, new Color(Mathf.Min(1, lit.r), Mathf.Min(1, lit.g), Mathf.Min(1, lit.b), 1));
+                // The wind takes them along: the rain slants.
+                var wind = LivingField.Wind;
+                var carried = rain.velocityOverLifetime;
+                carried.enabled = true;
+                carried.space = ParticleSystemSimulationSpace.World;
+                carried.x = new ParticleSystem.MinMaxCurve(wind.x * 0.45f);
+                carried.y = new ParticleSystem.MinMaxCurve(0);
+                carried.z = new ParticleSystem.MinMaxCurve(wind.y * 0.45f);
+
+                if (sky == Sky.Rain || sky == Sky.Storm)
+                {
+                    Splash(at, (sky == Sky.Storm ? 260 : 170) * strength * scale);
+                }
+            }
+
+            Rate(snow, sky == Sky.Snow ? (WorldMode.Empty ? 900 : 420) * strength * scale : 0);
             Rate(mist, sky == Sky.Fog || sky == Sky.Rain ? 6 * strength : 0);
 
             if (hero != null && hero.Alive && !Game.Frozen && !Game.Busy && Weather.LightningWeather(sky, hero.transform.position.y))
@@ -163,6 +246,7 @@ namespace GuWorld.World
             Effects.Bolt(spot + Vector3.up * 40, spot, new Color(0.85f, 0.8f, 1f), 0.25f);
             Effects.Wave(spot, new Color(0.75f, 0.7f, 1f), 3, 0.4f);
             Game.Shake(0.5f);
+            LivingField.Strike(new Core.Living.Impact(Core.Living.ImpactKind.Lightning, 8, LivingField.To(spot), LivingField.To(Vector3.down), 2.4f));
 
             if (hero != null && hero.Alive && (hero.transform.position - spot).magnitude < 3 + hero.Radius && !hero.Airborne)
             {

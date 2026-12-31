@@ -23,6 +23,31 @@ namespace GuWorld.World
         public static float Gloom { get; private set; }
         static float flash;
 
+        /// <summary>A sky asked for (the empty map's keys, pictures); without it the weather changes by itself.</summary>
+        public static Sky? Forced { get; set; }
+        /// <summary>The bare mountain's own light and air; null in the old world.</summary>
+        public static MountainAir Air { get; private set; }
+        static Atmosphere instance;
+        static float passing;
+
+        /// <summary>Hours that go by at once: the sun runs over the sky.</summary>
+        public static void Pass(float hours) => passing += hours;
+
+        /// <summary>The weather asked for is here now, not in half a minute.</summary>
+        public static void Settle()
+        {
+            if (instance != null)
+            {
+                instance.Seen();
+                Gloom = GloomOf(Sky);
+                Air?.Settle(Sky);
+                instance.Apply();
+            }
+        }
+
+        /// <summary>Lightning somewhere: the whole sky lights up.</summary>
+        public static void Lighten() => flash = 1;
+
         /// <summary>The lightning's flash now, 0–1 (the thunder follows it).</summary>
         public static float Flash => flash;
 
@@ -66,6 +91,7 @@ namespace GuWorld.World
 
         void Build()
         {
+            instance = this;
             var lamp = new GameObject("Sun");
             lamp.transform.SetParent(transform, false);
             sun = lamp.AddComponent<Light>();
@@ -119,6 +145,15 @@ namespace GuWorld.World
             moonMaterial = new Material(Models.Glow(new Color(0.75f, 0.86f, 1f, 1f))) { name = "Moon", renderQueue = 2410 };
             moon = Models.Part("Moon", transform, Models.Quad, moonMaterial, Vector3.zero, Vector3.one * 150).transform;
 
+            if (Core.Gen.Massif.On)
+            {
+                // The bare mountain: a painted sky with a sun, a moon, stars and clouds, beyond the farthest ranges.
+                Air = new MountainAir();
+                domeRoot.GetComponent<MeshRenderer>().sharedMaterial = new Material(Resources.Load<Shader>("Shaders/MountainSky")) { name = "Sky" };
+                domeRoot.localScale = Vector3.one * 40000;
+                moon.gameObject.SetActive(false);
+            }
+
             foreach (var drawn in new[] { domeRoot, moon })
             {
                 var renderer = drawn.GetComponent<MeshRenderer>();
@@ -160,13 +195,47 @@ namespace GuWorld.World
                 // Sitting in meditation the hours go by six times as fast (ROADMAP 12.3): wait out the night, let wounds close.
                 var pace = Game.Session != null && Game.Session.Meditating ? MeditationPace : 1;
                 Hour = Mathf.Repeat(Hour + Time.deltaTime * pace / SecondsPerHour, 24);
+
+                if (passing > 0)
+                {
+                    var step = Mathf.Min(passing, Time.deltaTime * Mathf.Max(1.5f, passing));
+                    passing -= step;
+                    Hour = Mathf.Repeat(Hour + step, 24);
+                }
             }
 
             Apply();
         }
 
+        static float GloomOf(Sky sky) => sky == Sky.Storm ? 1f : sky == Sky.Rain || sky == Sky.Snow ? 0.7f : sky == Sky.Fog ? 0.6f : sky == Sky.Cloudy ? 0.35f : 0f;
+
+        /// <summary>What sky it is over the bare mountain.</summary>
+        void Seen() => Sky = Forced ?? Weather.At(Game.Session != null ? Game.Session.State.Day : 1, Hour, Game.Focus.y);
+
+        void ApplyMountain()
+        {
+            Seen();
+            Gloom = Mathf.MoveTowards(Gloom, GloomOf(Sky), Time.unscaledDeltaTime * 0.07f);
+            flash = Mathf.MoveTowards(flash, 0, Time.unscaledDeltaTime * 3.5f);
+            var horizon = Air.Apply(sun, Hour, Sky, Game.Playing && !Game.Frozen ? Time.deltaTime : 0, Prefs.NoFlashes ? flash * 0.15f : flash);
+            var camera = Game.Rig != null ? Game.Rig.Camera : null;
+
+            if (camera != null)
+            {
+                camera.backgroundColor = horizon;
+                domeRoot.position = camera.transform.position;
+            }
+        }
+
         void Apply()
         {
+            if (Air != null)
+            {
+                ApplyMountain();
+
+                return;
+            }
+
             var key = At(Hour);
             var night = Night;
 

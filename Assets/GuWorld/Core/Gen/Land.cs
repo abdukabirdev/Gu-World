@@ -51,6 +51,11 @@ namespace GuWorld.Core.Gen
 
         public Land()
         {
+            if (Massif.On)
+            {
+                return;
+            }
+
             ridge = new Vec2[Regions.Ridge.Length];
             crest = new float[Regions.Ridge.Length];
 
@@ -156,6 +161,11 @@ namespace GuWorld.Core.Gen
         /// <summary>The ground of the mountain itself, before anything is levelled or cut.</summary>
         public float Base(float x, float z)
         {
+            if (Massif.On)
+            {
+                return Massif.Smooth(x, z);
+            }
+
             var p = new Vec2(x, z);
             // The plains: low rolling land.
             var h = 12 + 9 * hills.Fbm(x * 0.0055f, z * 0.0055f, 3) + 3.5f * hills.Fbm(x * 0.021f + 50, z * 0.021f, 2) + 0.6f * detail.Perlin(x * 0.09f, z * 0.09f);
@@ -300,6 +310,11 @@ namespace GuWorld.Core.Gen
         /// <summary>The ground with its places levelled and its caves sunk (no rivers, no roads yet).</summary>
         public float Shaped(float x, float z)
         {
+            if (Massif.On)
+            {
+                return Massif.Relief(x, z);
+            }
+
             var h = Base(x, z);
             var p = new Vec2(x, z);
 
@@ -348,6 +363,11 @@ namespace GuWorld.Core.Gen
                 h = Waters.Carve(p, h);
             }
 
+            if (Massif.On)
+            {
+                return h;
+            }
+
             // The houses' pads first, then the roads graded over them (on the mountain a road keeps its own even climb through the town).
             if (Buildings.GenHouses.Mountain)
             {
@@ -381,6 +401,13 @@ namespace GuWorld.Core.Gen
         /// <summary>How wet the land is, 0–1: near water, in the marsh, and in the noise's damp patches.</summary>
         public float Moisture(Vec2 p)
         {
+            if (Massif.On)
+            {
+                Massif.Lies(p.X, p.Z, out _, out _, out _, out var damp);
+
+                return Noise.Clamp01(Math.Max(damp, Waters != null ? 1 - Noise.Smooth(6, 45, Waters.Distance(p)) : 0));
+            }
+
             var wet = moisture.Fbm(p.X * 0.0016f, p.Z * 0.0016f, 3) * 0.5f + 0.5f;
 
             if (Waters != null)

@@ -12,6 +12,8 @@ Shader "GuWorld/Sky"
         [MainColor] _BaseColor ("Colour", Color) = (1, 1, 1, 1)
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Source blend", Float) = 5
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Destination blend", Float) = 10
+        _Near ("Gone this near to the eye (metres, 0 never)", Float) = 0
+        _Soft ("Fades so many metres before what it runs into (0 not)", Float) = 0
     }
 
     SubShader
@@ -31,6 +33,7 @@ Shader "GuWorld/Sky"
             #pragma fragment Fragment
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
@@ -40,6 +43,8 @@ Shader "GuWorld/Sky"
                 half4 _BaseColor;
                 float _SrcBlend;
                 float _DstBlend;
+                float _Near;
+                float _Soft;
             CBUFFER_END
 
             struct Attributes
@@ -72,7 +77,22 @@ Shader "GuWorld/Sky"
             half4 Fragment(Varyings input) : SV_Target
             {
                 half4 texel = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv);
-                return texel * _BaseColor * input.color;
+                half4 colour = texel * _BaseColor * input.color;
+
+                [branch] if (_Near > 0)
+                {
+                    // A drop a hand's breadth away would lie over half of the picture.
+                    colour.a *= saturate((input.positionCS.w - 0.4 * _Near) / _Near);
+                }
+
+                [branch] if (_Soft > 0)
+                {
+                    float raw = SampleSceneDepth(GetNormalizedScreenSpaceUV(input.positionCS));
+                    // Without a depth picture it reads as nothing or as all.
+                    colour.a *= raw <= 0.000001 || raw >= 0.999999 ? 1 : saturate((LinearEyeDepth(raw, _ZBufferParams) - input.positionCS.w) / _Soft);
+                }
+
+                return colour;
             }
             ENDHLSL
         }

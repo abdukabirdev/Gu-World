@@ -427,8 +427,9 @@ namespace GuWorld.Core.Gen
 
         /// <summary>
         /// A river's surface from sample `from` to `to` (exclusive): a ribbon at the water's level, as
-        /// wide as the bed plus the banks' wet edge, its texture running along the flow (u across,
-        /// v metres along / width), its colour's alpha the flow's speed (steeper is faster).
+        /// wide as the bed plus the banks' wet edge, its texture running along the flow in metres (u from
+        /// the middle, v from the spring, so the pieces of one river join), its colour's alpha the flow's
+        /// speed (steeper is faster), its normals leaning with the fall.
         /// </summary>
         public static MeshData River(IList<Vec2> points, IList<float> levels, IList<float> widths, int from, int to)
         {
@@ -439,9 +440,17 @@ namespace GuWorld.Core.Gen
             var along = 0f;
             to = Math.Min(to, points.Count);
 
+            for (var i = 1; i <= from && i < points.Count; i++)
+            {
+                along += Vec2.Distance(points[i], points[i - 1]);
+            }
+
             for (var i = from; i < to; i++)
             {
-                var forward = (points[Math.Min(i + 1, points.Count - 1)] - points[Math.Max(i - 1, 0)]).Normalized;
+                int before = Math.Max(i - 1, 0), after = Math.Min(i + 1, points.Count - 1);
+                var forward = (points[after] - points[before]).Normalized;
+                var lean = Math.Max(0, levels[before] - levels[after]) / Math.Max(0.1f, Vec2.Distance(points[before], points[after]));
+                var up = new V3(forward.X * lean, 1, forward.Z * lean).Normalized;
                 var half = widths[i] * 0.5f + 2.5f;
 
                 if (i > from)
@@ -457,7 +466,8 @@ namespace GuWorld.Core.Gen
                     var k = c / (float)(across - 1);
                     var offset = forward.Right * ((k * 2 - 1) * half);
                     var middle = 1 - Math.Abs(k * 2 - 1);
-                    mesh.Vertex(points[i].X + offset.X, levels[i], points[i].Z + offset.Z, k, along / 8f, forward.X * 0.5f + 0.5f, forward.Z * 0.5f + 0.5f, middle, speed);
+                    var v = mesh.Vertex(points[i].X + offset.X, levels[i], points[i].Z + offset.Z, (k * 2 - 1) * half, along, forward.X * 0.5f + 0.5f, forward.Z * 0.5f + 0.5f, middle, speed);
+                    mesh.SetNormal(v, up.X, up.Y, up.Z);
                 }
 
                 if (i > from)
@@ -470,11 +480,6 @@ namespace GuWorld.Core.Gen
                         mesh.Quad(row - across + c, row + c, row + c + 1, row - across + c + 1);
                     }
                 }
-            }
-
-            for (var v = 0; v < mesh.VertexCount; v++)
-            {
-                mesh.SetNormal(v, 0, 1, 0);
             }
 
             return mesh;

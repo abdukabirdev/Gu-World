@@ -300,6 +300,12 @@ namespace GuWorld.Sound
                 wanted = Music.MoodOf(settlement?.Clan ?? "", place != null && place.Cave, World.Atmosphere.Night, Game.Fighting, boss, sacred, forest);
             }
 
+            // The empty map: the valley's own quiet by day, the night's by night.
+            if (WorldMode.Empty)
+            {
+                wanted = World.Atmosphere.Night ? Mood.Night : Mood.Valley;
+            }
+
             // While a game loads, the pieces it may open with are made beforehand, so the menu's theme hands over to one the moment the hero stands.
             if (!Game.Playing && Game.Ui != null && Game.Ui.Open == UI.Ui.Page.Loading)
             {
@@ -355,12 +361,11 @@ namespace GuWorld.Sound
 
         void Ambience()
         {
-            var hero = Game.Hero;
             var wanted = new Dictionary<string, float>();
 
-            if (Game.Playing && hero != null)
+            if (Game.Playing && Game.Someone)
             {
-                var at = hero.transform.position;
+                var at = Game.Focus;
                 var point = new MapPoint(at.x, at.z);
                 var place = Atlas.PlaceAt(point);
                 var settlement = Atlas.SettlementAt(point);
@@ -374,7 +379,8 @@ namespace GuWorld.Sound
                 }
                 else
                 {
-                    wanted[at.y > 380 ? "wind_high" : at.y > 160 ? "wind" : "wind_soft"] = 0.7f;
+                    var high = WorldMode.Empty ? at.y / 3 : at.y;
+                    wanted[high > 380 ? "wind_high" : high > 160 ? "wind" : "wind_soft"] = 0.7f;
                     wanted[night ? "night" : "forest_day"] = 0.6f;
 
                     if (sky == Sky.Rain)

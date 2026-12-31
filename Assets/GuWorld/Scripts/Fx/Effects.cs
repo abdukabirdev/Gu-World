@@ -161,6 +161,29 @@ namespace GuWorld.Fx
         Color colour;
         Action<Actor> hit;
         readonly HashSet<Actor> struck = new HashSet<Actor>();
+        Core.Living.Impact carried;
+        float whole, since, blind;
+
+        /// <summary>
+        /// What it does to the world on its way: it cuts, burns or shakes what it passes, spends itself on it, and
+        /// flies on through a trunk it has cut if any strength is left.
+        /// </summary>
+        public Projectile Carry(Core.Living.Impact force)
+        {
+            carried = force;
+            whole = force.Power;
+
+            return this;
+        }
+
+        /// <summary>The world at a point of its way takes its share. True while it still flies.</summary>
+        bool Spend(Vector3 at, bool ground)
+        {
+            carried.At = World.LivingField.To(at);
+            carried.Power = World.LivingField.Strike(carried, ground);
+
+            return carried.Power > whole * 0.15f;
+        }
 
         public static Projectile Launch(bool fromHero, Vector3 from, Vector3 direction, float speed, float range, float radius, Color colour, bool pierce, bool crescent, Action<Actor> hit)
         {
@@ -206,16 +229,40 @@ namespace GuWorld.Fx
             var from = transform.position;
             var to = from + step;
             left -= step.magnitude;
+            blind -= step.magnitude;
+            since += step.magnitude;
 
             // Walls and trees stop it; bodies are handled below.
-            if (Physics.Raycast(from, step.normalized, out var wall, step.magnitude + 0.2f, ~0, QueryTriggerInteraction.Ignore) && wall.collider.GetComponentInParent<Actor>() == null && !(wall.collider is TerrainCollider && pierce && false))
+            if (blind <= 0 && Physics.Raycast(from, step.normalized, out var wall, step.magnitude + 0.2f, ~0, QueryTriggerInteraction.Ignore) && wall.collider.GetComponentInParent<Actor>() == null && !(wall.collider is TerrainCollider && pierce && false))
             {
                 Effects.Burst(wall.point, colour, 1.4f, 0.25f);
-                Destroy(gameObject);
-                return;
+
+                // A blade that went through a trunk flies on; whatever meets the ground or a wall ends there.
+                if (whole > 0 && Spend(wall.point, true) && carried.Kind == Core.Living.ImpactKind.Cut && wall.collider.GetComponentInParent<World.TreeSolid>() != null)
+                {
+                    blind = wall.distance + 1.6f;
+                    since = 0;
+                }
+                else
+                {
+                    Destroy(gameObject);
+                    return;
+                }
             }
 
             transform.position = to;
+
+            if (whole > 0 && since > Mathf.Max(1.3f, radius * 2))
+            {
+                since = 0;
+
+                if (!Spend(to, false) && carried.Kind == Core.Living.ImpactKind.Cut)
+                {
+                    Effects.Burst(to, colour, 1f, 0.2f);
+                    Destroy(gameObject);
+                    return;
+                }
+            }
 
             foreach (var actor in Actor.All)
             {

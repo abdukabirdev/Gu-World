@@ -220,7 +220,7 @@ namespace GuWorld.World
         public static bool Ready(Vector3 at) => Plan == null || (Streamer.Instance != null && Streamer.Instance.Ready(at));
 
         /// <summary>The map's half size: the valley's or the whole mountain's.</summary>
-        public static float Half => Plan != null ? Core.Regions.Half : Valley.Half;
+        public static float Half => Core.Gen.Massif.On ? Core.Gen.Massif.Half : Plan != null ? Core.Regions.Half : Valley.Half;
 
         public static Terrain Build(Transform parent)
         {

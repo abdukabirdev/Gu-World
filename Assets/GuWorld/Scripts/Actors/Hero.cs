@@ -864,6 +864,9 @@ namespace GuWorld.Actors
                 Effects.Burst(solid.point + solid.normal * 0.05f, stone ? new Color(0.75f, 0.72f, 0.66f, 0.6f) : new Color(0.55f, 0.42f, 0.28f, 0.6f), combo == 2 ? 0.9f : 0.6f, 0.2f);
                 Game.Shake(combo == 2 ? 0.1f : 0.05f);
                 Game.HitStop(0.03f);
+                // The trunk or the stone takes the blow itself: bark splits, a stone rolls, cracks (the living world).
+                World.LivingField.Strike(new Core.Living.Impact(Core.Living.ImpactKind.Blow, Session.Stats.Melee * HeroStats.ComboDamage[Mathf.Clamp(combo, 0, 2)] / Core.Living.Impact.DamagePerPower,
+                    World.LivingField.To(solid.point), World.LivingField.To(transform.forward), 0.35f), false);
             }
             else
             {
@@ -1155,7 +1158,7 @@ namespace GuWorld.Actors
             {
                 case SkillShape.Projectile:
                     PathTrail.Next = cast.Def.Path;
-                    Projectile.Launch(true, Hand, Lead(aim), skill.Speed, cast.Range, skill.Radius, colour, skill.Pierce, moon, actor => Strike(cast, actor as Enemy));
+                    Projectile.Launch(true, Hand, Lead(aim), skill.Speed, cast.Range, skill.Radius, colour, skill.Pierce, moon, actor => Strike(cast, actor as Enemy)).Carry(World.LivingField.Carried(cast, Hand, Lead(aim)));
                     Effects.Burst(Hand, colour, 1.2f, 0.15f);
                     break;
 
@@ -1164,7 +1167,8 @@ namespace GuWorld.Actors
                     {
                         var spread = (i - (skill.Count - 1) * 0.5f) * 11;
                         PathTrail.Next = cast.Def.Path;
-                        Projectile.Launch(true, Hand, Quaternion.Euler(0, spread, 0) * Lead(aim), skill.Speed, cast.Range, skill.Radius, colour, skill.Pierce, moon, actor => Strike(cast, actor as Enemy));
+                        var way = Quaternion.Euler(0, spread, 0) * Lead(aim);
+                        Projectile.Launch(true, Hand, way, skill.Speed, cast.Range, skill.Radius, colour, skill.Pierce, moon, actor => Strike(cast, actor as Enemy)).Carry(World.LivingField.Carried(cast, Hand, way));
                     }
 
                     Effects.Burst(Hand, colour, 1.8f, 0.18f);
@@ -1173,6 +1177,7 @@ namespace GuWorld.Actors
                 case SkillShape.Cone:
                     Effects.Wave(transform.position + aim * cast.Range * 0.5f, colour, cast.Range * 0.6f, 0.4f);
                     Effects.Burst(Hand + aim * 2, colour, 5, 0.35f);
+                    World.LivingField.Breath(cast, transform.position, aim);
 
                     foreach (var enemy in new List<Enemy>(Enemy.Living))
                     {
@@ -1190,6 +1195,7 @@ namespace GuWorld.Actors
                 case SkillShape.Nova:
                     Effects.Wave(transform.position, colour, skill.Radius, 0.4f);
                     Game.Shake(0.3f);
+                    World.LivingField.Cast(cast, transform.position + Vector3.up * 0.2f, Vector3.down);
 
                     foreach (var enemy in new List<Enemy>(Enemy.Living))
                     {
@@ -1237,12 +1243,14 @@ namespace GuWorld.Actors
             if (current == null)
             {
                 Effects.Bolt(from, from + aim * cast.Range * 0.6f, colour);
+                World.LivingField.Cast(cast, from + aim * cast.Range * 0.6f, aim, true, 0.6f);
                 return;
             }
 
             for (var i = 0; i < cast.Skill.Count && current != null; i++)
             {
                 Effects.Bolt(from, current.Centre, colour);
+                World.LivingField.Cast(cast, current.transform.position + Vector3.up * 0.3f, current.Centre - from, true, 0.4f);
                 Strike(cast, current);
                 struckSoFar.Add(current);
                 from = current.Centre;
@@ -1268,6 +1276,7 @@ namespace GuWorld.Actors
         {
             var skill = cast.Skill;
             Effects.Wave(centre, colour, skill.Radius, 0.5f);
+            World.LivingField.Cast(cast, Game.Ground(centre) + Vector3.up * 0.4f, Vector3.up, true, 0.6f);
             var mark = Models.GroundGlow("Whirl", null, new Color(colour.r, colour.g, colour.b, 0.5f), skill.Radius * 2, true);
             mark.transform.position = Game.Ground(centre) + Vector3.up * 0.1f;
             mark.AddComponent<Fx.Hover>().Spin = 300;
@@ -1317,7 +1326,9 @@ namespace GuWorld.Actors
                     }
                 }
 
-                Effects.Pillar(inside != null && i % 2 == 0 ? inside.transform.position : at, colour, 1.6f, 16, 0.3f);
+                var falls = inside != null && i % 2 == 0 ? inside.transform.position : at;
+                Effects.Pillar(falls, colour, 1.6f, 16, 0.3f);
+                World.LivingField.Cast(cast, Game.Ground(falls) + Vector3.up * 0.1f, Vector3.down, true, 1.6f / Mathf.Sqrt(Mathf.Max(1, skill.Count)));
                 Game.Shake(0.1f);
                 yield return new WaitForSeconds(gap);
             }
@@ -1332,12 +1343,19 @@ namespace GuWorld.Actors
             Animate("run", 0.05f, 2.4f, true);
             var from = transform.position;
             var struckSoFar = new HashSet<Enemy>();
+            var felt = from;
             const float seconds = 0.16f;
 
             for (var t = 0f; t < seconds; t += Time.deltaTime)
             {
                 body.Move(aim * (cast.Range / seconds) * Time.deltaTime + Vector3.down * 0.05f);
                 Effects.Burst(Centre, new Color(colour.r, colour.g, colour.b, 0.5f), 1.4f, 0.2f);
+
+                if ((transform.position - felt).sqrMagnitude > 1.8f * 1.8f)
+                {
+                    felt = transform.position;
+                    World.LivingField.Cast(cast, Centre + aim * 0.6f, aim, false, 0.5f);
+                }
 
                 foreach (var enemy in new List<Enemy>(Enemy.Living))
                 {
@@ -1403,6 +1421,7 @@ namespace GuWorld.Actors
         {
             Effects.Pillar(at, colour, 1.4f, 12, 0.3f);
             Effects.Wave(at, colour, cast.Skill.Radius, 0.35f);
+            World.LivingField.Cast(cast, at + Vector3.up * 0.2f, Vector3.down, true, 0.6f);
 
             foreach (var enemy in new List<Enemy>(Enemy.Living))
             {

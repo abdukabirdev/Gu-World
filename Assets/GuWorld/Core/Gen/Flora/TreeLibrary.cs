@@ -24,7 +24,14 @@ namespace GuWorld.Core.Gen.Flora
         public TreeLibrary(int seeds)
         {
             Seeds = Math.Max(1, seeds);
-            grown = new TreeModel[Trees.All.Length, VariantsPerKind];
+            var most = VariantsPerKind;
+
+            foreach (var species in Trees.All)
+            {
+                most = Math.Max(most, species.Models?.Length ?? 0);
+            }
+
+            grown = new TreeModel[Trees.All.Length, most];
         }
 
         /// <summary>A variant's asking: (crowding bucket, lean bucket, seed).</summary>
@@ -36,6 +43,14 @@ namespace GuWorld.Core.Gen.Flora
         public TreeParams Asking(int kind, int variant)
         {
             var species = Trees.All[kind];
+
+            if (species.Models != null)
+            {
+                var like = species.Models[Math.Min(variant, species.Models.Length - 1)];
+
+                return new TreeParams { Height = like.Height, Lean = Math.Min(30, like.Lean), Crowding = 0.3f, Age = 0.5f };
+            }
+
             var (crowd, lean, seed) = Split(variant);
             var share = Seeds == 1 ? 0.6f : 0.35f + 0.5f * seed / (Seeds - 1);
             // Each seed its own tree: one old and mossed, one younger and clean, one going to ruin.
@@ -72,8 +87,12 @@ namespace GuWorld.Core.Gen.Flora
                 }
             }
 
+            var species = Trees.All[kind];
             var (crowd, lean, seed) = Split(variant);
-            var model = TreeGen.Grow(Trees.All[kind], 101 + seed * 17 + kind * 7 + crowd * 3 + lean, Asking(kind, variant));
+            // Made by hand where there is a file of it; grown otherwise.
+            var model = species.Models != null && variant < species.Models.Length && Authored.Has(species.Models[variant].Name)
+                ? Authored.Take(species.Models[variant].Name, species)
+                : TreeGen.Grow(species, 101 + seed * 17 + kind * 7 + crowd * 3 + lean, Asking(kind, variant));
 
             lock (grown)
             {
@@ -89,6 +108,11 @@ namespace GuWorld.Core.Gen.Flora
         /// <summary>The variant a tree of the scatter wears.</summary>
         public int Choose(in Instance tree)
         {
+            if (tree.Species >= 0 && Trees.All[tree.Species].Models != null)
+            {
+                return ChooseModel(Trees.All[tree.Species].Models, tree);
+            }
+
             var crowd = tree.Crowding > 0.45f ? 1 : 0;
             var lean = 0;
             var best = float.MaxValue;
@@ -107,6 +131,32 @@ namespace GuWorld.Core.Gen.Flora
             return Join(crowd, lean, (int)((uint)tree.Seed % (uint)Seeds));
         }
 
+        /// <summary>Of the models made by hand, the one nearest the tree's height and lean, stirred by its own number; one in twenty-five lies fallen.</summary>
+        static int ChooseModel(TreeModelled[] models, in Instance tree)
+        {
+            var best = 0;
+            var least = float.MaxValue;
+
+            for (var i = 0; i < models.Length; i++)
+            {
+                var stir = (uint)(tree.Seed * 31 + i * 7919) * 2654435761u >> 16;
+                var off = Math.Abs((float)Math.Log(models[i].Height / Math.Max(0.5f, tree.Height))) + Math.Abs(models[i].Lean - tree.Lean) * 0.02f + 0.3f * (stir & 255) / 255;
+
+                if (models[i].Lean > 60)
+                {
+                    off = tree.Seed % 25 == 3 ? -1 - (stir & 255) / 255f : 99;
+                }
+
+                if (off < least)
+                {
+                    least = off;
+                    best = i;
+                }
+            }
+
+            return best;
+        }
+
         /// <summary>
         /// How a tree of the scatter stands: the yaw (degrees, the engine's turn about the vertical)
         /// that points its variant's lean (+X) toward the tree's heading, and the scale that brings
@@ -114,6 +164,13 @@ namespace GuWorld.Core.Gen.Flora
         /// </summary>
         public (float yaw, float scale) Place(in Instance tree, float variantHeight)
         {
+            if (tree.Species >= 0 && Trees.All[tree.Species].Models != null)
+            {
+                var model = Trees.All[tree.Species].Models[Choose(tree)];
+
+                return (model.Lean > 12 && model.Lean < 60 ? model.To - tree.LeanTo : tree.Yaw, model.Lean > 60 ? 0.85f + 0.05f * ((uint)tree.Seed % 7) : Math.Max(0.75f, Math.Min(1.3f, tree.Height / Math.Max(0.5f, variantHeight))));
+            }
+
             var (_, lean, _) = Split(Choose(tree));
             // The engine's turn by yaw takes +X to (cos, 0, −sin): so a heading θ needs yaw −θ.
             var yaw = lean == 0 ? tree.Yaw : -tree.LeanTo + ((uint)tree.Seed % 21) - 10;

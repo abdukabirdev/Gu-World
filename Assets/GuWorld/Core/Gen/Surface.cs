@@ -33,6 +33,11 @@ namespace GuWorld.Core.Gen
             this.world = world;
             land = world.Land;
 
+            if (Massif.On)
+            {
+                return;
+            }
+
             foreach (var plan in world.Settlements)
             {
                 settlements.Add(plan.Centre, plan.Def.Radius + 60, plan);
@@ -120,6 +125,11 @@ namespace GuWorld.Core.Gen
 
         public Biome BiomeAt(Vec2 p, float height, float slope, float moisture)
         {
+            if (Massif.On)
+            {
+                return MountainGround.BiomeAt(land.Waters, p, height, slope);
+            }
+
             if (slope > 0.85f || (height > 540 && slope > 0.4f))
             {
                 return Biome.Rock;
@@ -203,6 +213,11 @@ namespace GuWorld.Core.Gen
         /// <summary>The ground layers' weights at a point (they add up to 1), and the biome there.</summary>
         public Biome Paint(Vec2 p, float height, float slope, float[] weights)
         {
+            if (Massif.On)
+            {
+                return MountainGround.Paint(land.Waters, p, height, slope, weights);
+            }
+
             Array.Clear(weights, 0, Layers);
             var moisture = land.Moisture(p);
             var biome = BiomeAt(p, height, slope, moisture);

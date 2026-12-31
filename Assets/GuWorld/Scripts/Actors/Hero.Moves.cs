@@ -230,6 +230,8 @@ namespace GuWorld.Actors
             }
 
             Sound.AudioDirector.Play("land", transform.position, 1, 0.1f);
+            // The ground takes the fall too: a dent in soft earth, a hole in thin ice.
+            World.LivingField.Strike(new Core.Living.Impact(Core.Living.ImpactKind.Weight, 0.07f * Mathf.Sqrt(44 * drop), World.LivingField.To(transform.position), World.LivingField.To(Vector3.down), 0.45f));
             var damage = Session.Fall(drop);
             Bane = damage > 0 ? $"падение с {drop:0} м" : Bane;
 
