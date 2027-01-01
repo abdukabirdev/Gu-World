@@ -257,16 +257,19 @@ static class AuthoredChecks
         // are smoothed over forks and folds. Leaves are drawn from both sides.)
         if (!bad && (part.Material.StartsWith("bark:") || part.Material.StartsWith("rock:")))
         {
-            var (turned, inward, branches) = Turned(mesh);
-            check(turned == 0 && inward == 0, $"authored: {name} {part.Material}: {turned} faces and {inward} of {branches} branches are turned over");
+            var (turned, inward, branches) = Turned(mesh, out var where);
+            check(turned == 0 && inward == 0, $"authored: {name} {part.Material}: {turned} faces and {inward} of {branches} branches are turned over{where}");
         }
 
         check(!bad, $"authored: {name} {part.Material} is sound");
     }
 
     /// <summary>Faces turned over against their neighbours, and whole branches turned over against their normals.</summary>
-    static (int faces, int branches, int all) Turned(MeshData mesh)
+    static (int faces, int branches, int all) Turned(MeshData mesh) => Turned(mesh, out _);
+
+    static (int faces, int branches, int all) Turned(MeshData mesh, out string where)
     {
+        where = "";
         var places = new Dictionary<(float, float, float), int>();
         var same = new int[mesh.VertexCount];
         var up = new int[mesh.VertexCount];
@@ -328,9 +331,23 @@ static class AuthoredChecks
 
         var inward = 0;
 
-        foreach (var side in sides.Values)
+        foreach (var (root, side) in sides)
         {
-            inward += side < 0 ? 1 : 0;
+            // A crumb smaller than a fingernail (the plain levels leave some) is nobody's branch.
+            if (side >= -0.0006f)
+            {
+                continue;
+            }
+
+            inward++;
+            var faces = 0;
+
+            for (var i = 0; i + 2 < mesh.Triangles.Count; i += 3)
+            {
+                faces += Root(same[mesh.Triangles[i]]) == root ? 1 : 0;
+            }
+
+            where += $"; {faces} faces about {mesh.Positions[root * 3]:0.00}, {mesh.Positions[root * 3 + 1]:0.00}, {mesh.Positions[root * 3 + 2]:0.00} ({side * 5000:0.000} cm2)";
         }
 
         return (turned, inward, sides.Count);

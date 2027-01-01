@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using GuWorld.Core;
 using GuWorld.Core.Gen;
 using GuWorld.Core.Gen.Flora;
+using GuWorld.Core.Living;
 
 /// <summary>
 /// The bare mountain made in Blender (Core/Gen/Massif): that its heights are read as they were written, that its water
@@ -186,7 +187,10 @@ static class MountainChecks
                             bad.Add($"{what} outside its cell");
                         }
 
-                        if (thing.Kind == Strewn.Tree && (plan.Waters.Wet(thing.At, out _) || Massif.ToVillage(thing.At.X, thing.At.Z) < 0))
+                        // The trees that died in the black marsh stand in its water.
+                        var drowned = Massif.Marsh(thing.At.X, thing.At.Z, land.Height(thing.At)) > 0.04f && Trees.All[Math.Max(0, thing.Species)].Id == "snag";
+
+                        if (thing.Kind == Strewn.Tree && !drowned && (plan.Waters.Wet(thing.At, out _) || Massif.ToVillage(thing.At.X, thing.At.Z) < 0))
                         {
                             bad.Add($"{what} in the water or a village at {thing.At.X:0}, {thing.At.Z:0}");
                         }
@@ -307,6 +311,8 @@ static class MountainChecks
 
         check(under > 1000 && inside == 0 && furthest < 27, $"the great fall hangs before its wall: {inside} of {under} corners in the rock (as made: {insideBefore}), carried out by {furthest:0.0} m at most, {atFoot:0.0} m at its foot");
 
+        Lives(plan, check);
+
         // ---- the ground's paint
         var weights = new float[Surface.Layers];
         var tuft = new List<Tuft>();
@@ -333,6 +339,297 @@ static class MountainChecks
         {
             Paint(plan, Path.Combine(folder, "land.png"));
         }
+    }
+
+    // ------------------------------------------------------------------ The dens, the animals, the leaves
+
+    /// <summary>How far a place is from the nearest face of a shape (both in the shape's own space).</summary>
+    static float FromFaces(MeshData shape, V3 at)
+    {
+        static float Dot(V3 x, V3 y) => x.X * y.X + x.Y * y.Y + x.Z * y.Z;
+        V3 Corner(int i) => new V3(shape.Positions[i * 3], shape.Positions[i * 3 + 1], shape.Positions[i * 3 + 2]);
+        // The nearest place of an edge.
+        static float Along(V3 p, V3 a, V3 b)
+        {
+            var way = b - a;
+
+            return (p - (a + way * Math.Clamp(Dot(p - a, way) / Math.Max(1e-9f, Dot(way, way)), 0, 1))).Length;
+        }
+
+        var best = float.MaxValue;
+
+        for (var i = 0; i < shape.Triangles.Count; i += 3)
+        {
+            V3 a = Corner(shape.Triangles[i]), b = Corner(shape.Triangles[i + 1]), c = Corner(shape.Triangles[i + 2]);
+            best = Math.Min(best, Math.Min(Along(at, a, b), Math.Min(Along(at, b, c), Along(at, c, a))));
+            // Or the face itself, where the place stands over it.
+            V3 u = b - a, v = c - a, w = at - a;
+            float uu = Dot(u, u), uv = Dot(u, v), vv = Dot(v, v), wu = Dot(w, u), wv = Dot(w, v), all = uu * vv - uv * uv;
+
+            if (all > 1e-9f)
+            {
+                float s = (vv * wu - uv * wv) / all, t = (uu * wv - uv * wu) / all;
+
+                if (s >= 0 && t >= 0 && s + t <= 1)
+                {
+                    best = Math.Min(best, (at - (a + u * s + v * t)).Length);
+                }
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>Looks at a rock from a place, as many looks as asked: how many of them meet it, and how many of these meet a face from behind (it is not drawn: one sees through it). What the ground hides does not count.</summary>
+    static (int met, int behind) Looks(MeshData rock, V3 eye, int many, Func<V3, bool> buried)
+    {
+        var p = rock.Positions;
+        var t = rock.Triangles;
+        V3 At(int k) => new V3(p[t[k] * 3], p[t[k] * 3 + 1], p[t[k] * 3 + 2]);
+        int met = 0, behind = 0;
+        var rng = new Rng(5, 7, 11);
+
+        for (var n = 0; n < many; n++)
+        {
+            var i0 = rng.Range(0, t.Count / 3) * 3;
+            var way = (At(i0) + At(i0 + 1) + At(i0 + 2)) * (1 / 3f) - eye;
+            var best = float.MaxValue;
+            var front = true;
+
+            for (var i = 0; i < t.Count; i += 3)
+            {
+                V3 a = At(i), u = At(i + 1) - a, v = At(i + 2) - a;
+                var normal = V3.Cross(u, v);
+                var det = V3.Dot(normal, way);
+
+                if (Math.Abs(det) < 1e-9f)
+                {
+                    continue;
+                }
+
+                var far = V3.Dot(normal, a - eye) / det;
+
+                if (far <= 1e-4f || far >= best)
+                {
+                    continue;
+                }
+
+                var hit = eye + way * far - a;
+                float uu = V3.Dot(u, u), uv = V3.Dot(u, v), vv = V3.Dot(v, v), hu = V3.Dot(hit, u), hv = V3.Dot(hit, v), below = uv * uv - uu * vv;
+                float s = (uv * hv - vv * hu) / below, r = (uv * hu - uu * hv) / below;
+
+                if (s >= 0 && r >= 0 && s + r <= 1)
+                {
+                    best = far;
+                    front = det < 0;
+                }
+            }
+
+            if (best == float.MaxValue || Enumerable.Range(1, 40).Any(k => buried(eye + way * (best * k / 41))))
+            {
+                continue;
+            }
+
+            met++;
+            behind += front ? 0 : 1;
+        }
+
+        return (met, behind);
+    }
+
+    /// <summary>What was set or settled on the mountain stands right: the wolf dens, the herons, the kites, the fish, the leaves under the maples; and where to go to see them.</summary>
+    static void Lives(WorldPlan plan, Action<bool, string> check)
+    {
+        var land = plan.Land;
+        static float Turn(float dx, float dz) => (float)((Math.Atan2(dx, dz) * 180 / Math.PI + 360) % 360);
+        static string See(float x, float z, float ground, V3 at) => $"{x:0.0} {z:0.0} {Turn(at.X - x, at.Z - z):0} {Math.Atan2(at.Y - ground - 1.7, Math.Sqrt(Math.Pow(at.X - x, 2) + Math.Pow(at.Z - z, 2))) * 180 / Math.PI:0}";
+
+        // ---- the dens
+        check(Dens.All.Length == 3, $"{Dens.All.Length} wolf dens");
+
+        foreach (var den in Dens.All)
+        {
+            // The way from the yard into the hollow is a way one walks: no step, no wall.
+            float steepest = 0;
+
+            for (var d = 2f; d < 20; d += 0.5f)
+            {
+                var a = den.Out(d, 0);
+                var b = den.Out(d + 0.5f, 0);
+                steepest = Math.Max(steepest, Math.Abs(land.Height(a.X, a.Z) - land.Height(b.X, b.Z)) / 0.5f);
+            }
+
+            int floating = 0, lost = 0, covered = 0;
+
+            foreach (var thing in den.Things.Concat(den.Bones))
+            {
+                den.Into(thing.X, thing.Z, out var d, out var l);
+                var off = thing.Y - den.Height(d, l);
+                // Vines hang; the rest stands or lies.
+                floating += !thing.Name.StartsWith("Vine_") && !thing.Name.StartsWith("Roots_") && !thing.Name.StartsWith("Ivy") && off > 0.6f && den.Rock(d, l) < 0.1f ? 1 : 0;
+                covered += den.Bones.Contains(thing) && off < -0.6f ? 1 : 0;
+                lost += thing.Name.StartsWith("Den_") || Authored.Stones.Any(m => m.Name == thing.Name) || Authored.Bushes.Any(m => m.Name == thing.Name) || Trees.All.Any(t => (t.Models ?? new TreeModelled[0]).Any(m => m.Name == thing.Name)) ? 0 : 1;
+            }
+
+            // Nothing of the wood stands on its yard.
+            var on = 0;
+
+            for (var cz = (int)Math.Floor((den.At.Z - 60) / 64); cz <= (int)Math.Floor((den.At.Z + 60) / 64); cz++)
+            {
+                for (var cx = (int)Math.Floor((den.At.X - 60) / 64); cx <= (int)Math.Floor((den.At.X + 60) / 64); cx++)
+                {
+                    on += plan.Scatter.Cell(cx, cz).Count(t => t.Set == null && Dens.Taken(t.At.X, t.At.Z));
+                }
+            }
+
+            var eye = den.Out(21.2f, 1.3f);
+            var hollow = den.Out(Den.Mouth, 0);
+            // From the yard, from above, from the mouth: the rock is seen from its face, not from behind.
+            V3 Own(float d, float l, float up) => new V3(den.Out(d, l).X - den.At.X, den.Height(d, l) - den.Ground + up, den.Out(d, l).Z - den.At.Z);
+
+            bool Buried(V3 at)
+            {
+                den.Into(den.At.X + at.X, den.At.Z + at.Z, out var d, out var l);
+
+                return at.Y + den.Ground < den.Height(d, l) - 0.05f;
+            }
+
+            foreach (var rock in new[] { den.Cave, den.Far })
+            {
+                var many = rock == den.Far ? 240 : 80;
+                var (yardMet, yardBehind) = Looks(rock, Own(21.2f, 1.3f, 1.7f), many, Buried);
+                var (highMet, highBehind) = Looks(rock, new V3(0, 70, 0), many, Buried);
+                var (inMet, inBehind) = Looks(rock, Own(10.3f, 0, 1.2f), many, Buried);
+                check(yardBehind <= many / 40 && highBehind <= many / 40 && inBehind <= many / 40, $"  its rock of {rock.TriangleCount} faces seen from behind: {yardBehind} of {yardMet} looks from the yard, {highBehind} of {highMet} from above, {inBehind} of {inMet} from its mouth");
+            }
+
+            // Vines hang on the rock, not in the air before it (they did, as far as two metres off).
+            var hang = den.Things.Where(t => t.Name.StartsWith("Vine_") || t.Name.StartsWith("Ivy_")).Select(t => FromFaces(den.Cave, new V3(t.X - den.At.X, t.Y - den.Ground, t.Z - den.At.Z))).ToList();
+            check(hang.Count > 0 && hang.Max() < 0.45f, $"  {hang.Count} vines and ivies on its rock, the farthest {hang.DefaultIfEmpty(0).Max():0.00} m from it");
+
+            // The dark begins at the mouth and is whole within; the yard lies in the light.
+            check(den.Dark(3, 0) > 0.8f && den.Dark(17, 0) < 0.05f, $"  dark under the rock: {string.Join(" ", new[] { -2f, 0, 3, 6, 9, 11, 13, 15, 17, 20 }.Select(d => $"{d:0}:{den.Dark(d, 0):0.00}"))}");
+            check(steepest < 0.9f && lost == 0 && on == 0, $"the den at {den.At.X:0}, {den.At.Z:0}: {den.Things.Count} things, {den.Bones.Count} on its yard ({floating} in the air, {covered} buried, {lost} of no model, {on} strangers), the steepest step of its way in {steepest:0.00}; see {See(eye.X, eye.Z, land.Height(eye), new V3(hollow.X, land.Height(hollow) + 1.7f, hollow.Z))}");
+        }
+
+        // ---- the herons and the kites
+        var herons = Beasts.Herons(plan);
+        check(herons.Count >= 9 && herons.All(h => Massif.MarshLevel - h.At.Y is var deep && deep > 0.04f && deep < 0.43f), $"{herons.Count} herons stand in the shallows: " + string.Join("; ", herons.Where((h, i) => i == 0 || (h.At - herons[i - 1].At).Length > 60).Select(h => $"{h.At.X:0}, {h.At.Z:0}")));
+        check(Beasts.Kites(plan).All(k => k.At.Y > land.Height(k.At.X, k.At.Z) + 60), "the kites fly high over their places");
+
+        // ---- the fish
+        for (var i = 0; i < plan.Waters.Pools.Count; i++)
+        {
+            var pool = plan.Waters.Pools[i];
+            var fish = new List<BeastHome>();
+            Beasts.Pool(i, pool, fish);
+            var dry = fish.Count(f => land.Height(f.At.X, f.At.Z) > f.At.Y - 0.1f);
+            check(dry <= fish.Count / 8, $"pool {i}: {dry} of {fish.Count} fish lie on its bed");
+
+            if (pool.Radius > 30)
+            {
+                // The shoal nearest to a dry place one can stand on.
+                var best = (far: 99f, text: "");
+
+                for (var way = 0; way < 360; way += 4)
+                {
+                    for (var off = pool.Radius - 12; off < pool.Radius + 12; off += 1)
+                    {
+                        var p = pool.At + new Vec2((float)Math.Sin(way * Math.PI / 180), (float)Math.Cos(way * Math.PI / 180)) * off;
+                        var ground = land.Height(p);
+
+                        // Where one stands dry, or just wets one's feet.
+                        if (ground < pool.Level - 0.1f || ground > pool.Level + 3 || Massif.Steep(p.X, p.Z) > 30)
+                        {
+                            continue;
+                        }
+
+                        foreach (var shoal in fish)
+                        {
+                            var far = Vec2.Distance(p, new Vec2(shoal.At.X, shoal.At.Z));
+
+                            if (far < best.far)
+                            {
+                                best = (far, See(p.X, p.Z, ground, shoal.At));
+                            }
+                        }
+                    }
+                }
+
+                check(best.far < 12, $"a shoal of carps {best.far:0} m from the bank; see {best.text}");
+                // Its bed, as the shader that leaves the deep unpainted needs to know it; its stones.
+                var bed = new[] { 0, 10, 20, 30, 40, 46, 52, 58 }.Select(off => (off, deep: Enumerable.Range(0, 24).Average(k => pool.Level - land.Height(pool.At + new Vec2((float)Math.Sin(k * Math.PI / 12), (float)Math.Cos(k * Math.PI / 12)) * off)))).ToArray();
+                var stones = new List<Instance>();
+
+                for (var cz = (int)Math.Floor((pool.At.Z - 80) / 64); cz <= (int)Math.Floor((pool.At.Z + 80) / 64); cz++)
+                {
+                    for (var cx = (int)Math.Floor((pool.At.X - 80) / 64); cx <= (int)Math.Floor((pool.At.X + 80) / 64); cx++)
+                    {
+                        stones.AddRange(plan.Scatter.Cell(cx, cz).Where(s => s.Kind == Strewn.Boulder && s.Set != null));
+                    }
+                }
+
+                float Tall(Instance s) => Authored.Stones.First(m => m.Name == s.Set.Name).Height * s.Set.Size;
+                var buried = stones.Count(s => s.Set.Y + Tall(s) < land.Height(s.At) + 0.08f);
+                check(stones.Count > 250 && buried < stones.Count / 12, $"{stones.Count} stones set about the pool, {buried} of them buried, {stones.Count(s => s.Set.Y + Tall(s) > pool.Level)} reach out of the water; its bed: {string.Join(" ", bed.Select(b => $"{b.off}:{b.deep:0.0}"))}");
+            }
+        }
+
+        var streams = new List<BeastHome>();
+
+        for (var cz = -250; cz < 250; cz++)
+        {
+            for (var cx = -250; cx < 250; cx++)
+            {
+                if (plan.Waters.Rivers.Any(r => r.Points.Any(p => (int)Math.Floor(p.X / Beasts.CellSize) == cx && (int)Math.Floor(p.Z / Beasts.CellSize) == cz)))
+                {
+                    var homes = new List<BeastHome>();
+                    Beasts.Cell(plan, cx, cz, homes);
+                    streams.AddRange(homes.Where(h => h.Kind == Beast.Fish));
+                }
+            }
+        }
+
+        var aground = streams.Count(f => land.Height(f.At.X, f.At.Z) > f.At.Y);
+        check(streams.Count > 40 && aground <= streams.Count / 10, $"{streams.Count} small fish in the streams, {aground} of them on the bed");
+
+        foreach (var f in streams.Where((f, i) => i % Math.Max(1, streams.Count / 6) == 0))
+        {
+            plan.Waters.Nearest(new Vec2(f.At.X, f.At.Z), out _, out var level, out var width, out _);
+            Console.WriteLine($"    a fish at {f.At.X:0.0}, {f.At.Z:0.0}, {level - f.At.Y:0.00} m deep, {f.At.Y - land.Height(f.At.X, f.At.Z):0.00} m over the bed, in a stream {width:0.0} m wide");
+        }
+
+        // ---- the leaves
+        int maple = Biomes.KindIndex("young_maple"), oak = Biomes.KindIndex("young_oak");
+        var woods = new List<(int maples, int oaks, float x, float z)>();
+
+        for (var cz = -60; cz < 90; cz += 1)
+        {
+            for (var cx = -40; cx < 60; cx += 1)
+            {
+                float x = cx * 64 + 32, z = cz * 64 + 32;
+
+                if (Massif.Steep(x, z) > 13)
+                {
+                    continue;
+                }
+
+                var cell = plan.Scatter.Cell(cx, cz);
+                woods.Add((cell.Count(t => t.Kind == Strewn.Tree && t.Species == maple && t.Height > 5), cell.Count(t => t.Kind == Strewn.Tree && t.Species == oak), x, z));
+            }
+        }
+
+        foreach (var w in woods.OrderByDescending(w => w.maples).Take(4))
+        {
+            var carpet = new List<Tuft>();
+            Grass.Plant(plan, w.x - 12, w.z - 12, 24, 2.6f, carpet);
+            Console.WriteLine($"    maples: {w.maples} (oaks {w.oaks}) about {w.x:0}, {w.z:0}; {carpet.Count(t => t.Kind == Grass.Litter)} patches of leaves of {carpet.Count} tufts in 24 m");
+        }
+
+        var most = woods.OrderByDescending(w => w.maples).First();
+        var under = new List<Tuft>();
+        Grass.Plant(plan, most.x - 12, most.z - 12, 24, 2.6f, under);
+        check(most.maples > 4 && under.Count(t => t.Kind == Grass.Litter && t.Look == 0) > 40, $"under the maples lie their leaves: {under.Count(t => t.Kind == Grass.Litter && t.Look == 0)} red patches in 24 m");
     }
 
     // ------------------------------------------------------------------ The mountain from afar
@@ -385,11 +682,25 @@ static class MountainChecks
                     {
                         var c = crowns[at.Most];
                         var light = 0.40 + 0.46 * Noise.Hash01((int)Math.Floor(x / 4), (int)Math.Floor(z / 4), 77);
-                        pr += (Linear(c >> 16) * light - pr) * cover;
-                        pg += (Linear(c >> 8 & 255) * light - pg) * cover;
-                        pb += (Linear(c & 255) * light - pb) * cover;
+                        double cr = Linear(c >> 16), cg = Linear(c >> 8 & 255), cb = Linear(c & 255);
+
+                        if (at.Most == MountainWoods.Maple)
+                        {
+                            // Each crown has turned in its own way.
+                            (cr, cg, cb) = Autumn.Paint(cr, cg, cb, Autumn.Of(1 + Noise.Hash01((int)Math.Floor(x / 7), (int)Math.Floor(z / 7), 78)));
+                        }
+
+                        pr += (cr * light - pr) * cover;
+                        pg += (cg * light - pg) * cover;
+                        pb += (cb * light - pb) * cover;
                         trees++;
                     }
+
+                    // Before the dens the trodden, blue-black earth (GuNear in Mountain.hlsl paints it so near by).
+                    var yard = 0.94 * Dens.Yard(x, z);
+                    pr += (0.0270 - pr) * yard;
+                    pg += (0.0282 - pg) * yard;
+                    pb += (0.0350 - pb) * yard;
 
                     // Water: the great river muddy, the brooks dark with white in them, the marsh black.
                     if (plan.Waters.Nearest(new Vec2(x, z), out var to, out _, out var width, out var river) && to < width * 0.5f + 1.5f)

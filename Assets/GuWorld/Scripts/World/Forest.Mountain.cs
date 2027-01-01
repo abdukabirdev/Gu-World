@@ -256,7 +256,7 @@ namespace GuWorld.World
                 }
 
                 var (yaw, scale) = library.Place(own, variant.Height);
-                thing.At = Matrix4x4.TRS(thing.Foot, Quaternion.Euler(0, yaw, 0), Vector3.one * scale);
+                thing.At = Matrix4x4.TRS(thing.Foot, Turned(own, yaw), Vector3.one * scale);
                 thing.Number = own.Species * 64 + index;
                 thing.Wears = variant;
                 float x = thing.Foot.x, z = thing.Foot.z;
@@ -279,7 +279,7 @@ namespace GuWorld.World
             }
 
             var foot = thing.Foot;
-            var turn = Quaternion.Euler(0, own.Yaw, 0);
+            var turn = Turned(own, own.Yaw);
 
             if (own.Kind == Strewn.Boulder)
             {
@@ -395,12 +395,21 @@ namespace GuWorld.World
 
         // ------------------------------------------------------------------ How things sit on a slope
 
+        /// <summary>How a thing is turned: by its yaw, or exactly as it was set by hand.</summary>
+        static Quaternion Turned(in Instance thing, float yaw) => thing.Set == null ? Quaternion.Euler(0, yaw, 0) : new Quaternion(thing.Set.Qx, thing.Set.Qy, thing.Set.Qz, thing.Set.Qw);
+
         /// <summary>
         /// The ground a thing stands on. On the bare mountain a trunk is as wide as the slope is steep under it: it is set
         /// so deep that its foot does not hang in the air on the lower side.
         /// </summary>
         static float UnderOf(in Instance thing)
         {
+            if (thing.Set != null)
+            {
+                // As it was set: a tree and a stone are put this much lower than the ground they are told.
+                return thing.Set.Y + (thing.Kind == Strewn.Tree ? 0.1f : 0.05f);
+            }
+
             var here = Ground.HeightAt(thing.At.X, thing.At.Z);
 
             if (!Massif.On || thing.Kind == Strewn.Boulder)
@@ -425,6 +434,13 @@ namespace GuWorld.World
         /// </summary>
         void Lie(in Instance thing, float ground, ref Vector3 at, ref Quaternion turn)
         {
+            if (thing.Set != null)
+            {
+                turn = Turned(thing, 0);
+
+                return;
+            }
+
             if (!Massif.On || !Modelled(thing, out _, out var key, out var size))
             {
                 return;
@@ -432,13 +448,14 @@ namespace GuWorld.World
 
             var model = ModelOf(key);
             float x = thing.At.X, z = thing.At.Z, wide = model.Width * size, high = model.Height * size;
-            var r = Mathf.Clamp(wide * 0.36f, 0.12f, 7);
+            // Of a stone the very rim must lie in the slope (on a steep one it stood there as if put down); of a crag its foot.
+            var r = Mathf.Clamp(wide * Mathf.Lerp(0.5f, 0.36f, Mathf.InverseLerp(3, 8, wide)), 0.12f, 7);
             float e = Ground.HeightAt(x + r, z), w = Ground.HeightAt(x - r, z), n = Ground.HeightAt(x, z + r), s = Ground.HeightAt(x, z - r);
             var rise = new Vector2((e - w) / (2 * r), (n - s) / (2 * r));
             var lean = Vector2.ClampMagnitude(rise * Mathf.Clamp01(1.3f - high / Mathf.Max(0.01f, wide)), 1);
             turn = Quaternion.FromToRotation(Vector3.up, new Vector3(-lean.x, 1, -lean.y).normalized) * turn;
             var hang = Mathf.Max(Mathf.Max(ground + lean.x * r - e, ground - lean.x * r - w), Mathf.Max(ground + lean.y * r - n, ground - lean.y * r - s));
-            var into = Mathf.Min(0.4f, 0.02f + high * 0.08f) + Mathf.Max(0, hang) * 0.9f;
+            var into = Mathf.Min(0.4f, 0.02f + high * 0.08f) + Mathf.Max(0, hang) * Mathf.Lerp(1, 0.9f, Mathf.InverseLerp(3, 8, wide));
             at = new Vector3(x, ground - Mathf.Min(into, high * 0.6f + 0.03f), z);
         }
 

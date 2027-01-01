@@ -35,6 +35,16 @@ TEXTURE2D(_GuShade); SAMPLER(sampler_GuShade);
 TEXTURE2D(_GuShadeNext);
 float4 _GuShadeIs;
 
+// The black marsh: its middle (x, z), one over its half axes. The pool under the great fall: its middle (x, z), its level (0: one is far from it); the marsh's level.
+float4 _GuMarsh;
+float4 _GuPool;
+
+// The wolf den one is near to (DenScene): its middle (x, z), the sine and cosine of the way its mouth looks; the sheet round it (red: how
+// bare the ground is trodden, green: how little of the sky the rock over it leaves): its corner (ahead, aside), one over its sides; 0: none near.
+TEXTURE2D(_GuDenMap);
+float4 _GuDen;
+float4 _GuDenSheet;
+
 #define GU_HALF 8000.0
 
 float GuCell(float2 p)
@@ -52,6 +62,74 @@ float GuPatch(float2 p)
     f = f * f * (3 - 2 * f);
 
     return lerp(lerp(GuCell(i), GuCell(i + float2(1, 0)), f.x), lerp(GuCell(i + float2(0, 1)), GuCell(i + 1), f.x), f.y);
+}
+
+// The spray of the great fall: round its pool all is wet for ever.
+half GuSpray(float3 at)
+{
+    half spray = 0;
+
+    [branch] if (_GuPool.z > 0)
+    {
+        spray = 0.85 * smoothstep(84, 62, distance(at.xz, _GuPool.xy)) * smoothstep(16, 3, abs(at.y - _GuPool.z));
+    }
+
+    return spray;
+}
+
+// How wet a place is: the rain, or the spray.
+half GuDamp(float3 at)
+{
+    return max(_GuCover.z, GuSpray(at));
+}
+
+// How much higher a picture's relief stands one dot of the screen to the right, and one down. ddx and ddy have one answer for every four dots, and
+// from near by that was a grid on the bark. `size`: how many dots the picture has; `coarse`: how much blunter than the picture the relief is read.
+half2 GuSteps(TEXTURE2D_PARAM(map, sam), float2 uv, float2 dx, float2 dy, float size, float coarse)
+{
+    // A step is never shorter than a dot of the picture: between two of them it is flat.
+    float2 far = max(2.2, 1.3 / max(1e-6, float2(length(dx), length(dy)) * size));
+    float2 gx = dx * coarse, gy = dy * coarse;
+    half here = SAMPLE_TEXTURE2D_GRAD(map, sam, uv, gx, gy).r;
+
+    return half2(SAMPLE_TEXTURE2D_GRAD(map, sam, uv + dx * far.x, gx, gy).r - here, SAMPLE_TEXTURE2D_GRAD(map, sam, uv + dy * far.y, gx, gy).r - here) / far;
+}
+
+// How much of the black marsh a place is (Massif.Marsh).
+half GuBog(float3 at)
+{
+    float2 off = (at.xz - _GuMarsh.xy) * _GuMarsh.zw;
+    float out2 = dot(off, off);
+
+    return _GuMarsh.z == 0 || out2 > 1.69 ? 0 : smoothstep(1.30, 1.08, sqrt(out2)) * smoothstep(3.7, 0.9, at.y - _GuPool.w);
+}
+
+// Its peat, violet-black, green with moss on the hummocks, brown between them; `albedo` is what the layers show there: its grain is kept.
+half3 GuPeat(float3 at, half3 albedo)
+{
+    half grain = clamp(dot(albedo, half3(0.3, 0.59, 0.11)) / 0.085, 0.35, 2.2);
+    float small = GuPatch(at.xz * 0.9) * 0.6 + GuPatch(at.xz * 3.1) * 0.4;
+    float wide = GuPatch(at.xz * 0.42 + 5) * 0.6 + GuPatch(at.xz * 1.7) * 0.4;
+    half3 peat = lerp(half3(0.0085, 0.0062, 0.0098), half3(0.0340, 0.0225, 0.0400), small);
+    peat = lerp(peat, half3(0.0560, 0.0370, 0.0200), 0.55 * smoothstep(0.46, 0.32, wide));
+    half crown = smoothstep(0.03, 0.40, at.y - _GuPool.w) * smoothstep(0.44, 0.62, wide);
+    peat = lerp(peat, lerp(half3(0.0150, 0.0250, 0.0085), half3(0.0680, 0.0980, 0.0260), GuPatch(at.xz * 9)), 0.85 * crown);
+
+    return peat * (0.45 + 0.55 * grain);
+}
+
+// Before a wolf den: how bare the ground is trodden, and how dark it is under the rock.
+half2 GuLair(float3 at)
+{
+    if (_GuDenSheet.z == 0)
+    {
+        return 0;
+    }
+
+    float2 off = at.xz - _GuDen.xy;
+    float2 over = (float2(_GuDen.w * off.x - _GuDen.z * off.y, _GuDen.z * off.x + _GuDen.w * off.y) - _GuDenSheet.yx) * _GuDenSheet.wz;
+
+    return any(abs(over - 0.5) > 0.5) ? 0 : SAMPLE_TEXTURE2D_LOD(_GuDenMap, gu_trilinear_repeat_sampler, over, 0).rg;
 }
 
 // How much of the sun comes down to a place: the clouds' shadows drift over, the mountain throws its own.
@@ -132,7 +210,7 @@ half GuSnow(float3 at, half up)
 // What stands on the mountain under the same weather: darker when wet, white on top under the snow.
 half3 GuCovered(half3 albedo, float3 at, half up, half drinks)
 {
-    albedo *= 1 - drinks * _GuCover.z;
+    albedo *= 1 - drinks * GuDamp(at);
 
     return lerp(albedo, half3(0.78, 0.83, 0.90), GuSnow(at, up) * 0.9);
 }
@@ -143,6 +221,8 @@ struct GuFace
     half smooth;
     // How the ground's own bumps turn its normal, x and z.
     half2 lie;
+    // How much of the shine any ground has it keeps: loose black soil has next to none.
+    half gleam;
 };
 
 // The picture of the whole mountain, and how it lies.
@@ -179,6 +259,13 @@ half3 GuAfar(float3 at, out half3 normal)
         }
 
         c *= lerp(1, clamp(grain, 0.35, 1.9), 0.75 * near);
+    }
+
+    half bog = GuBog(at);
+
+    [branch] if (bog > 0.01)
+    {
+        c = lerp(c, GuPeat(at, c), bog);
     }
 
     // Never more than all of the light comes back, whatever a card makes of the pictures.
@@ -221,15 +308,16 @@ void GuWall(float2 p, float2 px, float2 py, out half4 c, out half2 n)
     }
 }
 
-// The near face by its weights: a is grass, floor, rock, scree; b moss, soil, mud.
-GuFace GuNear(float3 at, half3 normal, half4 a, half4 b)
+// The near face by its weights: a is grass, floor, rock, scree; b moss, soil, mud. `away` is the same place from the eye: far from the middle of the map
+// `at` is told too roughly for the steps from dot to dot.
+GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
 {
     // Nothing but rock holds on a wall, whatever its weights say: they are laid from above.
     half wall = smoothstep(0.64, 0.36, normal.y);
     a.z = lerp(a.z, 1, wall);
     a.xyw *= 1 - wall;
     b *= 1 - wall;
-    float2 dx = ddx(at.xz), dy = ddy(at.xz);
+    float2 dx = ddx(away.xz), dy = ddy(away.xz);
     half4 sum = 0;
     half2 lie = 0;
     half all = 0.0001;
@@ -259,10 +347,10 @@ GuFace GuNear(float3 at, half3 normal, half4 a, half4 b)
     // Rock from the side it faces, so a wall is not smeared.
     [branch] if (a.z > 0.01)
     {
-        float3 px = ddx(at), py = ddy(at);
+        float3 px = ddx(away), py = ddy(away);
         // Where a facet stands edge on to a side, that side is left out: its picture would only be smeared along the facet.
         float3 facet = cross(py, px);
-        facet = abs(facet) / max(1e-9, length(facet));
+        facet = abs(facet) / max(1e-12, length(facet));
         half3 w = pow(abs(normal), 5) * smoothstep(0.08, 0.38, facet) + 0.01 * facet;
         w /= w.x + w.y + w.z;
         const float size = 7.5;
@@ -304,6 +392,7 @@ GuFace GuNear(float3 at, half3 normal, half4 a, half4 b)
     }
 
     GuFace face;
+    face.gleam = 1;
     face.albedo = sum.rgb / all;
     face.smooth = sum.a / all;
     face.lie = lie / all;
@@ -312,6 +401,29 @@ GuFace GuNear(float3 at, half3 normal, half4 a, half4 b)
     float2 over = at.xz + at.y * float2(0.61, -0.47);
     float broad = GuPatch(over * 0.043) * 0.55 + GuPatch(over * 0.21 + 7) * 0.45;
     face.albedo *= 0.66 + 0.48 * broad;
+    half bog = GuBog(at);
+
+    [branch] if (bog > 0.01)
+    {
+        face.albedo = lerp(face.albedo, GuPeat(at, face.albedo), bog);
+        // Wet only at the water's edge: with a shine all over it gave back the sky and the sun, and the black peat looked like pale sand.
+        half wet = smoothstep(0.16, 0.02, at.y - _GuPool.w);
+        face.smooth = lerp(face.smooth, lerp(0.05, 0.36, wet), bog);
+        face.gleam = lerp(1, lerp(0.2, 0.5, wet), bog);
+    }
+
+    half2 lair = GuLair(at);
+
+    [branch] if (lair.x + lair.y > 0.004)
+    {
+        // The wolves have trodden all that grew there into the blue-black soil of the mountain.
+        half grain = clamp(dot(face.albedo, half3(0.3, 0.59, 0.11)) / 0.085, 0.3, 1.7);
+        face.albedo = lerp(face.albedo, half3(0.0205, 0.0218, 0.0285) * (0.35 + 0.65 * grain), 0.96 * lair.x);
+        // Dull: a shine gave back the sky, and the dark soil looked grey from a man's height.
+        face.smooth = lerp(face.smooth, 0.05, lair.x) * (1 - lair.y);
+        face.gleam = lerp(face.gleam, 0.2, lair.x) * (1 - lair.y);
+        face.albedo *= 1 - 0.95 * lair.y;
+    }
 
     return face;
 }
@@ -319,13 +431,15 @@ GuFace GuNear(float3 at, half3 normal, half4 a, half4 b)
 // Rain darkens the ground and stands in its hollows; then the snow over all.
 void GuWeather(float3 at, half3 normal, inout half3 albedo, inout half smooth)
 {
-    half wet = _GuCover.z;
-
-    if (wet > 0.003)
+    [branch] if (_GuCover.z > 0.003)
     {
-        albedo *= 1 - 0.38 * wet;
-        smooth = lerp(smooth, 0.45 + 0.35 * smoothstep(0.55, 0.75, GuPatch(at.xz * 0.6)), wet * saturate(normal.y * 1.4 - 0.4));
+        albedo *= 1 - 0.38 * _GuCover.z;
+        smooth = lerp(smooth, 0.45 + 0.35 * smoothstep(0.55, 0.75, GuPatch(at.xz * 0.6)), _GuCover.z * saturate(normal.y * 1.4 - 0.4));
     }
+
+    half spray = GuSpray(at) * (1 - _GuCover.z);
+    albedo *= 1 - 0.38 * spray;
+    smooth = lerp(smooth, 0.56, 0.85 * spray * saturate(normal.y * 1.4 - 0.4));
 
     half snow = GuSnow(at, normal.y);
     albedo = lerp(albedo, half3(0.80, 0.85, 0.92), snow);

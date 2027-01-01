@@ -16,6 +16,8 @@ Shader "GuWorld/TreeLeaf"
         _Sway("Sway in the wind (m)", Range(0, 1)) = 0.18
         _State("Burnt, wet, frozen, leaves gone (the living world)", Vector) = (0, 0, 0, 0)
         _Boughs("Its cards are whole boughs and turn to the eye", Float) = 0
+        _Turn("The share of the trees turned by the autumn (maples)", Range(0, 1)) = 0
+        _TurnBy("Told by: the tree's size (0), the size where the corner's alpha is 1 (1), the alpha itself (2)", Float) = 0
     }
 
     SubShader
@@ -36,6 +38,8 @@ Shader "GuWorld/TreeLeaf"
             half _Sway;
             half4 _State;
             half _Boughs;
+            half _Turn;
+            half _TurnBy;
         CBUFFER_END
 
         #include "Living.hlsl"
@@ -89,7 +93,8 @@ Shader "GuWorld/TreeLeaf"
             {
                 float4 positionCS : SV_POSITION;
                 float2 uv : TEXCOORD0;
-                float3 positionWS : TEXCOORD1;
+                // From the eye: see Rock.shader.
+                float3 away : TEXCOORD1;
                 half3 normalWS : TEXCOORD2;
                 // The fog's share; the sun that comes past the clouds and the mountain.
                 half2 fog : TEXCOORD3;
@@ -118,6 +123,31 @@ Shader "GuWorld/TreeLeaf"
                 return at + (goes * way.w + across * stem.w) * (size * 0.92);
             }
 
+            // How far the autumn has turned this tree, 0 green to 1 red: by its size's own number, as Core's Autumn.Of has it.
+            half Turns(half told)
+            {
+                if (_TurnBy > 1.5)
+                {
+                    return told;
+                }
+
+                float4x4 place = GetObjectToWorldMatrix();
+                float number = frac(length(float3(place._m00, place._m10, place._m20)) * 97.31);
+                float still = 1 - _Turn;
+                float turned = number < still ? 0.3 * number / still : 0.45 + 0.55 * (number - still) / _Turn;
+
+                return _TurnBy > 0.5 ? turned * step(0.99, told) : turned;
+            }
+
+            // A green leaf's colour when it has turned so far: gold, orange, red, as light as it was (Core's Autumn.Paint is the same).
+            half3 GuTurned(half3 leaf, half turned)
+            {
+                half3 to = lerp(half3(2.30, 1.28, 0.09), half3(2.46, 0.86, 0.075), smoothstep(0.30, 0.62, turned));
+                to = lerp(to, half3(2.20, 0.24, 0.05), smoothstep(0.62, 1.0, turned));
+
+                return lerp(leaf, to * dot(leaf, half3(0.3, 0.59, 0.11)), smoothstep(0.10, 0.40, turned));
+            }
+
             Varyings Vertex(Attributes input)
             {
                 Varyings output = (Varyings)0;
@@ -139,12 +169,14 @@ Shader "GuWorld/TreeLeaf"
                 float3 foot = TransformObjectToWorld(float3(0, 0, 0));
                 positionWS += GuShock(foot, positionWS.y - foot.y, 1) * (1 + 0.5 * input.colour.a);
                 output.own = input.positionOS.xyz;
-                output.positionWS = positionWS;
+                output.away = positionWS - _WorldSpaceCameraPos;
                 output.still = grown + positionWS - before;
                 output.positionCS = TransformWorldToHClip(positionWS);
                 output.uv = input.uv;
                 output.fog = half2(GuFar(positionWS, output.positionCS.z), GuSunAt(positionWS));
-                output.colour = input.colour;
+                // One bough has turned farther than another.
+                half turned = _Turn > 0 ? Turns(input.colour.a) : 0;
+                output.colour = half4(input.colour.rgb, turned > 0.004 ? saturate(turned + (GuNoise(input.positionOS.xyz * 0.55) - 0.5) * 0.5) : 0);
 
                 return output;
             }
@@ -158,13 +190,14 @@ Shader "GuWorld/TreeLeaf"
                 clip(texel.a - _Cutoff);
                 // On the bare mountain: the sprays near by (the far cards have no sway, their colours are painted as they shall be).
                 bool spray = _GuCover.x != 0 && _Sway > 0.001;
-                float far = distance(input.positionWS, _WorldSpaceCameraPos);
+                float3 positionWS = input.away + _WorldSpaceCameraPos;
+                float far = length(input.away);
 
                 [branch] if (spray)
                 {
                     // Seen from its edge a card is a blade hanging in the air: it thins out as it turns.
-                    float3 flat = cross(ddx(input.positionWS), ddy(input.positionWS));
-                    half face = abs(dot(flat, _WorldSpaceCameraPos - input.positionWS)) * rsqrt(max(1e-20, dot(flat, flat))) / max(0.01, far);
+                    float3 flat = cross(ddx(input.away), ddy(input.away));
+                    half face = abs(dot(flat, input.away)) * rsqrt(max(1e-20, dot(flat, flat))) / max(0.01, far);
                     clip(texel.a - _Cutoff - saturate(0.30 - face) * 2.2);
                 }
 
@@ -172,6 +205,11 @@ Shader "GuWorld/TreeLeaf"
                 if (_State.w > 0.01)
                 {
                     clip(GuHash(floor(input.own * 1.7) + 0.37) - _State.w);
+                }
+
+                [branch] if (input.colour.a > 0.004)
+                {
+                    texel.rgb = GuTurned(texel.rgb, input.colour.a);
                 }
 
                 half3 albedo = GuTouched(texel.rgb * _BaseColor.rgb * input.colour.rgb, _State, input.own);
@@ -182,7 +220,7 @@ Shader "GuWorld/TreeLeaf"
                     // Leaves are duller than their pictures; the snow lies on them by handfuls, not as a sheet.
                     albedo = lerp(dot(albedo, half3(0.3, 0.59, 0.11)), albedo, 0.84) * 0.88;
                     albedo *= 1 - 0.22 * _GuCover.z;
-                    half snow = GuSnow(input.positionWS, normal.y);
+                    half snow = GuSnow(positionWS, normal.y);
 
                     [branch] if (snow > 0.01)
                     {
@@ -192,7 +230,7 @@ Shader "GuWorld/TreeLeaf"
                 else
                 {
                     albedo *= 1 - 0.22 * _GuCover.z;
-                    half snow = GuSnow(input.positionWS, normal.y);
+                    half snow = GuSnow(positionWS, normal.y);
 
                     [branch] if (snow > 0.01)
                     {
@@ -203,7 +241,7 @@ Shader "GuWorld/TreeLeaf"
                 }
 
                 float4 shadowCoord = TransformWorldToShadowCoord(input.still);
-                Light main = GetMainLight(shadowCoord, input.positionWS, half4(1, 1, 1, 1));
+                Light main = GetMainLight(shadowCoord, positionWS, half4(1, 1, 1, 1));
                 half lambert = dot(normal, main.direction);
                 half wrapped = saturate((lambert + _Wrap) / (1 + _Wrap));
                 // Light from behind glows through the leaves.

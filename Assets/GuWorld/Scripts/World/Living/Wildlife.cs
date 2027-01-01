@@ -19,18 +19,23 @@ namespace GuWorld.World
         sealed class Way
         {
             public float Range, Rise, Speed, Flap, Swing, Lift, Wag, Drop, Depth = 6, Spin, Drift, Steady, Glow, Least, Far = 50;
+            /// <summary>Its range goes by its size; how far its head goes down as it fishes (m); within how many metres its whole model is drawn.</summary>
+            public float Grows, Nod, Near = 8;
         }
 
         static readonly Dictionary<Beast, Way> ways = new Dictionary<Beast, Way>
         {
-            [Beast.Cricket] = new Way { Range = 0.9f, Rise = 0.35f, Speed = 0.45f, Flap = 14, Swing = 0.5f, Lift = 0.4f, Glow = 9, Least = 0.0035f, Far = 85 },
-            [Beast.Butterfly] = new Way { Range = 1.3f, Rise = 0.35f, Speed = 0.9f, Flap = 6.5f, Swing = 1.05f, Lift = 0.35f, Far = 45 },
-            [Beast.Bee] = new Way { Range = 0.7f, Rise = 0.25f, Speed = 1.8f, Flap = 23, Swing = 0.7f, Lift = 0.2f, Far = 22 },
-            [Beast.Fish] = new Way { Range = 1.6f, Rise = 0.05f, Speed = 0.32f, Flap = 0.9f, Wag = 0.22f, Far = 60 },
+            [Beast.Cricket] = new Way { Range = 0.9f, Rise = 0.35f, Speed = 0.45f, Flap = 14, Swing = 0.5f, Lift = 0.4f, Glow = 9, Least = 0.0035f, Far = 85, Near = 6 },
+            [Beast.Butterfly] = new Way { Range = 1.3f, Rise = 0.35f, Speed = 0.9f, Flap = 6.5f, Swing = 1.05f, Lift = 0.35f, Far = 45, Near = 10 },
+            [Beast.Bee] = new Way { Range = 0.7f, Rise = 0.25f, Speed = 1.8f, Flap = 23, Swing = 0.7f, Lift = 0.2f, Far = 22, Near = 6 },
+            [Beast.Fish] = new Way { Range = 1.6f, Rise = 0.05f, Speed = 0.32f, Flap = 0.9f, Wag = 0.22f, Far = 75, Grows = 1, Near = 16 },
             [Beast.Leaf] = new Way { Range = 0.45f, Rise = 0.1f, Speed = 1.1f, Drop = 0.75f, Depth = 9, Spin = 2.4f, Drift = 0.5f, Far = 48 },
             [Beast.Petal] = new Way { Range = 0.35f, Rise = 0.08f, Speed = 1.2f, Drop = 0.42f, Depth = 7, Spin = 3.1f, Drift = 0.45f, Far = 34 },
             [Beast.Pollen] = new Way { Range = 0.8f, Rise = 0.3f, Speed = 0.35f, Drop = 0.05f, Depth = 4, Spin = 0.3f, Drift = 0.1f, Glow = 0.8f, Least = 0.0011f, Far = 26 },
-            [Beast.Bird] = new Way { Range = 0.5f, Rise = 0.3f, Speed = 0.6f, Flap = 2.3f, Swing = 0.55f, Lift = 0.12f, Steady = 1, Far = 700 },
+            [Beast.Bird] = new Way { Range = 0.5f, Rise = 0.3f, Speed = 0.6f, Flap = 2.3f, Swing = 0.55f, Lift = 0.12f, Steady = 1, Far = 700, Near = 30 },
+            [Beast.Dragonfly] = new Way { Range = 1.4f, Rise = 0.18f, Speed = 0.8f, Flap = 19, Swing = 0.32f, Lift = 0.06f, Far = 38, Near = 8 },
+            [Beast.Heron] = new Way { Steady = 1, Nod = 0.34f, Far = 320, Near = 30 },
+            [Beast.Kite] = new Way { Range = 55, Rise = 5, Speed = 0.11f, Flap = 0.22f, Swing = 0.10f, Lift = 0.14f, Far = 900, Near = 60 },
         };
 
         sealed class Swarm
@@ -46,6 +51,8 @@ namespace GuWorld.World
         readonly Dictionary<int, Swarm> swarms = new Dictionary<int, Swarm>();
         readonly Dictionary<long, List<BeastHome>> cells = new Dictionary<long, List<BeastHome>>();
         readonly List<BeastHome> flock = new List<BeastHome>();
+        /// <summary>The herons and the kites of the bare mountain: seen from farther than the cells are asked for.</summary>
+        readonly List<BeastHome> great = new List<BeastHome>();
         WorldPlan plan;
         Shader shader;
         Vector3 asked = new Vector3(float.MaxValue, 0, 0);
@@ -57,6 +64,8 @@ namespace GuWorld.World
         /// <summary>How many creatures are drawn now (for the test).</summary>
         public static int Drawn { get; private set; }
 
+        public static Wildlife Instance { get; private set; }
+
         public static Wildlife Make(Transform parent, WorldPlan plan)
         {
             var root = new GameObject("Wildlife");
@@ -64,6 +73,13 @@ namespace GuWorld.World
             var life = root.AddComponent<Wildlife>();
             life.plan = plan;
             life.shader = Resources.Load<Shader>("Shaders/Life");
+            Instance = life;
+
+            if (Massif.On)
+            {
+                life.great.AddRange(Beasts.Herons(plan));
+                life.great.AddRange(Beasts.Kites(plan));
+            }
 
             return life;
         }
@@ -77,10 +93,11 @@ namespace GuWorld.World
             }
         }
 
-        /// <summary>The swarm of one model of a kind; null when its file is not there.</summary>
-        Swarm Of(Beast kind, int model)
+        /// <summary>The swarm of one model of a kind, near by or farther off; null when its file is not there.</summary>
+        Swarm Of(Beast kind, int model, float distance)
         {
-            var key = (int)kind * 16 + model;
+            var level = distance < ways[kind].Near ? 0 : 1;
+            var key = ((int)kind * 16 + model) * 2 + level;
 
             if (swarms.TryGetValue(key, out var swarm))
             {
@@ -96,7 +113,7 @@ namespace GuWorld.World
             }
 
             var way = ways[kind];
-            swarm.Mesh = Forest.MeshOf(Authored.Read(file.bytes, null).Lods[0], kind.ToString(), out _);
+            swarm.Mesh = Forest.MeshOf(Authored.Read(file.bytes, null).Lods[level], kind + " " + level, out _);
             swarm.Mesh.UploadMeshData(true);
             Resources.UnloadAsset(file);
             var material = swarm.Material = new Material(shader) { name = "Life " + kind, enableInstancing = true };
@@ -115,6 +132,8 @@ namespace GuWorld.World
             material.SetFloat("_Glow", way.Glow);
             material.SetFloat("_Least", way.Least);
             material.SetFloat("_Far", way.Far);
+            material.SetFloat("_Grows", way.Grows);
+            material.SetFloat("_Nod", way.Nod);
 
             return swarm;
         }
@@ -132,8 +151,8 @@ namespace GuWorld.World
             var at = camera.transform.position;
             wait -= Time.deltaTime;
 
-            // New homes as one walks: a cell or two at a time, looked up again only after some metres.
-            if ((at - asked).sqrMagnitude > 64 || wait <= 0)
+            // New homes as one walks: a cell or two at a time, looked up again only after some steps.
+            if ((at - asked).sqrMagnitude > 9 || wait <= 0)
             {
                 asked = at;
                 wait = 3;
@@ -237,18 +256,70 @@ namespace GuWorld.World
                 }
             }
 
+            foreach (var home in great)
+            {
+                Put(home, at, ways[home.Kind].Far + ways[home.Kind].Range * 1.5f);
+            }
         }
 
         void Put(in BeastHome home, Vector3 at, float reach)
         {
             var place = LivingField.From(home.At);
 
-            if ((place - at).sqrMagnitude > reach * reach)
+            var off = (place - at).magnitude;
+
+            if (off > reach)
             {
                 return;
             }
 
-            Of(home.Kind, home.Model)?.At.Add(Matrix4x4.TRS(place, Quaternion.identity, Vector3.one * home.Size));
+            Of(home.Kind, home.Model, off)?.At.Add(Matrix4x4.TRS(place, Quaternion.Euler(0, home.Turn, 0), Vector3.one * home.Size));
+        }
+
+        /// <summary>Where the n-th nearest of a kind is at this moment and which way it looks (as Life.shader moves it; for the test's close-ups).</summary>
+        public bool Where(Beast kind, Vector3 near, int n, out Vector3 at, out Vector3 ahead)
+        {
+            at = ahead = Vector3.zero;
+            var up = kind == Beast.Bird ? 1 : Beasts.Awake(kind, Atmosphere.Hour, Atmosphere.Sky);
+            var all = new List<(float off, Matrix4x4 place, float number)>();
+
+            foreach (var swarm in swarms.Values)
+            {
+                foreach (var place in swarm.Kind == kind ? swarm.At : new List<Matrix4x4>())
+                {
+                    var number = Mathf.Repeat(place.lossyScale.x * 97.31f, 1);
+
+                    if (up * 1.06f - number > 0.06f)
+                    {
+                        all.Add((new Vector2(place.m03 - near.x, place.m23 - near.z).sqrMagnitude, place, number));
+                    }
+                }
+            }
+
+            if (all.Count <= n)
+            {
+                return false;
+            }
+
+            all.Sort((a, b) => a.off.CompareTo(b.off));
+            var (_, home, own) = all[n];
+            var way = ways[kind];
+            var size = home.lossyScale.x;
+            var wide = Mathf.Lerp(1, size, way.Grows);
+
+            Vector3 Way(float t) => new Vector3(
+                (Mathf.Sin(t + own * 6.283f) + 0.45f * Mathf.Sin(t * 2.7f + own * 57.3f)) * way.Range,
+                (Mathf.Sin(t * 1.7f + own * 57.3f) + 0.5f * Mathf.Sin(t * 3.9f + own * 141.1f)) * way.Rise,
+                (Mathf.Sin(t + own * 6.283f + 1.571f) + 0.45f * Mathf.Sin(t * 2.3f + own * 141.1f)) * way.Range) * wide;
+
+            var now = Time.time * way.Speed;
+            var off = Way(now);
+            at = new Vector3(home.m03, home.m13, home.m23) + off;
+            ahead = way.Steady > 0.5f ? new Vector3(home.m02, 0, home.m22) : Way(now + 0.04f) - off;
+            ahead.y = 0;
+            ahead.Normalize();
+
+            return true;
         }
 
         // ------------------------------------------------------------------ The flock
@@ -282,9 +353,12 @@ namespace GuWorld.World
 
             lastHour = hour;
 
-            for (var model = 0; model < 2; model++)
+            foreach (var swarm in swarms.Values)
             {
-                Of(Beast.Bird, model)?.At.Clear();
+                if (swarm.Kind == Beast.Bird)
+                {
+                    swarm.At.Clear();
+                }
             }
 
             if (flockAge < 0)
@@ -306,7 +380,8 @@ namespace GuWorld.World
 
             foreach (var bird in flock)
             {
-                Of(Beast.Bird, bird.Model)?.At.Add(Matrix4x4.TRS(front + turn * LivingField.From(bird.At), turn, Vector3.one * bird.Size));
+                var place = front + turn * LivingField.From(bird.At);
+                Of(Beast.Bird, bird.Model, (place - at).magnitude)?.At.Add(Matrix4x4.TRS(place, turn, Vector3.one * bird.Size));
             }
         }
     }

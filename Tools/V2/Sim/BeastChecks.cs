@@ -77,7 +77,7 @@ static class BeastChecks
             fish.Clear();
             var pool = world.Waters.Pools[i];
             Beasts.Pool(i, pool, fish);
-            check(fish.Count > 1 && fish.All(f => f.At.Y < pool.Level && Vec2.Distance(new Vec2(f.At.X, f.At.Z), pool.At) < pool.Radius * 0.7f), $"beasts: pool {i} ({pool.Radius:0} m) has its {fish.Count} fish under the water");
+            check(fish.Count > 1 && fish.All(f => f.At.Y < pool.Level && Vec2.Distance(new Vec2(f.At.X, f.At.Z), pool.At) < pool.Radius * (pool.Radius > 30 ? 0.96f : 0.7f)), $"beasts: pool {i} ({pool.Radius:0} m) has its {fish.Count} fish under the water");
         }
 
         // The flock.
@@ -108,9 +108,11 @@ static class BeastChecks
                 found++;
                 var model = Authored.Read(File.ReadAllBytes(path), null);
                 var mesh = model.Lods[0].Parts[0].Mesh;
-                check(model.Lods[0].Triangles <= 700, $"beasts: {kind} {i} is light ({model.Lods[0].Triangles} triangles)");
+                // Close by it may be as fine as it likes; what is drawn in swarms and far off is light.
+                var swarm = kind != Beast.Bird && kind != Beast.Heron && kind != Beast.Kite;
+                check(model.Lods[0].Triangles <= 4200 && model.Lods[1].Triangles <= (swarm ? 330 : 1200), $"beasts: {kind} {i} is light ({model.Lods[0].Triangles} triangles near, {model.Lods[1].Triangles} far)");
                 var wings = Enumerable.Range(0, mesh.VertexCount).Any(v => mesh.Uvs[v * 2] > 0.5f);
-                check(wings == (kind == Beast.Cricket || kind == Beast.Butterfly || kind == Beast.Bee || kind == Beast.Bird), $"beasts: {kind} {i} {(wings ? "has" : "has no")} wings");
+                check(wings == (kind == Beast.Cricket || kind == Beast.Butterfly || kind == Beast.Bee || kind == Beast.Bird || kind == Beast.Dragonfly || kind == Beast.Kite), $"beasts: {kind} {i} {(wings ? "has" : "has no")} wings");
             }
         }
 

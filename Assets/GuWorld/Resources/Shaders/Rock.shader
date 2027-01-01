@@ -82,7 +82,9 @@ Shader "GuWorld/Rock"
             {
                 float4 positionCS : SV_POSITION;
                 float2 uv : TEXCOORD0;
-                float3 positionWS : TEXCOORD1;
+                // From the eye, not from the middle of the map: five kilometres out a place is told no finer than half a millimetre,
+                // and what two neighbouring dots of a near face differ by was lost (black dots on the rock a step away).
+                float3 away : TEXCOORD1;
                 half3 normalWS : TEXCOORD2;
                 // The fog's share; the sun that comes past the clouds and the mountain.
                 half2 fog : TEXCOORD3;
@@ -101,7 +103,7 @@ Shader "GuWorld/Rock"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
                 float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
-                output.positionWS = positionWS;
+                output.away = positionWS - _WorldSpaceCameraPos;
                 // The pattern keeps its size whatever the stone's scale.
                 output.own = input.positionOS.xyz * length(TransformObjectToWorldDir(float3(1, 0, 0), false));
                 output.normalOS = input.normalOS;
@@ -119,6 +121,7 @@ Shader "GuWorld/Rock"
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
+                float3 positionWS = input.away + _WorldSpaceCameraPos;
                 float3 at = input.own / _Tile;
                 float3 share = pow(abs(normalize(input.normalOS)), 5);
                 share /= share.x + share.y + share.z;
@@ -130,7 +133,32 @@ Shader "GuWorld/Rock"
 
                 // Moss on the backs and in the hollows, creeping out of the cracks.
                 half cover = _Moss * saturate((input.colour.r * 2 - 0.9 + (0.5 - height0) * 0.6 + (GuNoise(input.own * 4.3) - 0.5) * 0.9) * 3);
-                half3 moss = SAMPLE_TEXTURE2D(_MossMap, sampler_BaseMap, input.own.xz * 0.8).rgb;
+                half3 moss = 0;
+                float3 lx = ddx(input.own) * 0.8, ly = ddy(input.own) * 0.8;
+
+                // From three sides too: from above alone it hung down the walls in long green threads.
+                [branch] if (cover > 0.004)
+                {
+                    float3 q = input.own * 0.8;
+                    half3 by = saturate(share - 0.08);
+                    by /= by.x + by.y + by.z;
+
+                    [branch] if (by.x > 0)
+                    {
+                        moss += SAMPLE_TEXTURE2D_GRAD(_MossMap, sampler_BaseMap, q.zy, lx.zy, ly.zy).rgb * by.x;
+                    }
+
+                    [branch] if (by.y > 0)
+                    {
+                        moss += SAMPLE_TEXTURE2D_GRAD(_MossMap, sampler_BaseMap, q.xz, lx.xz, ly.xz).rgb * by.y;
+                    }
+
+                    [branch] if (by.z > 0)
+                    {
+                        moss += SAMPLE_TEXTURE2D_GRAD(_MossMap, sampler_BaseMap, q.xy, lx.xy, ly.xy).rgb * by.z;
+                    }
+                }
+
                 // The mountain's moss is no brighter than its meadows.
                 moss = _GuCover.x == 0 ? moss : lerp(dot(moss, half3(0.3, 0.59, 0.11)), moss, 0.58) * 0.82;
                 half shade = lerp(1, 0.2 + 0.8 * input.colour.g, _Moss);
@@ -139,17 +167,45 @@ Shader "GuWorld/Rock"
 
                 // The relief: the normal turned by the height's slopes across the screen (no tangents needed).
                 float3 normal = normalize(input.normalWS);
-                float3 dpx = ddx(input.positionWS);
-                float3 dpy = ddy(input.positionWS);
+                float3 dpx = ddx(input.away);
+                float3 dpy = ddy(input.away);
                 float3 r1 = cross(dpy, normal);
                 float3 r2 = cross(normal, dpx);
                 float det = dot(dpx, r1);
-                float3 slope = sign(det) * (ddx(height) * r1 + ddy(height) * r2);
-                normal = normalize(abs(det) * normal - slope);
+                half2 steps = half2(ddx(height), ddy(height));
+                float3 dx = ddx(at), dy = ddy(at);
 
-                albedo = GuCovered(albedo, input.positionWS, normal.y, 0.38);
-                float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
-                Light main = GetMainLight(shadowCoord, input.positionWS, half4(1, 1, 1, 1));
+                // Near by every dot of the screen asks for its own slope.
+                [branch] if (input.positionCS.w < 12)
+                {
+                    uint wide, tall;
+                    _HeightMap.GetDimensions(wide, tall);
+                    half2 own = 0;
+
+                    [branch] if (share.x > 0.05)
+                    {
+                        own += GuSteps(TEXTURE2D_ARGS(_HeightMap, sampler_BaseMap), at.zy, dx.zy, dy.zy, wide, 1.5) * share.x;
+                    }
+
+                    [branch] if (share.y > 0.05)
+                    {
+                        own += GuSteps(TEXTURE2D_ARGS(_HeightMap, sampler_BaseMap), at.xz, dx.xz, dy.xz, wide, 1.5) * share.y;
+                    }
+
+                    [branch] if (share.z > 0.05)
+                    {
+                        own += GuSteps(TEXTURE2D_ARGS(_HeightMap, sampler_BaseMap), at.xy, dx.xy, dy.xy, wide, 1.5) * share.z;
+                    }
+
+                    steps = lerp(own * ((1 - cover * 0.7) * _Bump), steps, smoothstep(9, 12, input.positionCS.w));
+                }
+
+                float3 slope = sign(det) * (steps.x * r1 + steps.y * r2);
+                normal = normalize((abs(det) + 1e-12) * normal - slope);
+
+                albedo = GuCovered(albedo, positionWS, normal.y, 0.38);
+                float4 shadowCoord = TransformWorldToShadowCoord(positionWS);
+                Light main = GetMainLight(shadowCoord, positionWS, half4(1, 1, 1, 1));
                 half lambert = dot(normal, main.direction);
                 half wrapped = saturate((lambert + _Wrap) / (1 + _Wrap));
                 half3 light = main.color * main.distanceAttenuation * input.fog.y * wrapped * lerp(0.3, 1, main.shadowAttenuation);
@@ -159,10 +215,10 @@ Shader "GuWorld/Rock"
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint pixelLightCount = GetAdditionalLightsCount();
                 InputData inputData = (InputData)0;
-                inputData.positionWS = input.positionWS;
+                inputData.positionWS = positionWS;
                 inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
                 LIGHT_LOOP_BEGIN(pixelLightCount)
-                    Light extra = GetAdditionalLight(lightIndex, input.positionWS, half4(1, 1, 1, 1));
+                    Light extra = GetAdditionalLight(lightIndex, positionWS, half4(1, 1, 1, 1));
                     light += extra.color * extra.distanceAttenuation * saturate(dot(normal, extra.direction) * 0.5 + 0.5);
                 LIGHT_LOOP_END
                 #endif

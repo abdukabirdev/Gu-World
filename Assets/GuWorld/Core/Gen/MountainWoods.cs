@@ -174,6 +174,11 @@ namespace GuWorld.Core.Gen
                         at.Keep = 0;
                     }
                 }
+
+                if (at.Keep > 0 && Dens.Taken(x, z))
+                {
+                    at.Keep = 0;
+                }
             }
 
             at.Thick = 0.45f + 0.55f * Noise.Smooth(110, 330, height);
@@ -364,6 +369,10 @@ namespace GuWorld.Core.Gen
                 return bed.Made;
             }
 
+            // What was set by hand first: the rest gives way to it.
+            Fixed(bed, OfDens());
+            Fixed(bed, OfPool(world));
+
             // From the greatest to the least: the small give way.
             foreach (var (p, r) in bed.Knots(0.11f, 1))
             {
@@ -383,8 +392,83 @@ namespace GuWorld.Core.Gen
             Stones(bed);
             Shores(bed, world);
             Bushes(bed);
+            Marsh(bed);
 
             return bed.Made;
+        }
+
+        // ------------------------------------------------------------------ The dens
+
+        static Instance[] set;
+
+        /// <summary>The stones, the trees, the vines and the ferns of the dens, as they were set in Blender.</summary>
+        static Instance[] OfDens()
+        {
+            if (set != null)
+            {
+                return set;
+            }
+
+            var all = new List<Instance>();
+
+            foreach (var den in Dens.All)
+            {
+                foreach (var thing in den.Things)
+                {
+                    var one = new Instance { At = new Vec2(thing.X, thing.Z), Yaw = (float)(Math.Atan2(2 * (thing.Qw * thing.Qy + thing.Qx * thing.Qz), 1 - 2 * (thing.Qy * thing.Qy + thing.Qx * thing.Qx)) * 180 / Math.PI), Scale = thing.Size, Seed = all.Count * 7919 & 0xFFFFFF, Set = thing };
+                    var stone = Array.FindIndex(Authored.Stones, m => m.Name == thing.Name);
+                    var bush = stone < 0 ? Array.FindIndex(Authored.Bushes, m => m.Name == thing.Name) : -1;
+
+                    if (stone >= 0)
+                    {
+                        one.Kind = Strewn.Boulder;
+                        one.Species = Forced(stone);
+                        one.Scale = Authored.Stones[stone].Width * thing.Size;
+                    }
+                    else if (bush >= 0)
+                    {
+                        one.Kind = Strewn.Shrub;
+                        one.Species = Forced(bush);
+                        one.Scale = Authored.Bushes[bush].Width * thing.Size / 1.7f;
+                    }
+                    else
+                    {
+                        one.Kind = Strewn.Tree;
+                        one.Species = thing.Name.StartsWith("Dead_") ? deadNumber : kindNumbers[Pine];
+                        var models = Trees.All[one.Species].Models;
+                        thing.Model = Array.FindIndex(models, m => m.Name == thing.Name);
+
+                        if (thing.Model < 0)
+                        {
+                            throw new InvalidOperationException("no model for a den's " + thing.Name);
+                        }
+
+                        one.Height = models[thing.Model].Height * thing.Size;
+                        one.Crowding = 0.4f;
+                        one.Age = 0.5f;
+                    }
+
+                    all.Add(one);
+                }
+            }
+
+            return set = all.ToArray();
+        }
+
+        static void Fixed(Bed bed, Instance[] things)
+        {
+            foreach (var one in things)
+            {
+                if (one.At.X >= bed.X0 && one.At.Z >= bed.Z0 && one.At.X < bed.X0 + Scatter.CellSize && one.At.Z < bed.Z0 + Scatter.CellSize)
+                {
+                    bed.Made.Add(one);
+
+                    if (one.Kind != Strewn.Shrub)
+                    {
+                        bed.Stands.Add((one.At, one.Kind == Strewn.Tree ? 2.6f : one.Scale * 0.45f));
+                    }
+                }
+            }
         }
 
         static void Woods(Bed bed)
@@ -632,6 +716,78 @@ namespace GuWorld.Core.Gen
             }
         }
 
+        static readonly int[] wetBig = Of("Angular_Big", "Angular_Block", "Mossy_Hill", "Slab_Tilted"), wetDeep = Of("Angular_Big", "Angular_Block", "Angular_Shard", "Angular_Wedge", "River_Big", "Slab_Tilted"), splash = Of("Angular_Big", "Angular_Block");
+        static Instance[] pool;
+
+        /// <summary>The wet stones of the pool under the great fall, after extras() of qingmao_nature.py: rolled ones and great ones round its edge, more on its bed, the greatest where the water strikes.</summary>
+        static Instance[] OfPool(WorldPlan world)
+        {
+            if (pool != null)
+            {
+                return pool;
+            }
+
+            var all = new List<Instance>();
+            var rng = new Rng(77, 3, 7417);
+            const float level = Massif.PoolLevel;
+            float Ground(Vec2 p) => world.Land.Height(p.X, p.Z);
+
+            void Set(int model, Vec2 p, float y, float size)
+            {
+                var yaw = rng.Range(0f, 360f);
+                var half = yaw * Math.PI / 360;
+                all.Add(new Instance
+                {
+                    Kind = Strewn.Boulder, At = p, Yaw = yaw, Scale = Authored.Stones[model].Width * size, Seed = all.Count * 104729 & 0xFFFFFF, Species = Forced(model),
+                    Set = new Fixture { Name = Authored.Stones[model].Name, X = p.X, Y = y, Z = p.Z, Qy = (float)Math.Sin(half), Qw = (float)Math.Cos(half), Size = size },
+                });
+            }
+
+            void Ring(int[] of, int count, float r0, float r1, float s0, float s1, float dip)
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    var way = rng.Range(0f, 6.2832f);
+                    var p = Massif.PoolAt + new Vec2((float)Math.Cos(way), (float)Math.Sin(way)) * rng.Range(r0, r1);
+                    var model = rng.Pick(of);
+                    var size = rng.Range(s0, s1);
+                    var ground = Ground(p);
+                    float tall = size * Authored.Stones[model].Height, half = size * Authored.Stones[model].Width * 0.45f;
+                    var low = Math.Min(Math.Min(Ground(p + new Vec2(half, 0)), Ground(p - new Vec2(half, 0))), Math.Min(Ground(p + new Vec2(0, half)), Ground(p - new Vec2(0, half))));
+                    // It lies on what is under its lower side, a part of it in the ground.
+                    var y = Math.Min(ground, low + 0.35f * half) - dip * tall;
+
+                    // On a sheer wall no stone lies; deep down in the pool nobody sees one.
+                    if (Vec2.Distance(p, Massif.Foot) < 7 || ground > level + 9 || ground - low > half * 1.3f || y + tall < level - 3.4f)
+                    {
+                        continue;
+                    }
+
+                    Set(model, p, y, size);
+                }
+            }
+
+            Ring(rolled, 420, 48, 68, 0.6f, 1.6f, 0.28f);
+            Ring(wetBig, 46, 50, 70, 0.7f, 1.5f, 0.28f);
+            Ring(wetDeep, 54, 10, 50, 0.9f, 1.7f, 0.2f);
+
+            for (var i = 0; i < 40; i++)
+            {
+                // Heaped, not set round like a fence: now close together, now a gap, the greater ones nearer.
+                var way = (i + rng.Range(-1.3f, 1.3f)) * 6.2832f / 40;
+                var off = rng.Value();
+                var p = Massif.Foot + new Vec2((float)Math.Cos(way), (float)Math.Sin(way)) * (7.5f + 12 * off * off);
+
+                // Those heaped where the water strikes reach out of it; what bears them is lost in the foam.
+                if (Ground(p) < level + 2)
+                {
+                    Set(rng.Pick(splash), p, Math.Max(Ground(p) - 0.3f, level - rng.Range(0.35f, 1.0f)), rng.Range(0.7f, 1.2f) * (1.45f - 0.6f * off));
+                }
+            }
+
+            return pool = all.ToArray();
+        }
+
         static float Loose(Vec2 p, in Place at) => Noise.Clamp01(FootOf(p, at) + 0.35f * Noise.Smooth(0.35f, 0.8f, at.Scree) + 0.05f * at.Wood) * Noise.Smooth(40, 32, at.Steep);
 
         static float Damp(in Place at) => Noise.Clamp01(Noise.Smooth(14, 1, at.Water) * 0.7f + 0.6f * at.Wood * at.North + 0.3f * at.Wet) * at.Keep;
@@ -735,6 +891,54 @@ namespace GuWorld.Core.Gen
                 if (marsh > 0.05f && deep < 0.55f && deep > -0.5f && Patch(p.X, p.Z, 26, 77) + 0.25f * rng.Value() > 0.6f)
                 {
                     Bush(bed, p, ref rng, reed, rng.Range(0.75f, 1.25f));
+                }
+            }
+        }
+
+        static readonly int sedge = Array.FindIndex(Authored.Bushes, m => m.Name == "Sedge_Hummock"), mound = Array.FindIndex(Authored.Bushes, m => m.Name == "Moss_Mound");
+
+        /// <summary>The black marsh: hummocks of sedge and mounds of moss on its peat, and the trees that died in it, standing in the water.</summary>
+        static void Marsh(Bed bed)
+        {
+            if (Math.Abs(bed.X0 + 32 - Massif.MarshAt.X) > 660 || Math.Abs(bed.Z0 + 32 - Massif.MarshAt.Z) > 430)
+            {
+                return;
+            }
+
+            foreach (var (p, r) in bed.Knots(2.6f, 25))
+            {
+                var rng = r;
+                var height = Massif.Relief(p.X, p.Z);
+
+                if (Massif.Marsh(p.X, p.Z, height) > 0.05f && height > Massif.MarshLevel - 0.9f && rng.Chance(0.8f) && bed.Free(p, 1))
+                {
+                    var sort = Pick(dead, ref rng);
+                    Tree(bed, p, ref rng, deadNumber, sort.Height, sort.Lean, 1);
+                }
+            }
+
+            foreach (var (p, r) in bed.Knots(330, 23))
+            {
+                var rng = r;
+                var height = Massif.Relief(p.X, p.Z);
+                var over = height - Massif.MarshLevel;
+
+                // At the water's edge and just over it, in tussocks.
+                if (over > -0.2f && over < 1.5f && Massif.Marsh(p.X, p.Z, height) > 0.05f && Patch(p.X, p.Z, 19, 78) + 0.3f * rng.Value() > 0.60f + 0.10f * Math.Max(0, over))
+                {
+                    Bush(bed, p, ref rng, sedge, rng.Range(0.9f, 2.1f));
+                }
+            }
+
+            foreach (var (p, r) in bed.Knots(70, 24))
+            {
+                var rng = r;
+                var height = Massif.Relief(p.X, p.Z);
+                var over = height - Massif.MarshLevel;
+
+                if (over > -0.02f && over < 1.5f && Massif.Marsh(p.X, p.Z, height) > 0.05f && rng.Chance(0.3f))
+                {
+                    Bush(bed, p, ref rng, mound, rng.Range(1f, 2.6f));
                 }
             }
         }

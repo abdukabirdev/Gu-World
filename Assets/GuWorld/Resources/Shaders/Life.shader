@@ -1,8 +1,8 @@
 // GU World's small life: butterflies, bees, crickets that glow, fish, birds, and the leaves, petals and
 // pollen that drift. One small model drawn many times at once; every one flies, beats its wings, swims or
 // falls by itself, here, from the time and its own number (made of its size), so the engine moves nothing.
-// The vertices: colour (as painted), U: how much of a wing it is, V: how much it glows. X to the side, Y up,
-// Z ahead.
+// The vertices: colour (as painted; alpha: how much of a clear wing is there), U: how much of a wing it is, V: how
+// much it glows. X to the side, Y up, Z ahead.
 Shader "GuWorld/Life"
 {
     Properties
@@ -23,6 +23,8 @@ Shader "GuWorld/Life"
         _Least("Never smaller than this share of its distance", Float) = 0
         _Far("Seen to (m)", Float) = 60
         _Awake("The share that is up", Range(0, 1)) = 1
+        _Grows("Its range goes by its size", Range(0, 1)) = 0
+        _Nod("How far its head goes down as it fishes (m)", Float) = 0
     }
 
     SubShader
@@ -49,7 +51,7 @@ Shader "GuWorld/Life"
             #include "Mountain.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
-                float _Range, _Rise, _Speed, _Flap, _Swing, _Lift, _Wag, _Drop, _Depth, _Spin, _Drift, _Steady, _Glow, _Least, _Far, _Awake;
+                float _Range, _Rise, _Speed, _Flap, _Swing, _Lift, _Wag, _Drop, _Depth, _Spin, _Drift, _Steady, _Glow, _Least, _Far, _Awake, _Grows, _Nod;
             CBUFFER_END
 
             struct Attributes
@@ -105,8 +107,9 @@ Shader "GuWorld/Life"
 
                 // Its way round its home; it looks where it goes.
                 float t = now * _Speed;
-                float3 at = Way(t, own);
-                float3 ahead = Way(t + 0.04, own) - at;
+                float wide = lerp(1, size, _Grows);
+                float3 at = Way(t, own) * wide;
+                float3 ahead = Way(t + 0.04, own) * wide - at;
                 float3 given = float3(place._m02, 0, place._m22) / max(size, 0.0001);
                 float2 heading = lerp(ahead.xz / max(length(ahead.xz), 0.00001), given.xz, _Steady);
                 heading /= max(length(heading), 0.00001);
@@ -120,6 +123,14 @@ Shader "GuWorld/Life"
                 p.x = sign(p.x) * side * cos(angle);
                 p.y += side * sin(angle);
                 p.x += _Wag * sin(p.z * 9 + own.y + now * 6.283 * _Flap) * max(0.16 - p.z, 0);
+
+                // A wading bird stands still, turns its head a little, and now and then bows to the water.
+                float head = saturate((p.y - 0.5) * 2.2);
+                head *= head * _Nod;
+                float bows = pow(saturate(sin(now * (0.21 + 0.16 * number) + own.y)), 7);
+                p.x += head * 0.22 * sin(now * 0.43 + own.z);
+                p.z += head * (0.14 * sin(now * 0.31 + own.y) + bows);
+                p.y -= head * 1.3 * bows;
 
                 float3 normal = input.normalOS;
                 normal.y += 0.6 * input.uv.x;
@@ -145,7 +156,9 @@ Shader "GuWorld/Life"
                 float3 positionWS = centre + p * grown * up;
                 output.positionCS = TransformWorldToHClip(positionWS);
                 output.normalWS = normalize(normal);
-                output.colour = half4(pow(max(input.colour.rgb, 0), 2.2), 1);
+                output.colour = half4(pow(max(input.colour.rgb, 0), 2.2), input.colour.a);
+                // White feathers and scales in the sun glowed as lamps do: what is pale is painted darker, and keeps its shaded side.
+                output.colour.rgb *= 1 - 0.48 * smoothstep(0.30, 0.85, min(output.colour.r, min(output.colour.g, output.colour.b)));
                 float pulse = 0.72 + 0.28 * sin(now * 2.4 + number * 40);
                 output.fogGlow = half2(GuFar(positionWS, output.positionCS.z), input.uv.y * _Glow * pulse);
 
@@ -155,6 +168,10 @@ Shader "GuWorld/Life"
             half4 Fragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+                // A clear wing is there in every second or third dot only, in an even weave: at random it looked like snow on a screen.
+                static const half weave[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+                uint2 dot4 = uint2(input.positionCS.xy) & 3;
+                clip(input.colour.a - (weave[dot4.y * 4 + dot4.x] + 0.5) / 16 * step(input.colour.a, 0.985));
                 half3 normal = normalize(input.normalWS) * (front ? 1 : -1);
                 Light main = GetMainLight();
                 half lambert = dot(normal, main.direction);

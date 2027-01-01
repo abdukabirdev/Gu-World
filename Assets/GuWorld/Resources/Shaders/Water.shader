@@ -26,6 +26,10 @@ Shader "GuWorld/Water"
         _PoolAt("Its middle (x, z), its radius, 1 if there is a rim (2: a stream that comes out of it)", Vector) = (0, 0, 1, 0)
         _FallWay("Where a fall comes down: its way, half its width, how high; the pool's own level", Vector) = (0, 0, 0, 0)
         _Mirror("How much of the sky it mirrors", Range(0, 1)) = 1
+        _MirrorTint("What colour it mirrors in", Color) = (1, 1, 1, 1)
+        _Film("A film that lies on it in patches", Color) = (0, 0, 0, 0)
+        _Weed("Duckweed along its edges", Range(0, 1)) = 0
+        _WeedTint("The duckweed", Color) = (0.2, 0.26, 0.12, 1)
     }
 
     SubShader
@@ -68,6 +72,10 @@ Shader "GuWorld/Water"
                 float4 _PoolAt;
                 float4 _FallWay;
                 half _Mirror;
+                half4 _MirrorTint;
+                half4 _Film;
+                half4 _WeedTint;
+                half _Weed;
             CBUFFER_END
 
             TEXTURE2D(_Rim);
@@ -197,6 +205,22 @@ Shader "GuWorld/Water"
 
                 half shallowShare = saturate(exp(-depth / _Clarity));
                 half3 water = lerp(_Deep.rgb, _Shallow.rgb, shallowShare);
+                half weed = 0;
+
+                [branch] if (_Weed > 0)
+                {
+                    // A film in slow patches; the duckweed in rafts, thick where the peat is near, scattered beyond.
+                    float2 q = world.xz;
+                    float wide = GuPatch(q * 0.045 + 3.1) * 0.55 + GuPatch(q * 0.13) * 0.30 + GuPatch(q * 0.37) * 0.15;
+                    float drift = GuPatch((q + float2(_Time.y * 0.02, 0)) * 0.6) * 0.6 + GuPatch(q * 1.9) * 0.4;
+                    water = lerp(water, _Film.rgb, smoothstep(0.42, 0.66, drift) * smoothstep(0.36, 0.60, wide) * 0.9);
+                    float rafts = GuPatch(q * 0.085 + 7.3) * 0.42 + GuPatch(q * 0.42) * 0.33 + GuPatch(q * 1.7) * 0.25;
+                    half cover = smoothstep(0.55, 0.74, rafts + 0.30 * exp(-depth * 5) - 0.06);
+                    float leaves = GuPatch(q * 17) * 0.55 + GuPatch(q * 41) * 0.45;
+                    // Far off its leaves are smaller than a dot of the picture.
+                    half close = saturate(1.3 - 26 * max(length(ddx(q)), length(ddy(q))));
+                    weed = _Weed * lerp(cover * 0.72, smoothstep(0.50, 0.58, leaves + (cover - 0.62) * 0.9), close) * saturate(depth * 14);
+                }
 
                 // Light: the sun on the water, the shadows over it, the sky's light into it.
                 Light sun = GetMainLight(TransformWorldToShadowCoord(world));
@@ -254,7 +278,7 @@ Shader "GuWorld/Water"
                     sky = lerp(sky, bank * lit * 0.85, smoothstep(-0.12, 0.10, rim - max(0, reflected.y) / flat_) * low);
                 }
 
-                sky *= open * _Mirror;
+                sky *= open * _Mirror * _MirrorTint.rgb;
                 half3 colour = lerp(water, sky, saturate(fresnel * 0.85));
 
                 // The sun's glitter.
@@ -279,12 +303,19 @@ Shader "GuWorld/Water"
                     rapids = smoothstep(least, least + 0.17, body) * saturate(_FoamRapids) * saturate(middle * 6);
                 }
 
-                half foam = saturate(shore * 0.6 + rapids * 0.86);
+                half foam = saturate(shore * 0.6 + rapids * 0.86) * (1 - _Weed);
                 colour = lerp(colour, _Foam.rgb * (0.5 + 0.35 * shadow) * (0.62 + 0.6 * body) * bright, foam);
+
+                [branch] if (weed > 0.003)
+                {
+                    // The duckweed lies on the water as leaves do on the ground.
+                    colour = lerp(colour, _WeedTint.rgb * (0.75 + 0.5 * GuPatch(world.xz * 29)) * (sun.color * (0.35 + 0.65 * shadow) * GuSunAt(world) * 0.75 * saturate(sun.direction.y * 1.4 + 0.15) + SampleSH(half3(0, 1, 0))), weed);
+                }
 
                 // Seen through where it is shallow, and at the bank it thins out to nothing.
                 half alpha = saturate(lerp(_Opacity, 1, 1 - shallowShare) + fresnel * 0.4 + foam);
                 alpha *= saturate(depth * 4);
+                alpha = max(alpha, weed);
                 alpha *= _PoolAt.w > 1.5 && its > 0 ? smoothstep(0.86, 1.04, out_) : 1;
                 colour = _GuCover.x == 0 ? MixFog(colour, input.lean.w) : GuAir(colour, world);
 

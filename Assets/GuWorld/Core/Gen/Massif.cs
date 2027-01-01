@@ -43,7 +43,7 @@ namespace GuWorld.Core.Gen
             }
         }
 
-        public static readonly string[] Files = { "height", "mask", "rivers", "ring", "fall", "sea" };
+        public static readonly string[] Files = { "height", "mask", "rivers", "ring", "fall", "sea", "dens" };
 
         /// <summary>A file unpacked (raw Deflate); its four letters are checked.</summary>
         public static byte[] Open(string name, string mark)
@@ -102,6 +102,7 @@ namespace GuWorld.Core.Gen
             Buffer.BlockCopy(mask, 8 + n * n, second, 0, n * n);
             bare = first;
             soft = second;
+            Dens.Read();
             heights = made;
         }
 
@@ -202,8 +203,16 @@ namespace GuWorld.Core.Gen
         /// <summary>How much of the ground is bare rock (0 soil, 1 rock): the steep, in tongues.</summary>
         public static float Bare(float x, float z, float steep) => Noise.Smooth(35, 49, steep + 9 * Field(x, z, 95, 11, 3) + 5 * Field(x, z, 23, 12, 2));
 
-        /// <summary>The ground under a person's feet: the mountain with its ribs, ledges, cracks and bumps (no rivers cut in yet).</summary>
+        /// <summary>The ground under a person's feet: the mountain with its ribs, ledges, cracks and bumps (no rivers cut in yet), and the dens' own ground about the dens.</summary>
         public static float Relief(float x, float z)
+        {
+            var den = Dens.Near(x, z, out var d, out var l);
+            var share = den != null ? den.Share(d, l) : 0;
+
+            return share <= 0 ? Rough(x, z) : share >= 1 ? den.Height(d, l) : Noise.Lerp(Rough(x, z), den.Height(d, l), share);
+        }
+
+        static float Rough(float x, float z)
         {
             var h = Smooth(x, z);
             var steep = Steep(x, z);

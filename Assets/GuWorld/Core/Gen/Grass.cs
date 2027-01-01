@@ -14,6 +14,8 @@ namespace GuWorld.Core.Gen
         public int Look;
         /// <summary>It lies on the ground and follows its slope (fallen leaves).</summary>
         public bool Lies;
+        /// <summary>How far over the ground, metres (one leaf lies on another).</summary>
+        public float Lift;
     }
 
     /// <summary>
@@ -70,6 +72,11 @@ namespace GuWorld.Core.Gen
             var columns = Math.Max(1, (int)(size / step));
             var rng = new Rng(Noise.Hash((int)Math.Floor(x0 / size), (int)Math.Floor(z0 / size), 4409));
 
+            if (Massif.On)
+            {
+                Carpet(world, x0, z0, size, density, into);
+            }
+
             for (var j = 0; j < columns; j++)
             {
                 for (var i = 0; i < columns; i++)
@@ -80,7 +87,7 @@ namespace GuWorld.Core.Gen
                     var height = land.Height(x, z);
                     var slope = land.Slope(x, z);
 
-                    if (slope > 0.9f)
+                    if (slope > 0.9f || Massif.On && Dens.Under(x, z))
                     {
                         continue;
                     }
@@ -93,7 +100,8 @@ namespace GuWorld.Core.Gen
                     // Reeds stand in the shallows and at the water's edge; nothing else grows in water.
                     if (wet)
                     {
-                        if (quiet && level - height < 0.6f && rng.Chance(Massif.On ? 0.12f : 0.5f))
+                        // In the black marsh there are its own, black ones (MountainWoods).
+                        if (quiet && level - height < 0.6f && rng.Chance(!Massif.On ? 0.5f : Massif.Marsh(x, z, height) > 0.3f ? 0 : 0.12f))
                         {
                             into.Add(new Tuft { X = x, Y = height, Z = z, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.8f, 1.3f), Kind = Reed, Look = rng.Range(0, 3) });
                         }
@@ -111,6 +119,17 @@ namespace GuWorld.Core.Gen
 
                     var grass = weights[Surface.Grass];
                     var forest = weights[Surface.ForestFloor] + weights[Surface.Moss];
+
+                    // On a den's bare yard a few leaves that the wind brought, and nothing else.
+                    if (Massif.On && Dens.Yard(x, z) > 0.3f)
+                    {
+                        if (rng.Chance(0.045f))
+                        {
+                            into.Add(new Tuft { X = x, Y = height, Z = z, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.35f, 0.75f), Kind = Litter, Look = rng.Chance(0.6f) ? 0 : 1, Lies = true });
+                        }
+
+                        continue;
+                    }
 
                     if (nearWater && rng.Chance(0.25f))
                     {
@@ -150,6 +169,71 @@ namespace GuWorld.Core.Gen
                     var look = kind == Tufts ? (patches.Perlin(x * 0.045f - 40, z * 0.045f + 11) + rng.Range(-0.2f, 0.2f) > 0.05f ? 3 + rng.Range(0, 2) : rng.Range(0, 3))
                         : kind == Tall ? (patches.Perlin(x * 0.03f + 60, z * 0.03f) > 0.1f ? 1 : 0) : rng.Range(0, Models[kind].Length);
                     into.Add(new Tuft { X = x, Y = height, Z = z, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.75f, 1.25f), Kind = kind, Look = look });
+                }
+            }
+        }
+
+        static readonly Flora.TreeLibrary sizes = new Flora.TreeLibrary(1);
+        static readonly int maple = Flora.Biomes.KindIndex("young_maple"), oak = Flora.Biomes.KindIndex("young_oak"), plum = Flora.Biomes.KindIndex("wild_plum"), giant = Flora.Biomes.KindIndex("great_oak");
+
+        /// <summary>
+        /// The leaves that lie in a carpet under the crowns on the bare mountain: thick and red under the maples that the autumn has
+        /// turned (<see cref="Flora.Autumn"/>), thin and brown under the green ones, the broad trees and the plums; thicker toward
+        /// the trunk. (The rule is qingmao_life.py's for the autumn; that it holds all the year is the game's own choice: there are no seasons.)
+        /// </summary>
+        static void Carpet(WorldPlan world, float x0, float z0, float size, float density, List<Tuft> into)
+        {
+            const float most = 10;
+            var share = Noise.Clamp(density / 3.5f, 0.35f, 1.5f);
+            int cx0 = (int)Math.Floor((x0 - most) / Scatter.CellSize), cx1 = (int)Math.Floor((x0 + size + most) / Scatter.CellSize);
+            int cz0 = (int)Math.Floor((z0 - most) / Scatter.CellSize), cz1 = (int)Math.Floor((z0 + size + most) / Scatter.CellSize);
+
+            for (var cz = cz0; cz <= cz1; cz++)
+            {
+                for (var cx = cx0; cx <= cx1; cx++)
+                {
+                    foreach (var tree in world.Scatter.Held(cx, cz))
+                    {
+                        if (tree.Kind != Strewn.Tree || tree.Height < 3 || (tree.Species != maple && tree.Species != oak && tree.Species != plum && tree.Species != giant))
+                        {
+                            continue;
+                        }
+
+                        var autumn = tree.Species == maple ? Flora.Autumn.Of(sizes.Place(tree, tree.Height > 0 ? Flora.Trees.All[maple].Models[sizes.Choose(tree)].Height : 1).scale) : 0;
+                        var red = autumn > 0.3f;
+                        // How far its crown reaches, by its height.
+                        var crown = Math.Min(8, tree.Height * (tree.Height < 6 ? 0.46f : red ? 0.62f : 0.55f));
+                        var wide = crown * 1.25f;
+
+                        if (tree.At.X < x0 - wide || tree.At.Z < z0 - wide || tree.At.X > x0 + size + wide || tree.At.Z > z0 + size + wide)
+                        {
+                            continue;
+                        }
+
+                        var rng = new Rng(tree.Seed, (int)Math.Floor(tree.At.X), 4517);
+                        var many = (int)(Math.Min(95, 5 + crown * crown * 2.5f) * (red ? 1 : 0.4f) * share);
+
+                        for (var i = 0; i < many; i++)
+                        {
+                            var way = rng.Range(0f, 6.2832f);
+                            var off = wide * (float)Math.Pow(rng.Value(), 0.62);
+                            var tuft = new Tuft
+                            {
+                                X = tree.At.X + (float)Math.Cos(way) * off, Z = tree.At.Z + (float)Math.Sin(way) * off, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.62f, 1.02f), Kind = Litter,
+                                Look = red || rng.Chance(0.12f) ? 0 : 1, Lies = true, Lift = rng.Range(0.01f, 0.06f),
+                            };
+
+                            // Each patch belongs to the cell it lies in, whichever cell its tree stands in.
+                            if (tuft.X < x0 || tuft.Z < z0 || tuft.X >= x0 + size || tuft.Z >= z0 + size || Massif.Steep(tuft.X, tuft.Z) > 42 || Dens.Taken(tuft.X, tuft.Z)
+                                || world.Waters.Nearest(new Vec2(tuft.X, tuft.Z), out var toWater, out _, out var river, out _) && toWater < river * 0.5f + 0.7f)
+                            {
+                                continue;
+                            }
+
+                            tuft.Y = world.Land.Height(tuft.X, tuft.Z);
+                            into.Add(tuft);
+                        }
+                    }
                 }
             }
         }

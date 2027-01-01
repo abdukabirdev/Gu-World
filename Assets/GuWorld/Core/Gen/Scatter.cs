@@ -40,6 +40,9 @@ namespace GuWorld.Core.Gen
         public float Crowding;
         public float Age;
 
+        /// <summary>Set by hand (a den's stone or tree): exactly so, whatever the rules would have it. Null for all else.</summary>
+        public Fixture Set;
+
         public bool IsTree => Kind == Strewn.Tree || Kind <= Strewn.Bamboo;
     }
 
@@ -100,6 +103,41 @@ namespace GuWorld.Core.Gen
 
         /// <summary>The woods' fields across the map (grandeur, wind, the tree line).</summary>
         public readonly Woods Woods = new Woods();
+
+        readonly Dictionary<long, List<Instance>> lately = new Dictionary<long, List<Instance>>();
+        readonly Queue<long> since = new Queue<long>();
+
+        /// <summary>The same as <see cref="Cell"/>, kept for a while: for those who only ask what stands near (the leaves under the trees). Not to be changed.</summary>
+        public List<Instance> Held(int cx, int cz)
+        {
+            var key = ((long)cx << 32) ^ (uint)cz;
+
+            lock (lately)
+            {
+                if (lately.TryGetValue(key, out var known))
+                {
+                    return known;
+                }
+            }
+
+            var made = Cell(cx, cz);
+
+            lock (lately)
+            {
+                if (!lately.ContainsKey(key))
+                {
+                    lately[key] = made;
+                    since.Enqueue(key);
+
+                    if (since.Count > 40)
+                    {
+                        lately.Remove(since.Dequeue());
+                    }
+                }
+            }
+
+            return made;
+        }
 
         /// <summary>Everything strewn in the cell (cx, cz) of 64 m.</summary>
         public List<Instance> Cell(int cx, int cz)

@@ -312,7 +312,7 @@ namespace GuWorld.World
 
             var (yaw, scale) = library.Place(thing, stand.Tree.Height);
             stand.At = new Vector3(thing.At.X, ground - 0.1f, thing.At.Z);
-            stand.Turn = Quaternion.Euler(0, yaw, 0);
+            stand.Turn = Turned(thing, yaw);
             stand.Scale = scale;
             stand.Height = stand.Tree.Height * scale;
             stand.Radius = stand.Tree.TrunkRadius * scale;
@@ -828,6 +828,12 @@ namespace GuWorld.World
                     material.SetTexture("_MossHeight", Resources.Load<Texture2D>("Trees/moss_h"));
                     // The barks brought from Blender have their own colours.
                     material.SetColor("_BaseColor", name.StartsWith("qm_") ? new Color(1.1f, 1.1f, 1.1f, 1) : new Color(species.BarkTint.R, species.BarkTint.G, species.BarkTint.B, 1));
+
+                    if (name == "qm_bark_dead")
+                    {
+                        // The bare wood is nearly smooth: as deep as bark, its grain stood out in black and white stripes.
+                        material.SetFloat("_Bump", 0.018f);
+                    }
                 }
                 else
                 {
@@ -855,6 +861,8 @@ namespace GuWorld.World
                         // From the near to the far, and the ground after them (its shader asks for 2445): what a crown hides is not painted at all.
                         material.renderQueue = name.StartsWith("qm_leaf") ? 2440 : 2442;
                         material.SetFloat("_Boughs", name.StartsWith("qm_bough") ? 1 : 0);
+                        material.SetFloat("_Turn", name.EndsWith("_maple") || name == "qm_far" ? Autumn.Red : 0);
+                        material.SetFloat("_TurnBy", name == "qm_far" ? 1 : 0);
                     }
                 }
                 else
@@ -1461,7 +1469,7 @@ namespace GuWorld.World
 
             tree.GetComponent<TreeSolid>().Height = variant.Height * scale;
             tree.GetComponent<TreeSolid>().Limbs = variant.Model?.Climb;
-            tree.transform.SetPositionAndRotation(at - new Vector3(0, 0.1f, 0), Quaternion.Euler(0, yaw, 0));
+            tree.transform.SetPositionAndRotation(at - new Vector3(0, 0.1f, 0), Turned(thing, yaw));
             tree.transform.localScale = Vector3.one * scale;
             tree.SetActive(true);
 

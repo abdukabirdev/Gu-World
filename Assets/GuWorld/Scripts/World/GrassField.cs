@@ -132,7 +132,7 @@ namespace GuWorld.World
                         look.Lods[i] = Meshes.From(model.Lods[i].Parts[0].Mesh, name + " LOD" + i);
                     }
 
-                    look.Material = MaterialOf(model.Lods[0].Parts[0].Material);
+                    look.Material = MaterialOf(model.Lods[0].Parts[0].Material, name == "Leaves_Maple");
 
                     return look;
                 }
@@ -203,11 +203,12 @@ namespace GuWorld.World
         }
 
         /// <summary>Blades by their own colour; ferns and fallen leaves by a sheet of leaves.</summary>
-        static Material MaterialOf(string part)
+        static Material MaterialOf(string part, bool bright = false)
         {
             var sheet = part.StartsWith("leaf:") ? part.Substring(5) : "";
+            var key = bright ? sheet + " bright" : sheet;
 
-            if (materials.TryGetValue(sheet, out var material) && material != null)
+            if (materials.TryGetValue(key, out var material) && material != null)
             {
                 return material;
             }
@@ -219,7 +220,7 @@ namespace GuWorld.World
                 return Actors.Models.VertexLit(Color.white, 0.12f);
             }
 
-            material = new Material(shader) { name = "Grass " + sheet, enableInstancing = true };
+            material = new Material(shader) { name = "Grass " + key, enableInstancing = true };
 
             if (sheet != "")
             {
@@ -235,12 +236,12 @@ namespace GuWorld.World
 
                 if (sheet == "qm_leaf_litter")
                 {
-                    // Leaves that lie are dull and brown beside the ground they lie on.
-                    material.SetColor("_BaseColor", new Color(0.56f, 0.50f, 0.46f, 1));
+                    // Leaves that lie are dull and brown beside the ground they lie on; the maples' keep their red.
+                    material.SetColor("_BaseColor", bright ? new Color(0.86f, 0.72f, 0.60f, 1) : new Color(0.56f, 0.50f, 0.46f, 1));
                 }
             }
 
-            materials[sheet] = material;
+            materials[key] = material;
 
             return material;
         }
@@ -459,7 +460,7 @@ namespace GuWorld.World
 
                 var look = first[t.Kind] + t.Look;
                 // Mown grass stands as stubble until it has grown again.
-                cell.All[look][cell.Count[look]++] = Matrix4x4.TRS(new Vector3(t.X, y - (t.Lies ? 0 : 0.02f) + down, t.Z), turn, new Vector3(t.Scale, t.Scale * left, t.Scale));
+                cell.All[look][cell.Count[look]++] = Matrix4x4.TRS(new Vector3(t.X, y + (t.Lies ? t.Lift : -0.02f) + down, t.Z), turn, new Vector3(t.Scale, t.Scale * left, t.Scale));
                 low = Mathf.Min(low, y);
                 high = Mathf.Max(high, y);
             }

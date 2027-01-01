@@ -108,6 +108,11 @@ namespace GuWorld.Core.Gen.Flora
         /// <summary>The variant a tree of the scatter wears.</summary>
         public int Choose(in Instance tree)
         {
+            if (tree.Set != null)
+            {
+                return tree.Set.Model;
+            }
+
             if (tree.Species >= 0 && Trees.All[tree.Species].Models != null)
             {
                 return ChooseModel(Trees.All[tree.Species].Models, tree);
@@ -164,6 +169,11 @@ namespace GuWorld.Core.Gen.Flora
         /// </summary>
         public (float yaw, float scale) Place(in Instance tree, float variantHeight)
         {
+            if (tree.Set != null)
+            {
+                return (tree.Yaw, tree.Set.Size);
+            }
+
             if (tree.Species >= 0 && Trees.All[tree.Species].Models != null)
             {
                 var model = Trees.All[tree.Species].Models[Choose(tree)];

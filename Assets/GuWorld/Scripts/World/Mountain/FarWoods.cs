@@ -99,6 +99,7 @@ namespace GuWorld.World
             woods.far = Far;
             woods.material = new Material(Forest.MaterialFor(Trees.WildPlum, "leaf:qm_far")) { name = "The far woods" };
             woods.material.SetFloat("_Sway", 0);
+            woods.material.SetFloat("_TurnBy", 2);
             woods.material.enableInstancing = false;
             // After the ground: much of it stands behind a ridge.
             woods.material.renderQueue = 2458;
@@ -217,6 +218,7 @@ namespace GuWorld.World
                     float sin = Mathf.Sin(turn), cos = Mathf.Cos(turn);
                     var foot = new Vector3(tree.At.X - tile.Origin.x, plan.Land.Height(tree.At.X, tree.At.Z) - 0.1f - tile.Origin.y, tree.At.Z - tile.Origin.z);
                     var from = corners.Count;
+                    var turned = tree.Species == Autumn.Kind ? (byte)Mathf.Clamp(Mathf.RoundToInt(Autumn.Of(scale) * 255), 0, 255) : (byte)0;
 
                     for (var i = 0; i < card.Count; i++)
                     {
@@ -227,7 +229,7 @@ namespace GuWorld.World
                         corners.Add(new Corner
                         {
                             At = at, Nx = Short(nx * cos + nz * sin), Ny = Short(card.Normals[i * 3 + 1]), Nz = Short(nz * cos - nx * sin),
-                            Colour = new Color32(card.Colours[i * 4], card.Colours[i * 4 + 1], card.Colours[i * 4 + 2], card.Colours[i * 4 + 3]),
+                            Colour = new Color32(card.Colours[i * 4], card.Colours[i * 4 + 1], card.Colours[i * 4 + 2], turned),
                             U = (ushort)(Mathf.Clamp01(card.Uvs[i * 2]) * 65535), V = (ushort)(Mathf.Clamp01(card.Uvs[i * 2 + 1]) * 65535),
                         });
                         low = Vector3.Min(low, at);

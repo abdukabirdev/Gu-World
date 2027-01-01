@@ -166,6 +166,7 @@ namespace GuWorld.World
             scene.Land(work);
             scene.Ring();
             scene.Water(plan);
+            DenScene.Make(root.transform);
             MountainShade.Make(root.transform, work.Tall);
 
             return scene;
@@ -173,6 +174,10 @@ namespace GuWorld.World
 
         void Dress(Work work)
         {
+            // Where the peat is black, and where the great fall's spray keeps all wet (Mountain.hlsl).
+            Shader.SetGlobalVector("_GuMarsh", new Vector4(Massif.MarshAt.X, Massif.MarshAt.Z, 1 / Massif.MarshHalfX, 1 / Massif.MarshHalfZ));
+            Spray(false);
+
             Texture2D Take(string name)
             {
                 var picture = Resources.Load<Texture2D>("Mountain/" + name);
@@ -395,10 +400,14 @@ namespace GuWorld.World
             // The river at the foot carries the yellow loess of its upper lands.
             var muddy = Of(shader, "Muddy water", new Color(0.20f, 0.155f, 0.075f), new Color(0.33f, 0.27f, 0.15f), 0.5f, 1.1f, 0.45f, 0.88f, 0.5f);
             var still = Of(shader, "The pool's water", new Color(0.015f, 0.075f, 0.085f), new Color(0.10f, 0.26f, 0.23f), 2.6f, 0.5f, 0.24f, 0.5f, 0);
-            var black = Of(shader, "Black water", new Color(0.008f, 0.010f, 0.010f), new Color(0.030f, 0.034f, 0.026f), 0.35f, 0.05f, 0.02f, 0.90f, 0);
-            // Still and black: no wind comes down between the reeds, and they, not the sky, stand in it.
+            var black = Of(shader, "Black water", new Color(0.0036f, 0.0026f, 0.0052f), new Color(0.0105f, 0.0078f, 0.0120f), 0.30f, 0.05f, 0.02f, 0.94f, 0);
+            // Still and black: no wind comes down between the reeds, and they, not the sky, stand in it. A violet film lies on it, duckweed along the peat.
             black.SetFloat("_Ripples", 0.05f);
-            black.SetFloat("_Mirror", 0.38f);
+            black.SetFloat("_Mirror", 0.54f);
+            black.SetColor("_MirrorTint", new Color(0.60f, 0.50f, 0.62f));
+            black.SetColor("_Film", new Color(0.023f, 0.011f, 0.040f));
+            black.SetColor("_WeedTint", new Color(0.070f, 0.105f, 0.022f));
+            black.SetFloat("_Weed", 1);
 
             foreach (var river in plan.Waters.Rivers)
             {
@@ -687,6 +696,22 @@ namespace GuWorld.World
             wait = 0.25f;
             Fit(4);
             Light();
+            var focus = Game.Rig != null ? Game.Rig.transform.position : Vector3.zero;
+            var near = (new Vector2(focus.x - Massif.PoolAt.X, focus.z - Massif.PoolAt.Z)).sqrMagnitude < 320 * 320;
+
+            if (near != sprayed)
+            {
+                Spray(near);
+            }
+        }
+
+        bool sprayed;
+
+        /// <summary>The shaders are told of the great fall's pool and its spray only while one is near: elsewhere no dot of the picture asks about it.</summary>
+        void Spray(bool near)
+        {
+            sprayed = near;
+            Shader.SetGlobalVector("_GuPool", new Vector4(Massif.PoolAt.X, Massif.PoolAt.Z, near ? Massif.PoolLevel : 0, Massif.MarshLevel));
         }
 
         /// <summary>Every piece of the far land in the fineness its distance asks; at most so many new ones made at once.</summary>

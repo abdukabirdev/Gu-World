@@ -5,7 +5,7 @@ using GuWorld.Core.Gen;
 namespace GuWorld.Core.Living
 {
     /// <summary>The small life of the mountain, and what drifts in its air.</summary>
-    public enum Beast { Cricket, Butterfly, Bee, Fish, Leaf, Petal, Pollen, Bird }
+    public enum Beast { Cricket, Butterfly, Bee, Fish, Leaf, Petal, Pollen, Bird, Dragonfly, Heron, Kite }
 
     /// <summary>One small creature's home: what it is, where it keeps to (metres), its size (1 as modelled) and which of its kind's models it wears.</summary>
     public readonly struct BeastHome
@@ -14,9 +14,12 @@ namespace GuWorld.Core.Living
         public readonly V3 At;
         public readonly float Size;
         public readonly int Model;
+        /// <summary>Which way it looks, degrees from north (what stands still).</summary>
+        public readonly float Turn;
 
-        public BeastHome(Beast kind, V3 at, float size, int model)
+        public BeastHome(Beast kind, V3 at, float size, int model, float turn = 0)
         {
+            Turn = turn;
             Kind = kind;
             At = at;
             Size = size;
@@ -29,8 +32,8 @@ namespace GuWorld.Core.Living
     /// kept in a save: the same glade has the same butterflies every fine morning.
     ///
     /// The crickets that glow red in the bamboo at night and the bright flocks with peacocks' tails are the
-    /// mountain's own (the novel). How many of each there are, the bees, the fish and the drifting leaves are the
-    /// game's decision.
+    /// mountain's own (the novel). How many of each there are, the bees, the dragonflies, the carps, the herons of the
+    /// marsh, the kites and the drifting leaves are the game's decision.
     /// </summary>
     public static class Beasts
     {
@@ -41,11 +44,13 @@ namespace GuWorld.Core.Living
         {
             switch (kind)
             {
-                case Beast.Butterfly: return 5;
-                case Beast.Fish: return 3;
+                case Beast.Butterfly: return 6;
+                case Beast.Fish: return 4;
                 case Beast.Leaf: return 4;
                 case Beast.Petal: return 2;
-                case Beast.Bird: return 2;
+                case Beast.Bird: return 3;
+                case Beast.Dragonfly: return 3;
+                case Beast.Heron: return 2;
                 default: return 1;
             }
         }
@@ -61,6 +66,7 @@ namespace GuWorld.Core.Living
                 case Beast.Leaf: return biome == Biome.Maple ? 20 : biome == Biome.Bamboo ? 9 : biome == Biome.Broadleaf ? 7 : 0;
                 case Beast.Petal: return biome == Biome.Broadleaf ? 5 : biome == Biome.Meadow ? 3 : 0;
                 case Beast.Pollen: return biome == Biome.Meadow ? 26 : biome == Biome.Broadleaf || biome == Biome.PineForest ? 12 : 0;
+                case Beast.Dragonfly: return biome == Biome.Marsh ? 3.5f : biome == Biome.Riverbank ? 2 : 0;
                 default: return 0;
             }
         }
@@ -87,6 +93,13 @@ namespace GuWorld.Core.Living
                     return cold ? 0.2f : sky == Sky.Storm ? 1 : sky == Sky.Rain ? 0.8f : sky == Sky.Fog ? 0.35f : 0.6f;
                 case Beast.Fish:
                     return cold ? 0.3f : 1;
+                case Beast.Dragonfly:
+                    return Between(hour, 8, 9.8f, 17, 18.6f) * (wet || cold ? 0 : sky == Sky.Fog ? 0.1f : sky == Sky.Cloudy ? 0.7f : 1);
+                case Beast.Heron:
+                    // They fish from the first light to the last, in the rain too; a storm sends most of them off, the snow all.
+                    return Between(hour, 4.4f, 5.6f, 19.8f, 21) * (cold ? 0 : sky == Sky.Storm ? 0.4f : 1);
+                case Beast.Kite:
+                    return Between(hour, 7.5f, 9.3f, 17, 18.6f) * (sky == Sky.Clear || sky == Sky.Cloudy ? 1 : 0);
                 default:
                     return 0;
             }
@@ -114,13 +127,9 @@ namespace GuWorld.Core.Living
                 return;
             }
 
-            for (var kind = Beast.Cricket; kind <= Beast.Pollen; kind++)
+            // The dragonflies last: what was settled before them keeps its place.
+            foreach (var kind in swarms)
             {
-                if (kind == Beast.Fish)
-                {
-                    continue;
-                }
-
                 // A cell may hold two kinds of wood: every home asks for its own place.
                 for (var i = 0; i < 26; i++)
                 {
@@ -151,6 +160,57 @@ namespace GuWorld.Core.Living
                     into.Add(new BeastHome(kind, new V3(p.X, height + Up(kind, up), p.Z), size, model));
                 }
             }
+
+            if (Massif.On)
+            {
+                Brooks(world, cx, cz, into);
+            }
+        }
+
+        static readonly Beast[] swarms = { Beast.Cricket, Beast.Butterfly, Beast.Bee, Beast.Leaf, Beast.Petal, Beast.Pollen, Beast.Dragonfly };
+
+        /// <summary>The small fish of the mountain's streams, where the water is deep enough and does not rush.</summary>
+        static void Brooks(WorldPlan world, int cx, int cz, List<BeastHome> into)
+        {
+            float x0 = cx * CellSize, z0 = cz * CellSize;
+            var number = 0;
+
+            foreach (var river in world.Waters.Rivers)
+            {
+                number++;
+
+                // Nothing is seen in the yellow water of the river at the foot.
+                if (river.Def.Id == "Foot")
+                {
+                    continue;
+                }
+
+                for (var i = 1; i < river.Points.Count; i++)
+                {
+                    var p = river.Points[i];
+
+                    if (p.X < x0 || p.Z < z0 || p.X >= x0 + CellSize || p.Z >= z0 + CellSize || river.Widths[i] < 2.6f)
+                    {
+                        continue;
+                    }
+
+                    var along = p - river.Points[i - 1];
+                    var length = along.Length;
+                    var rng = new Rng(i, number, 4413);
+
+                    if (length < 0.1f || (river.Levels[i - 1] - river.Levels[i]) / length > 0.07f || rng.Value() > 0.05f * length)
+                    {
+                        continue;
+                    }
+
+                    // Three or four together.
+                    for (var k = 3 + rng.Range(0, 2); k > 0; k--)
+                    {
+                        var at = p + along * rng.Range(-0.5f, 0.5f) + along.Normalized.Right * (river.Widths[i] * rng.Range(-0.2f, 0.2f));
+                        into.Add(new BeastHome(Beast.Fish, new V3(at.X, river.Levels[i] - 0.12f - MountainGround.Deep(river.Widths[i]) * 0.45f, at.Z), rng.Range(0.22f, 0.4f), rng.Range(0, 4)));
+                    }
+                }
+            }
         }
 
         static float MostOf(Beast kind)
@@ -176,6 +236,7 @@ namespace GuWorld.Core.Living
                 case Beast.Leaf: return 9.2f;
                 case Beast.Petal: return 7.2f;
                 case Beast.Pollen: return 1.5f + 3 * share;
+                case Beast.Dragonfly: return 0.45f + 1.2f * share;
                 default: return 1;
             }
         }
@@ -184,6 +245,52 @@ namespace GuWorld.Core.Living
         public static void Pool(int number, Waters.Pool pool, List<BeastHome> into)
         {
             var rng = new Rng(number, 77, 4410);
+
+            if (pool.Radius > 30)
+            {
+                // The pool under the great fall: its carps keep together, away from where the water strikes.
+                var shoal = pool.At;
+
+                for (var i = 0; i < 46; i++)
+                {
+                    if (Massif.On && i < 24)
+                    {
+                        // The first three shoals feed on the shelf by the bank one comes to, in clear sight of it.
+                        for (var tries = 0; tries < 30; tries++)
+                        {
+                            var bearing = (new[] { 58f, 24f, 92f }[i / 8] + rng.Range(-4.5f, 4.5f)) * Math.PI / 180;
+                            var place = pool.At + new Vec2((float)Math.Sin(bearing), (float)Math.Cos(bearing)) * rng.Range(51f, 56.5f);
+                            var deep = pool.Level - Massif.Relief(place.X, place.Z);
+
+                            if (deep > 0.45f)
+                            {
+                                into.Add(new BeastHome(Beast.Fish, new V3(place.X, pool.Level - Math.Min(deep * 0.45f, rng.Range(0.16f, 0.42f)), place.Z), rng.Range(0.9f, 1.6f), rng.Range(0, 4)));
+                                break;
+                            }
+                        }
+
+                        continue;
+                    }
+
+                    for (var tries = 0; i % 8 == 0 && tries < 20; tries++)
+                    {
+                        var way = rng.Range(0f, 6.283f);
+                        shoal = pool.At + new Vec2((float)Math.Cos(way), (float)Math.Sin(way)) * (pool.Radius * 0.74f * (float)Math.Sqrt(rng.Range(0.2f, 1)));
+
+                        if (!Massif.On || Vec2.Distance(shoal, Massif.Foot) > 24)
+                        {
+                            break;
+                        }
+                    }
+
+                    var turn = rng.Range(0f, 6.283f);
+                    var at = shoal + new Vec2((float)Math.Cos(turn), (float)Math.Sin(turn)) * (5.5f * (float)Math.Sqrt(rng.Value()));
+                    into.Add(new BeastHome(Beast.Fish, new V3(at.X, pool.Level - rng.Range(0.16f, 0.5f), at.Z), rng.Range(0.9f, 1.7f), rng.Range(0, 4)));
+                }
+
+                return;
+            }
+
             var many = Math.Min(14, 2 + (int)(pool.Radius * 0.5f));
 
             for (var i = 0; i < many; i++)
@@ -192,6 +299,80 @@ namespace GuWorld.Core.Living
                 var off = pool.Radius * 0.62f * (float)Math.Sqrt(rng.Value());
                 into.Add(new BeastHome(Beast.Fish, new V3(pool.At.X + off * (float)Math.Cos(turn), pool.Level - rng.Range(0.18f, 0.55f), pool.At.Z + off * (float)Math.Sin(turn)), rng.Range(0.7f, 1.5f), (int)(rng.Value() * 3) % 3));
             }
+        }
+
+        // ------------------------------------------------------------------ The herons and the kites
+
+        /// <summary>The herons of the black marsh: three families that stand in its shallows, one of them where one comes to the marsh.</summary>
+        public static List<BeastHome> Herons(WorldPlan world)
+        {
+            var into = new List<BeastHome>();
+            var rng = new Rng(3, 14, 4414);
+            var families = new List<Vec2>();
+
+            // Water to the knee: neither on the peat nor where it is deep.
+            bool Shallow(Vec2 p) => Massif.Marsh(p.X, p.Z, world.Land.Height(p)) > 0.3f && Massif.MarshLevel - world.Land.Height(p) is var deep && deep > 0.05f && deep < 0.42f;
+
+            for (var tries = 0; tries < 4000 && families.Count < 3; tries++)
+            {
+                Vec2 middle;
+
+                if (families.Count == 0)
+                {
+                    // Before one who comes from the south-west, twenty or thirty steps off.
+                    var way = rng.Range(48f, 76f) * Math.PI / 180;
+                    middle = new Vec2(4790, 3790) + new Vec2((float)Math.Sin(way), (float)Math.Cos(way)) * rng.Range(17f, 30f);
+                }
+                else
+                {
+                    middle = Massif.MarshAt + new Vec2(rng.Range(-0.9f, 0.9f) * Massif.MarshHalfX, rng.Range(-0.9f, 0.9f) * Massif.MarshHalfZ);
+
+                    if (families.Exists(f => Vec2.Distance(f, middle) < 130))
+                    {
+                        continue;
+                    }
+                }
+
+                var stand = new List<Vec2>();
+
+                for (var k = 0; k < 60 && stand.Count < 4; k++)
+                {
+                    var p = middle + new Vec2(rng.Range(-7f, 7f), rng.Range(-7f, 7f));
+
+                    if (Shallow(p) && !stand.Exists(q => Vec2.Distance(q, p) < 2.4f))
+                    {
+                        stand.Add(p);
+                    }
+                }
+
+                if (stand.Count < 3)
+                {
+                    continue;
+                }
+
+                families.Add(middle);
+                var turn = rng.Range(0f, 360f);
+
+                foreach (var p in stand)
+                {
+                    into.Add(new BeastHome(Beast.Heron, new V3(p.X, world.Land.Height(p), p.Z), rng.Range(1f, 1.16f), rng.Range(0, 2), turn + rng.Range(-70f, 70f)));
+                }
+            }
+
+            return into;
+        }
+
+        /// <summary>The kites: each circles high over a place of its own.</summary>
+        public static List<BeastHome> Kites(WorldPlan world)
+        {
+            var into = new List<BeastHome>();
+
+            foreach (var (x, z, high) in new[] { (2830f, 1030f, 95f), (112f, 1536f, 70f), (-4900f, 200f, 80f), (5000f, 3900f, 110f), (1100f, 4500f, 160f) })
+            {
+                into.Add(new BeastHome(Beast.Kite, new V3(x, world.Land.Height(x, z) + high, z), 1.15f + 0.003f * into.Count, 0));
+            }
+
+            return into;
         }
 
         // ------------------------------------------------------------------ The flock
@@ -217,7 +398,7 @@ namespace GuWorld.Core.Living
             {
                 var row = (i + 1) / 2;
                 var side = i % 2 == 0 ? 1 : -1;
-                birds.Add(new BeastHome(Beast.Bird, new V3(side * row * 1.9f + rng.Range(-0.7f, 0.7f), rng.Range(-1.6f, 1.6f), -row * 1.7f + rng.Range(-0.8f, 0.8f)), rng.Range(0.9f, 1.2f), i % 2));
+                birds.Add(new BeastHome(Beast.Bird, new V3(side * row * 1.9f + rng.Range(-0.7f, 0.7f), rng.Range(-1.6f, 1.6f), -row * 1.7f + rng.Range(-0.8f, 0.8f)), rng.Range(0.9f, 1.2f), i % 3));
             }
 
             return birds;

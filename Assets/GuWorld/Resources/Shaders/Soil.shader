@@ -67,6 +67,8 @@ Shader "GuWorld/Soil"
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile_local_fragment _ GU_MOUNTAIN
             #pragma multi_compile_fog
+            // The shine is told outright (surface.specular), 0.04 as any ground has it.
+            #define _SPECULAR_SETUP
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Mountain.hlsl"
 
@@ -106,7 +108,8 @@ Shader "GuWorld/Soil"
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
-                float3 positionWS : TEXCOORD0;
+                // From the eye: see Rock.shader.
+                float3 away : TEXCOORD0;
                 half3 normalWS : TEXCOORD1;
                 float4 state : TEXCOORD2;
                 float2 more : TEXCOORD3;
@@ -116,10 +119,11 @@ Shader "GuWorld/Soil"
             Varyings Vertex(Attributes input)
             {
                 Varyings output;
-                output.positionWS = TransformObjectToWorld(input.positionOS.xyz);
+                float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 // The edge stands a hair above the land it was cut out of (more, the farther the coarser the land is): no light comes through the seam.
-                output.positionWS.y += input.more.z * (0.004 + 0.0009 * distance(output.positionWS, _WorldSpaceCameraPos));
-                output.positionCS = TransformWorldToHClip(output.positionWS);
+                positionWS.y += input.more.z * (0.004 + 0.0009 * distance(positionWS, _WorldSpaceCameraPos));
+                output.away = positionWS - _WorldSpaceCameraPos;
+                output.positionCS = TransformWorldToHClip(positionWS);
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 output.state = input.state;
                 output.more = input.more.xy;
@@ -171,21 +175,23 @@ Shader "GuWorld/Soil"
 
             half4 Fragment(Varyings input) : SV_Target
             {
-                float3 at = input.positionWS;
+                float3 at = input.away + _WorldSpaceCameraPos;
                 float2 flat = at.xz - _Tile.xy;
                 half3 normal = normalize(input.normalWS);
 
                 #if defined(GU_MOUNTAIN)
                 // The bare mountain's ground (MountainGround.shader), to the last dot.
                 float2 over = (flat / _Tile.z * (_Control0_TexelSize.zw - 1) + 0.5) * _Control0_TexelSize.xy;
-                GuFace own = GuNear(at, normal, SAMPLE_TEXTURE2D_LOD(_Control0, sampler_Control0, over, 0), SAMPLE_TEXTURE2D_LOD(_Control1, sampler_Control0, over, 0));
+                GuFace own = GuNear(at, input.away, normal, SAMPLE_TEXTURE2D_LOD(_Control0, sampler_Control0, over, 0), SAMPLE_TEXTURE2D_LOD(_Control1, sampler_Control0, over, 0));
                 half3 albedo = own.albedo;
                 half smooth = own.smooth;
+                half gleam = lerp(own.gleam, 1, saturate(_GuCover.z));
                 half3 risen = normalize(half3(normal.x + own.lie.x, normal.y, normal.z + own.lie.y));
                 #else
-                half4 face = Face(flat, ddx(flat), ddy(flat));
+                half4 face = Face(flat, ddx(input.away.xz), ddy(input.away.xz));
                 half3 albedo = face.rgb;
                 half smooth = face.a;
+                half gleam = 1;
                 half3 risen = normal;
                 #endif
 
@@ -252,6 +258,7 @@ Shader "GuWorld/Soil"
                 SurfaceData surface = (SurfaceData)0;
                 surface.albedo = albedo;
                 surface.smoothness = smooth;
+                surface.specular = 0.04 * lerp(gleam, 1, saturate(state.y * 1.5));
                 surface.occlusion = 1 - 0.45 * saturate(deep * 0.7) * bare;
                 surface.alpha = 1;
                 half4 colour = UniversalFragmentPBR(inputData, surface);

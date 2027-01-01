@@ -83,7 +83,8 @@ Shader "GuWorld/TreeBark"
             {
                 float4 positionCS : SV_POSITION;
                 float2 uv : TEXCOORD0;
-                float3 positionWS : TEXCOORD1;
+                // From the eye: see Rock.shader.
+                float3 away : TEXCOORD1;
                 half3 normalWS : TEXCOORD2;
                 // The fog's share; the sun that comes past the clouds and the mountain.
                 half2 fog : TEXCOORD3;
@@ -103,7 +104,7 @@ Shader "GuWorld/TreeBark"
                 float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 float3 foot = TransformObjectToWorld(float3(0, 0, 0));
                 positionWS += GuShock(foot, positionWS.y - foot.y, 1);
-                output.positionWS = positionWS;
+                output.away = positionWS - _WorldSpaceCameraPos;
                 output.own = input.positionOS.xyz;
                 output.positionCS = TransformWorldToHClip(positionWS);
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
@@ -119,6 +120,7 @@ Shader "GuWorld/TreeBark"
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
+                float3 positionWS = input.away + _WorldSpaceCameraPos;
                 float2 uv = input.uv;
                 float2 mossUV = uv * _MossTile;
                 half3 bark = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uv).rgb * _BaseColor.rgb;
@@ -148,19 +150,49 @@ Shader "GuWorld/TreeBark"
 
                 // The relief: the normal turned by the height's slopes across the screen (no tangents needed).
                 float3 normal = normalize(input.normalWS);
-                float3 dpx = ddx(input.positionWS);
-                float3 dpy = ddy(input.positionWS);
+                float3 dpx = ddx(input.away);
+                float3 dpy = ddy(input.away);
                 float3 r1 = cross(dpy, normal);
                 float3 r2 = cross(normal, dpx);
                 float det = dot(dpx, r1);
-                float3 slope = sign(det) * (ddx(height) * r1 + ddy(height) * r2) / max(1e-9, abs(det));
+                half2 steps = half2(ddx(height), ddy(height));
+                float2 dx = ddx(uv), dy = ddy(uv);
+
+                // Near by every dot of the screen asks for its own slope.
+                [branch] if (input.positionCS.w < 15)
+                {
+                    uint mossWide, mossTall;
+                    _MossHeight.GetDimensions(mossWide, mossTall);
+                    half2 own = 0;
+
+                    [branch] if (coverLies < 0.98)
+                    {
+                        own += GuSteps(TEXTURE2D_ARGS(_HeightMap, sampler_BaseMap), uv, dx, dy, wide, 3) * (1 - coverLies);
+                    }
+
+                    [branch] if (coverLies > 0.02)
+                    {
+                        own += GuSteps(TEXTURE2D_ARGS(_MossHeight, sampler_BaseMap), mossUV, dx * _MossTile, dy * _MossTile, mossWide, 3) * (0.45 * coverLies);
+                    }
+
+                    own *= 1 - close;
+
+                    [branch] if (close > 0.02)
+                    {
+                        own += GuSteps(TEXTURE2D_ARGS(_MossHeight, sampler_BaseMap), mossUV * 2.7, dx * (_MossTile * 2.7), dy * (_MossTile * 2.7), mossWide, 1.6) * (0.2 * close);
+                    }
+
+                    steps = lerp(own * _Bump, steps, smoothstep(11, 15, input.positionCS.w));
+                }
+
+                float3 slope = sign(det) * (steps.x * r1 + steps.y * r2) / max(1e-9, abs(det));
                 // No steeper than bark is.
                 slope *= min(1, 1.3 / max(1e-4, length(slope)));
                 normal = normalize(normal - slope);
 
-                albedo = GuCovered(albedo, input.positionWS, normal.y, 0.35);
-                float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
-                Light main = GetMainLight(shadowCoord, input.positionWS, half4(1, 1, 1, 1));
+                albedo = GuCovered(albedo, positionWS, normal.y, 0.35);
+                float4 shadowCoord = TransformWorldToShadowCoord(positionWS);
+                Light main = GetMainLight(shadowCoord, positionWS, half4(1, 1, 1, 1));
                 half lambert = dot(normal, main.direction);
                 half wrapped = saturate((lambert + _Wrap) / (1 + _Wrap));
                 half3 light = main.color * main.distanceAttenuation * input.fog.y * wrapped * lerp(0.3, 1, main.shadowAttenuation);
@@ -169,10 +201,10 @@ Shader "GuWorld/TreeBark"
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint pixelLightCount = GetAdditionalLightsCount();
                 InputData inputData = (InputData)0;
-                inputData.positionWS = input.positionWS;
+                inputData.positionWS = positionWS;
                 inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
                 LIGHT_LOOP_BEGIN(pixelLightCount)
-                    Light extra = GetAdditionalLight(lightIndex, input.positionWS, half4(1, 1, 1, 1));
+                    Light extra = GetAdditionalLight(lightIndex, positionWS, half4(1, 1, 1, 1));
                     light += extra.color * extra.distanceAttenuation * saturate(dot(normal, extra.direction) * 0.5 + 0.5);
                 LIGHT_LOOP_END
                 #endif

@@ -84,11 +84,23 @@ namespace GuWorld.Core.Gen
                 Mix(weights, Surface.Gravel, (1 - Noise.Smooth(0.2f, 3.2f, at.Water)) * (0.72f + 0.28f * fine));
             }
 
+            // Before a den the wolves have trodden all that grew into dark earth; here and there the old floor shows.
+            var yard = Dens.Yard(p.X, p.Z);
+
+            if (yard > 0)
+            {
+                Mix(weights, Surface.Dirt, 0.97f * Noise.Smooth(0.05f, 0.7f, yard));
+                Mix(weights, Surface.ForestFloor, 0.45f * yard * Noise.Smooth(0.58f, 0.8f, fine));
+                Mix(weights, Surface.Mud, 0.5f * yard * Noise.Smooth(0.55f, 0.85f, grain));
+            }
+
             var pool = Vec2.Distance(p, Massif.PoolAt) - Massif.PoolRadius;
 
             if (pool < 14)
             {
                 Mix(weights, Surface.Gravel, 1 - Noise.Smooth(2, 13, pool));
+                // Here and there the bare rock of its bed.
+                Mix(weights, Surface.Rock, 0.5f * Noise.Smooth(3, -4, pool) * Noise.Smooth(0.55f, 0.75f, fine));
             }
 
             return biome;

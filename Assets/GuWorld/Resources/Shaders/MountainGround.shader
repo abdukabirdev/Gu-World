@@ -49,6 +49,8 @@ Shader "GuWorld/MountainGround"
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile_local_fragment _ _ALPHATEST_ON
             #pragma multi_compile_fog
+            // The shine is told outright (surface.specular), 0.04 as any ground has it.
+            #define _SPECULAR_SETUP
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Mountain.hlsl"
 
@@ -62,7 +64,8 @@ Shader "GuWorld/MountainGround"
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
-                float3 positionWS : TEXCOORD0;
+                // From the eye: see Rock.shader.
+                float3 away : TEXCOORD0;
                 half3 normalWS : TEXCOORD1;
                 float2 uv : TEXCOORD2;
             };
@@ -70,8 +73,9 @@ Shader "GuWorld/MountainGround"
             Varyings Vertex(Attributes input)
             {
                 Varyings output;
-                output.positionWS = TransformObjectToWorld(input.positionOS.xyz);
-                output.positionCS = TransformWorldToHClip(output.positionWS);
+                float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
+                output.away = positionWS - _WorldSpaceCameraPos;
+                output.positionCS = TransformWorldToHClip(positionWS);
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 output.uv = input.uv;
 
@@ -81,22 +85,33 @@ Shader "GuWorld/MountainGround"
             half4 Fragment(Varyings input) : SV_Target
             {
                 Holes(input.uv);
-                float3 at = input.positionWS;
+                float3 at = input.away + _WorldSpaceCameraPos;
+                // Deep under the pool the bed is not seen through the water: nothing is painted there.
+                half sunk = _GuPool.z > 0 && distance(at.xz, _GuPool.xy) < 62 ? smoothstep(3.4, 5.2, _GuPool.z - at.y) : 0;
+                const half4 dark = half4(0.006, 0.020, 0.021, 1);
+
+                [branch] if (sunk > 0.995)
+                {
+                    return dark;
+                }
+
                 half3 up = normalize(input.normalWS);
-                float d = distance(at, _WorldSpaceCameraPos);
+                float d = length(input.away);
                 float afar = smoothstep(85, 230, d);
                 half3 albedo = 0;
                 half3 normal = up;
                 half smooth = 0;
+                half gleam = 1;
 
                 [branch] if (afar < 0.995)
                 {
                     float2 over = (input.uv * (_Weights0_TexelSize.zw - 1) + 0.5) * _Weights0_TexelSize.xy;
                     half4 a = SAMPLE_TEXTURE2D_LOD(_Weights0, sampler_Weights0, over, 0);
                     half4 b = SAMPLE_TEXTURE2D_LOD(_Weights1, sampler_Weights0, over, 0);
-                    GuFace face = GuNear(at, up, a, b);
+                    GuFace face = GuNear(at, input.away, up, a, b);
                     albedo = face.albedo;
                     smooth = face.smooth;
+                    gleam = face.gleam;
                     normal = normalize(half3(up.x + face.lie.x, up.y, up.z + face.lie.y));
                 }
 
@@ -107,6 +122,7 @@ Shader "GuWorld/MountainGround"
                     albedo = lerp(albedo, picture, afar);
                     normal = normalize(lerp(normal, lies, afar));
                     smooth *= 1 - afar;
+                    gleam = lerp(gleam, 1 - 0.7 * GuBog(at), afar);
                 }
 
                 GuWeather(at, up, albedo, smooth);
@@ -124,13 +140,15 @@ Shader "GuWorld/MountainGround"
                 half sun = GuSunAt(at);
                 surface.albedo = albedo;
                 surface.smoothness = smooth;
+                // Rain makes all of it shine.
+                surface.specular = 0.04 * lerp(gleam, 1, saturate(_GuCover.z));
                 surface.occlusion = 1;
                 surface.alpha = 1;
                 half4 colour = UniversalFragmentPBR(inputData, surface);
                 half3 sky = inputData.bakedGI * albedo;
                 colour.rgb = lerp(min(sky, colour.rgb), colour.rgb, sun);
 
-                return half4(GuAir(colour.rgb, at), 1);
+                return lerp(half4(GuAir(colour.rgb, at), 1), dark, sunk);
             }
             ENDHLSL
         }

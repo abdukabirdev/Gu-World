@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using GuWorld.Core;
+using GuWorld.Core.Gen;
 using GuWorld.Core.Living;
 using GuWorld.World;
 using UnityEngine;
@@ -16,6 +17,7 @@ namespace GuWorld
     /// of lines — a view, a flight, a strike — takes pictures into Logs/autotest/map and writes how fast each place runs.
     /// A line: <c>view name x z turn up [h=1.7] [sky=Rain] [hour=9.5] [wait=1.5] [fps=2]</c>, <c>fly name x z turn up speed=40 secs=8</c>,
     /// <c>strike name x z kind=Cut power=14 radius=1 at=0.4,1.5,4</c> (at the tree or the stone nearest the place),
+    /// <c>beast name x z kind=Kite off=6 side=60 rise=1 n=0</c> (the n-th nearest of them close up, wherever it is then; `side`: degrees round from the way it looks),
     /// <c>walk name x z turn secs=10 run=1 leap=3</c> (on foot as the player goes, leaping every so many seconds), <c>menu name</c>.
     /// </summary>
     public static class AutoMap
@@ -143,6 +145,7 @@ namespace GuWorld
                     case "view": yield return View(line); break;
                     case "fly": yield return Fly(line); break;
                     case "strike": yield return Strike(line); break;
+                    case "beast": yield return Animal(line); break;
                     case "walk": yield return Walk(line); break;
                     case "menu":
                         CameraRig.Photo = null;
@@ -162,6 +165,7 @@ namespace GuWorld
                         urp.renderScale = line.Number("scale", urp.renderScale);
                         urp.msaaSampleCount = (int)line.Number("msaa", urp.msaaSampleCount);
                         Quality.Corners(urp, line.Number("corners", 0) > 0);
+                        Switch(line);
                         Note($"{line.Name}: {urp.shadowCascadeCount} rings of shadow to {urp.shadowDistance:0} m, scale {urp.renderScale:0.00}, msaa {urp.msaaSampleCount}");
                         yield return new WaitForSecondsRealtime(1.2f);
                         break;
@@ -181,6 +185,67 @@ namespace GuWorld
             yield return null;
             yield return null;
             Application.Quit();
+        }
+
+        static readonly Dictionary<string, GameObject> gone = new Dictionary<string, GameObject>();
+
+        /// <summary>To learn what costs how much: `off=Water,Grass` takes these objects out of the picture, `on=` brings them back; `stones=x:z:r` hides the stones there (`stones=0`: all again); `tell=_GuPool:0:0:0:0` gives the shaders another number.</summary>
+        static void Switch(Line line)
+        {
+            foreach (var name in line.Text("off", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var found = GameObject.Find(name.Replace('_', ' '));
+                Note(found == null ? $"{line.Name}: no {name}" : $"{line.Name}: without {name}");
+
+                if (found != null)
+                {
+                    gone[name] = found;
+                    found.SetActive(false);
+                }
+            }
+
+            foreach (var name in line.Text("on", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (gone.TryGetValue(name, out var back))
+                {
+                    back.SetActive(true);
+                }
+            }
+
+            var at = line.Text("stones", "").Split(':');
+
+            if (at.Length == 3)
+            {
+                float x = float.Parse(at[0], CultureInfo.InvariantCulture), z = float.Parse(at[1], CultureInfo.InvariantCulture), r = float.Parse(at[2], CultureInfo.InvariantCulture);
+                const float side = Scatter.CellSize;
+
+                for (var cz = Mathf.FloorToInt((z - r) / side); cz <= Mathf.FloorToInt((z + r) / side); cz++)
+                {
+                    for (var cx = Mathf.FloorToInt((x - r) / side); cx <= Mathf.FloorToInt((x + r) / side); cx++)
+                    {
+                        foreach (var thing in Ground.Plan.Scatter.Cell(cx, cz))
+                        {
+                            if (thing.Kind == Strewn.Boulder && Vec2.Distance(thing.At, new Vec2(x, z)) < r)
+                            {
+                                Forest.Hidden.Add(Core.Living.LivingWorld.KeyOf(thing.At.X, thing.At.Z));
+                            }
+                        }
+                    }
+                }
+
+                Note($"{line.Name}: {Forest.Hidden.Count} stones hidden");
+            }
+            else if (at[0] == "0")
+            {
+                Forest.Hidden.Clear();
+            }
+
+            var told = line.Text("tell", "").Split(':');
+
+            if (told.Length == 5)
+            {
+                Shader.SetGlobalVector(told[0], new Vector4(float.Parse(told[1], CultureInfo.InvariantCulture), float.Parse(told[2], CultureInfo.InvariantCulture), float.Parse(told[3], CultureInfo.InvariantCulture), float.Parse(told[4], CultureInfo.InvariantCulture)));
+            }
         }
 
         static long Memory() => UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() / (1024 * 1024);
@@ -273,6 +338,46 @@ namespace GuWorld
             if (secs > 0)
             {
                 yield return Pace(line.Name, secs);
+            }
+        }
+
+        static IEnumerator Animal(Line line)
+        {
+            Set(line);
+            EmptyMap.Instance.Hide(true);
+            var eye = Eye(line);
+            CameraRig.Photo = (eye, Quaternion.identity);
+            yield return Ready(line.Name, line.Number("wait", 1.5f));
+            var kind = (Beast)Enum.Parse(typeof(Beast), line.Text("kind", "Kite"));
+            var off = line.Number("off", 3);
+
+            if (kind == Beast.Bird)
+            {
+                // The flock is sent now, and waited for.
+                Wildlife.Instance.Send(eye, line.Turn, 12, 230);
+                yield return new WaitForSecondsRealtime(1.5f);
+            }
+
+            for (var i = 0; i < 12; i++)
+            {
+                if (!Wildlife.Instance.Where(kind, eye, (int)line.Number("n", 0), out var at, out var ahead))
+                {
+                    Note($"{line.Name}: no {kind} about");
+                    yield break;
+                }
+
+                at.y += line.Number("middle", 0);
+                var from = at + Quaternion.Euler(0, line.Number("side", 60), 0) * ahead * off + Vector3.up * line.Number("rise", off * 0.25f);
+                from.y = Mathf.Max(from.y, Ground.SampleHeight(from) + 0.25f);
+                CameraRig.Photo = (from, Quaternion.LookRotation(at - from));
+
+                if (i == 11)
+                {
+                    Note($"{line.Name}: {kind} at {at.x:0.0} {at.z:0.0}, {at.y - Ground.SampleHeight(at):0.0} m over the ground");
+                    yield return Shoot(line.Name);
+                }
+
+                yield return null;
             }
         }
 

@@ -54,16 +54,17 @@ namespace GuWorld.Core.Gen.Flora
         public static readonly ThingModelled[] Stones =
         {
             new ThingModelled("Mossy_Small", 0.54f, 0.45f), new ThingModelled("Angular_Wedge", 0.59f, 0.64f), new ThingModelled("Slab_Small", 0.73f, 0.38f), new ThingModelled("Angular_Shard", 0.88f, 2.04f),
-            new ThingModelled("Angular_Block", 1.1f, 1.16f), new ThingModelled("Mossy_Round", 1.39f, 1.05f), new ThingModelled("Split_Egg", 1.57f, 1.25f), new ThingModelled("Mossy_Trio", 1.84f, 1.09f),
+            new ThingModelled("Angular_Block", 1.1f, 1.16f), new ThingModelled("Mossy_Round", 1.39f, 1.05f), new ThingModelled("Split_Egg", 1.44f, 1.25f), new ThingModelled("Mossy_Trio", 1.84f, 1.09f),
             new ThingModelled("Slab_Wide", 2, 0.51f), new ThingModelled("Angular_Big", 2.03f, 1.72f), new ThingModelled("Slab_Stack", 2.13f, 1.38f), new ThingModelled("Mossy_Flat", 2.35f, 0.99f),
-            new ThingModelled("Split_Half", 2.43f, 1.63f), new ThingModelled("Pillar_Needle", 2.45f, 3.65f), new ThingModelled("Slab_Tilted", 2.66f, 1.66f), new ThingModelled("Split_Three", 3.52f, 1.97f),
+            new ThingModelled("Split_Half", 2.16f, 1.63f), new ThingModelled("Pillar_Needle", 2.45f, 3.65f), new ThingModelled("Slab_Tilted", 2.66f, 1.66f), new ThingModelled("Split_Three", 3.52f, 1.97f),
             new ThingModelled("Pillar_Lean", 4.2f, 5.34f), new ThingModelled("Slab_Table", 4.32f, 1.7f), new ThingModelled("Mossy_Hill", 4.39f, 2.16f), new ThingModelled("Pillar_Bundle", 4.73f, 6.43f),
-            new ThingModelled("Split_Gate", 5.4f, 4.06f), new ThingModelled("Cliff_Low", 5.93f, 3.89f), new ThingModelled("Pillar_Tall", 6.4f, 9.82f), new ThingModelled("Cliff_Overhang", 6.86f, 6.15f),
+            new ThingModelled("Split_Gate", 5.4f, 4.06f), new ThingModelled("Cliff_Low", 5.93f, 3.89f), new ThingModelled("Pillar_Tall", 7.48f, 9.81f), new ThingModelled("Cliff_Overhang", 6.86f, 6.15f),
             new ThingModelled("Arch_Small", 6.96f, 4.72f), new ThingModelled("Cliff_Tower", 7.3f, 10.2f), new ThingModelled("Cliff_Steps", 7.62f, 6.5f), new ThingModelled("Cliff_Wall", 8.38f, 7.32f),
             new ThingModelled("Giant_Crag", 9.04f, 9.56f), new ThingModelled("Giant_Dome", 9.05f, 5.64f), new ThingModelled("Giant_Whale", 9.43f, 5.18f), new ThingModelled("Arch_Great", 10.36f, 7.1f),
             // From here on: only where they are asked for by name (the mountain's streams).
             new ThingModelled("River_Small", 0.36f, 0.2f), new ThingModelled("River_Flat", 0.9f, 0.3f), new ThingModelled("River_Egg", 1.2f, 0.9f), new ThingModelled("River_Pair", 2.4f, 1),
             new ThingModelled("River_Big", 2.2f, 1.4f), new ThingModelled("Gravel_Patch", 1.4f, 0.1f), new ThingModelled("Pebble_Patch", 1.4f, 0.1f), new ThingModelled("Pebble_Sparse", 1.6f, 0.1f),
+            new ThingModelled("Angular_Chunk", 0.3f, 0.25f),
         };
 
         /// <summary>How many of the stones and of the bushes are chosen by their size.</summary>
@@ -74,6 +75,13 @@ namespace GuWorld.Core.Gen.Flora
             new ThingModelled("Shrub_Low", 1.54f, 0.5f), new ThingModelled("Azalea", 1.91f, 1.2f), new ThingModelled("Shrub_Round", 1.93f, 1.16f), new ThingModelled("Red_Berry", 2.05f, 1.21f),
             new ThingModelled("Dwarf_Bamboo", 2.1f, 1.17f), new ThingModelled("Wild_Rose", 2.47f, 1.1f), new ThingModelled("Shrub_Tall", 2.77f, 1.97f),
             new ThingModelled("Reed_Black", 1.6f, 1.9f),
+            // The marsh's and the dens' own.
+            new ThingModelled("Moss_Mound", 0.79f, 0.08f), new ThingModelled("Sedge_Hummock", 0.84f, 0.21f),
+            new ThingModelled("Vine_Curtain", 1.58f, 2.2f), new ThingModelled("Vine_Short", 1.34f, 1.2f), new ThingModelled("Vine_Strand", 0.8f, 3.1f), new ThingModelled("Ivy_Patch", 1.89f, 0.05f),
+            new ThingModelled("Roots_Path", 1.78f, 0.33f), new ThingModelled("Roots_Tangle", 2, 0.29f),
+            new ThingModelled("Fern_Big", 1.47f, 0.42f), new ThingModelled("Fern_Wide", 1.22f, 0.28f), new ThingModelled("Fern_Small", 0.63f, 0.19f),
+            new ThingModelled("Grass_Low", 0.46f, 0.14f), new ThingModelled("Grass_Low_B", 0.46f, 0.14f), new ThingModelled("Grass_Mid", 0.77f, 0.69f), new ThingModelled("Grass_Mid_B", 0.77f, 0.69f),
+            new ThingModelled("Grass_Silver", 1.08f, 1.2f),
         };
 
         /// <summary>The model for a thing this wide: the nearest in size, stirred by the thing's own number; and the scale that brings it there.</summary>
@@ -172,7 +180,7 @@ namespace GuWorld.Core.Gen.Flora
 
             for (var i = 0; i < levels; i++)
             {
-                model.Lods[i] = Level(data, ref at);
+                model.Lods[i] = Level(data, ref at, model.Name.StartsWith("Maple_"));
             }
 
             // A small thing may have fewer levels than the woods ask for: the last serves for the rest.
@@ -228,7 +236,7 @@ namespace GuWorld.Core.Gen.Flora
             return model;
         }
 
-        static TreeLod Level(byte[] data, ref int at)
+        static TreeLod Level(byte[] data, ref int at, bool autumn)
         {
             var level = new TreeLod();
             var parts = data[at++];
@@ -258,6 +266,12 @@ namespace GuWorld.Core.Gen.Flora
                 if (part.Material == "leaf:qm_far")
                 {
                     Trim(mesh);
+
+                    // All far crowns are on one picture; which of them the autumn turns is told by their corners (TreeLeaf.shader, _TurnBy).
+                    for (var i = 3; i < mesh.Colours.Count; i += 4)
+                    {
+                        mesh.Colours[i] = autumn ? 1 : 0;
+                    }
                 }
 
                 level.Parts.Add(part);
