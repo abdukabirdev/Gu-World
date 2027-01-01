@@ -262,14 +262,31 @@ namespace GuWorld
         {
             var hour = line.Number("hour", 9.5f);
             var sky = (Sky)Enum.Parse(typeof(Sky), line.Text("sky", "Clear"));
+            // The day of the year, or a season's middle; told nothing, it is the summer's day the map opens on.
+            var season = line.Text("season", "");
+            var day = (int)line.Number("day", season == "" ? Core.Living.Climate.Opens - 1 : (int)(Core.Living.Season)Enum.Parse(typeof(Core.Living.Season), season) * Core.Living.Climate.Quarter + 5);
+            // Snow that has begun to fall lies already; so does what is asked for by hours of its falling.
+            var hours = line.Number("snow", sky == Sky.Snow ? 14 : 0);
             Atmosphere.Hour = hour;
 
-            if (Atmosphere.Forced != sky)
+            if (stands == (day, hour, sky, hours))
             {
-                Atmosphere.Forced = sky;
-                Atmosphere.Settle();
+                return;
             }
+
+            stands = (day, hour, sky, hours);
+            Atmosphere.Forced = sky;
+            Seasons.To(day + 1);
+
+            if (hours > 0)
+            {
+                Seasons.Lie(hours);
+            }
+
+            Atmosphere.Settle();
         }
+
+        static (int day, float hour, Sky sky, float snow) stands = (-1, 0, Sky.Clear, 0);
 
         static IEnumerator Ready(string name, float least)
         {

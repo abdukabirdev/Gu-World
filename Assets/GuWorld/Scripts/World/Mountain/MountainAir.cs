@@ -1,5 +1,5 @@
 using GuWorld.Core;
-using GuWorld.Core.Gen;
+using GuWorld.Core.Living;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -22,8 +22,8 @@ namespace GuWorld.World
             public float Cover, Dark, Sun, Reach;
             /// <summary>The shadows of single clouds on the ground: how deep, how much of the ground they fill.</summary>
             public float Shade, Fill;
-            /// <summary>Wet ground, snow everywhere, snow on the heights only.</summary>
-            public float Wet, Snow, High;
+            /// <summary>Wet ground; snow in the air.</summary>
+            public float Wet, Snow;
         }
 
         static Weathered Of(Sky sky)
@@ -31,10 +31,10 @@ namespace GuWorld.World
             switch (sky)
             {
                 case Sky.Cloudy: return new Weathered { Cover = 0.74f, Dark = 0.25f, Sun = 0.62f, Reach = 9000, Shade = 0.45f, Fill = 0.62f };
-                case Sky.Rain: return new Weathered { Cover = 1, Dark = 0.62f, Sun = 0.16f, Reach = 2300, Wet = 1, High = 0.7f };
-                case Sky.Storm: return new Weathered { Cover = 1, Dark = 1, Sun = 0.09f, Reach = 1800, Wet = 1, High = 0.8f };
+                case Sky.Rain: return new Weathered { Cover = 1, Dark = 0.62f, Sun = 0.16f, Reach = 2300, Wet = 1 };
+                case Sky.Storm: return new Weathered { Cover = 1, Dark = 1, Sun = 0.09f, Reach = 1800, Wet = 1 };
                 case Sky.Fog: return new Weathered { Cover = 0.85f, Dark = 0.05f, Sun = 0.34f, Reach = 210, Wet = 0.3f };
-                case Sky.Snow: return new Weathered { Cover = 1, Dark = 0.1f, Sun = 0.17f, Reach = 1500, Snow = 1, High = 1 };
+                case Sky.Snow: return new Weathered { Cover = 1, Dark = 0.1f, Sun = 0.17f, Reach = 1500, Snow = 1 };
                 default: return new Weathered { Cover = 0.34f, Dark = 0, Sun = 1, Reach = 13000, Shade = 0.42f, Fill = 0.34f };
             }
         }
@@ -70,9 +70,12 @@ namespace GuWorld.World
         Weathered now = Of(Sky.Clear);
         Vector2 drift;
 
-        /// <summary>How wet the ground is and how much snow lies about the walker, 0–1.</summary>
+        /// <summary>How wet the ground is about the walker, and how white it is with snow, 0–1.</summary>
         public float Wet => now.Wet;
-        public float Snow => now.Snow;
+        public float Snow => lies;
+
+        /// <summary>The share of the ground at the eye's height that is under the snow.</summary>
+        float lies;
 
         public MountainAir()
         {
@@ -81,7 +84,13 @@ namespace GuWorld.World
         }
 
         /// <summary>The weather is all here at once (when the map opens, and for pictures).</summary>
-        public void Settle(Sky sky) => now = Of(sky);
+        public void Settle(Sky sky)
+        {
+            now = Of(sky);
+            lies = Lies();
+        }
+
+        static float Lies() => Mathf.Clamp01(Seasons.Deep(Game.Focus) / 0.08f);
 
         /// <summary>From the sun to the ground, by the share of its way over the sky (0 rises in the east, 1 goes down in the west, by the south).</summary>
         static Vector3 Way(float share)
@@ -121,10 +130,10 @@ namespace GuWorld.World
             now.Reach = Mathf.Exp(Toward(Mathf.Log(now.Reach), Mathf.Log(want.Reach), 7, dt));
             now.Shade = Toward(now.Shade, want.Shade, 6, dt);
             now.Fill = Toward(now.Fill, want.Fill, 8, dt);
-            // It gets wet in half a minute and dries in two; snow comes in one and stays for some.
-            now.Wet = Toward(now.Wet, want.Wet, want.Wet > now.Wet ? 14 : 55, dt);
-            now.Snow = Toward(now.Snow, want.Snow, want.Snow > now.Snow ? 26 : sky == Sky.Rain ? 30 : 110, dt);
-            now.High = Toward(now.High, want.High, want.High > now.High ? 24 : 200, dt);
+            // It gets wet in half a minute; in the heat it dries in two, in the cold in four.
+            now.Wet = Toward(now.Wet, want.Wet, want.Wet > now.Wet ? 14 : 150 / Climate.DriesPuddles(Seasons.Warmth(Game.Focus.y)), dt);
+            now.Snow = Toward(now.Snow, want.Snow, want.Snow > now.Snow ? 16 : 20, dt);
+            lies = Toward(lies, Lies(), 1, dt);
 
             var share = ShareAt(hour);
             var sun = Way(share);
@@ -190,7 +199,7 @@ namespace GuWorld.World
             hue.Top = Color.Lerp(hue.Top, new Color(0.61f, 0.66f, 0.71f) * noon, pale);
 
             // Snow throws the light back up.
-            hue.Under = Color.Lerp(hue.Under, hue.Beside * 0.9f, now.Snow * 0.7f);
+            hue.Under = Color.Lerp(hue.Under, hue.Beside * 0.9f, lies * 0.7f);
             var glare = new Color(0.55f, 0.6f, 0.75f) * flash;
             RenderSettings.ambientSkyColor = hue.Above + glare * 0.5f;
             RenderSettings.ambientEquatorColor = hue.Beside + glare * 0.4f;
@@ -209,7 +218,7 @@ namespace GuWorld.World
             Shader.SetGlobalVector(MoonId, moon);
             Shader.SetGlobalVector(TintId, SunAt(Mathf.Max(high, 1)).colour.linear);
             Shader.SetGlobalVector(CloudsId, new Vector4(now.Cover, now.Dark, flash, 0));
-            Shader.SetGlobalVector(CoverId, new Vector4(Mathf.Lerp(Massif.SnowLine, -400, now.Snow), Mathf.Max(now.High, now.Snow), now.Wet, now.Shade * Mathf.Clamp01(high / 8)));
+            Shader.SetGlobalVector(CoverId, new Vector4(1, Seasons.Snowy ? 1 : 0, now.Wet, now.Shade * Mathf.Clamp01(high / 8)));
             Shader.SetGlobalVector(DriftId, new Vector4(drift.x, drift.y, 1f / 5200, now.Fill));
             // The water mirrors it.
             Shader.SetGlobalColor(WaterTopId, hue.Top);

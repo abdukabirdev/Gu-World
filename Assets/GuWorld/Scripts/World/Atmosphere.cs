@@ -1,5 +1,6 @@
 using GuWorld.Actors;
 using GuWorld.Core;
+using GuWorld.Core.Living;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -19,6 +20,8 @@ namespace GuWorld.World
         public const float MeditationPace = 6;
         /// <summary>The sky over the hero now (from the day, the hour and the hero's height: the same on every machine).</summary>
         public static Sky Sky { get; private set; } = Sky.Clear;
+        /// <summary>The sky over all of the bare mountain: where it is cold enough, its rain is the snow of <see cref="Sky"/>.</summary>
+        public static Sky Whole { get; private set; } = Sky.Clear;
         /// <summary>How much of the weather is in the picture, 0 clear – 1 full (it eases from one sky to the next).</summary>
         public static float Gloom { get; private set; }
         static float flash;
@@ -38,6 +41,8 @@ namespace GuWorld.World
         {
             if (instance != null)
             {
+                instance.Seen();
+                Seasons.Settle();
                 instance.Seen();
                 Gloom = GloomOf(Sky);
                 Air?.Settle(Sky);
@@ -209,12 +214,17 @@ namespace GuWorld.World
 
         static float GloomOf(Sky sky) => sky == Sky.Storm ? 1f : sky == Sky.Rain || sky == Sky.Snow ? 0.7f : sky == Sky.Fog ? 0.6f : sky == Sky.Cloudy ? 0.35f : 0f;
 
-        /// <summary>What sky it is over the bare mountain.</summary>
-        void Seen() => Sky = Forced ?? Weather.At(Game.Session != null ? Game.Session.State.Day : 1, Hour, Game.Focus.y);
+        /// <summary>What sky it is over the bare mountain, and what it is where one stands: the warmth there tells rain from snow.</summary>
+        void Seen()
+        {
+            Whole = Forced ?? Climate.SkyAt(Seasons.Day, Hour);
+            Sky = Forced == Sky.Snow ? Sky.Snow : Climate.SeenAt(Whole, Seasons.Warmth(Game.Focus.y));
+        }
 
         void ApplyMountain()
         {
             Seen();
+            Seasons.Live(Whole, Game.Playing && !Game.Frozen ? Time.deltaTime : 0);
             Gloom = Mathf.MoveTowards(Gloom, GloomOf(Sky), Time.unscaledDeltaTime * 0.07f);
             flash = Mathf.MoveTowards(flash, 0, Time.unscaledDeltaTime * 3.5f);
             var horizon = Air.Apply(sun, Hour, Sky, Game.Playing && !Game.Frozen ? Time.deltaTime : 0, Prefs.NoFlashes ? flash * 0.15f : flash);

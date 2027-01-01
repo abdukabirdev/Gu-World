@@ -14,6 +14,7 @@ Shader "GuWorld/VertexLit"
         _Ambient("Ambient share", Range(0, 2)) = 0.9
         _Sway("Sway in the wind (by height)", Range(0, 0.2)) = 0
         [Toggle] _Seen("Vertex colours as the eye sees them (from Blender)", Float) = 0
+        _Blooms("Petals: from which day of the year to which they are out (x, y); the fruits after them (z, w); nought: always", Vector) = (0, 0, 0, 0)
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
     }
 
@@ -33,6 +34,7 @@ Shader "GuWorld/VertexLit"
             half _Ambient;
             half _Sway;
             half _Seen;
+            float4 _Blooms;
         CBUFFER_END
 
         #include "Living.hlsl"
@@ -97,9 +99,17 @@ Shader "GuWorld/VertexLit"
                 // The fog's share; the sun that comes past the clouds and the mountain.
                 half2 fog : TEXCOORD3;
                 half4 colour : COLOR;
+                // Where it is on its bush; how many of the petals (or fruits) are out.
+                float4 own : TEXCOORD4;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
+
+            // A share of them between two days, a day to come and a day to go.
+            half Out(float2 days, float d)
+            {
+                return days.y > days.x ? saturate((d - days.x + 0.5) * 0.8) * saturate((days.y + 0.5 - d) * 0.8) : 0;
+            }
 
             Varyings Vertex(Attributes input)
             {
@@ -116,6 +126,19 @@ Shader "GuWorld/VertexLit"
                 output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 output.fog = half2(GuFar(positionWS, output.positionCS.z), GuSunAt(positionWS));
                 output.colour = half4(lerp(input.colour.rgb, input.colour.rgb * (input.colour.rgb * (input.colour.rgb * 0.305306011 + 0.682171111) + 0.012522878), _Seen), input.colour.a);
+                output.own = float4(input.positionOS.xyz, 1);
+
+                [branch] if (_Blooms.y + _Blooms.w > 0.01 && _GuYear.w > 0.5)
+                {
+                    // Spring climbs the slopes, autumn comes down them, a day for every 300 m.
+                    float high = (TransformObjectToWorld(float3(0, 0, 0)).y - 770) / 300;
+                    half petals = Out(_Blooms.xy, _GuYear.x - high), fruits = Out(_Blooms.zw, _GuYear.x + high);
+                    output.own.w = max(petals, fruits);
+                    // Where the rose had its petals there are hips.
+                    output.colour.rgb = _Blooms.y > 0.01 && fruits > petals ? half3(0.42, 0.028, 0.012) * (0.55 + dot(output.colour.rgb, half3(0.3, 0.5, 0.2))) : output.colour.rgb;
+                    // None of them: nothing is drawn.
+                    output.positionCS = output.own.w < 0.01 ? float4(2, 2, 2, 1) : output.positionCS;
+                }
 
                 return output;
             }
@@ -127,6 +150,12 @@ Shader "GuWorld/VertexLit"
 
                 half4 texel = SampleAlbedoAlpha(input.uv, TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap)) * _BaseColor;
                 Alpha(texel.a, half4(1, 1, 1, 1), _Cutoff);
+
+                [branch] if (input.own.w < 0.99)
+                {
+                    clip(input.own.w - GuHash(floor(input.own.xyz * 11) + 0.37));
+                }
+
                 half3 albedo = texel.rgb * input.colour.rgb;
                 half3 normal = normalize(input.normalWS) * IS_FRONT_VFACE(face, 1, -1);
                 albedo = GuCovered(albedo, input.positionWS, normal.y, 0.25);

@@ -93,6 +93,9 @@ namespace GuWorld.Core.Living
         /// <param name="ground">The ground's height as it is now.</param>
         /// <param name="stream">The height of a river's water within reach of a place, or null.</param>
         /// <param name="of">What lies on top at a place now: it drinks the water, and muddies it.</param>
+        /// <summary>How muddy a river is of itself at a place, 0–1 (none: every river is clear).</summary>
+        public Func<float, float, float> Carries;
+
         public Flow(float origin, Func<float, float, float> land, Func<float, float, float> ground, Func<float, float, float, float?> stream, Func<float, float, Matter> of)
         {
             (this.origin, this.land, this.ground, this.stream, this.of) = (origin, land, ground, stream, of);
@@ -501,6 +504,7 @@ namespace GuWorld.Core.Living
                     if (level != null && was < level.Value)
                     {
                         sheet.River[k] = level.Value;
+                        sheet.Mud[k] = Carries?.Invoke(x, z) ?? 0;
                         sheet.Deep[k] = Math.Max(0, level.Value - now);
                         sheet.Shore = true;
                     }
@@ -520,6 +524,19 @@ namespace GuWorld.Core.Living
 
             sheet.Version++;
             sheet.Laid++;
+        }
+
+        /// <summary>The rivers stand at another height than when these squares were read (the seasons): they are read over, and the water finds its level anew.</summary>
+        public void Relevel()
+        {
+            foreach (var sheet in sheets.Values)
+            {
+                if (sheet.Shore || sheet.Banks || sheet.Seeping)
+                {
+                    Read(sheet, 0, Nodes - 1, 0, Nodes - 1, false);
+                    Wake(sheet);
+                }
+            }
         }
 
         void Wake(Sheet sheet)
@@ -1000,9 +1017,9 @@ namespace GuWorld.Core.Living
                 {
                     var k = b * Nodes + a;
 
+                    // A river keeps what it carries.
                     if (s.Deep[k] <= 0 || s.Shore && !float.IsNaN(s.River[k]))
                     {
-                        s.Mud[k] = s.Deep[k] <= 0 ? s.Mud[k] : 0;
                         continue;
                     }
 

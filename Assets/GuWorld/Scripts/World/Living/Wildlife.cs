@@ -174,7 +174,7 @@ namespace GuWorld.World
                     continue;
                 }
 
-                var up = swarm.Kind == Beast.Bird ? 1 : Beasts.Awake(swarm.Kind, Atmosphere.Hour, Atmosphere.Sky);
+                var up = (swarm.Kind == Beast.Bird ? 1 : Beasts.Awake(swarm.Kind, Atmosphere.Hour, Atmosphere.Sky)) * Stirs(swarm.Kind);
 
                 if (up <= 0.001f)
                 {
@@ -191,6 +191,9 @@ namespace GuWorld.World
                 }
             }
         }
+
+        /// <summary>The share of a kind that the time of the year and the warmth leave awake (all of it in the old world).</summary>
+        static float Stirs(Beast kind) => Massif.On ? Climate.Stirs(kind, Seasons.D, Seasons.Warmth(Game.Focus.y)) : 1;
 
         void Gather(Vector3 at)
         {
@@ -280,7 +283,7 @@ namespace GuWorld.World
         public bool Where(Beast kind, Vector3 near, int n, out Vector3 at, out Vector3 ahead)
         {
             at = ahead = Vector3.zero;
-            var up = kind == Beast.Bird ? 1 : Beasts.Awake(kind, Atmosphere.Hour, Atmosphere.Sky);
+            var up = (kind == Beast.Bird ? 1 : Beasts.Awake(kind, Atmosphere.Hour, Atmosphere.Sky)) * Stirs(kind);
             var all = new List<(float off, Matrix4x4 place, float number)>();
 
             foreach (var swarm in swarms.Values)

@@ -191,7 +191,9 @@ namespace GuWorld.World
 
             var p = new Core.Gen.Vec2(at.x, at.z);
 
-            if (Plan.Waters.Wet(p, out var level) && level > at.y - 0.2f)
+            var stands = Core.Gen.Massif.On ? LivingField.Stands(at.x, at.z) : Plan.Waters.Wet(p, out var level) ? level : float.NaN;
+
+            if (stands > at.y - (Core.Gen.Massif.On ? 0.03f : 0.2f))
             {
                 return "step_water";
             }

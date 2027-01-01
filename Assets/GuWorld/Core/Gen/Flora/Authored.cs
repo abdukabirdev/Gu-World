@@ -180,7 +180,7 @@ namespace GuWorld.Core.Gen.Flora
 
             for (var i = 0; i < levels; i++)
             {
-                model.Lods[i] = Level(data, ref at, model.Name.StartsWith("Maple_"));
+                model.Lods[i] = Level(data, ref at, Living.Climate.LeafyOf(model.Name));
             }
 
             // A small thing may have fewer levels than the woods ask for: the last serves for the rest.
@@ -253,7 +253,7 @@ namespace GuWorld.Core.Gen.Flora
             return model;
         }
 
-        static TreeLod Level(byte[] data, ref int at, bool autumn)
+        static TreeLod Level(byte[] data, ref int at, int leafy)
         {
             var level = new TreeLod();
             var parts = data[at++];
@@ -284,10 +284,10 @@ namespace GuWorld.Core.Gen.Flora
                 {
                     Trim(mesh);
 
-                    // All far crowns are on one picture; which of them the autumn turns is told by their corners (TreeLeaf.shader, _TurnBy).
+                    // All far crowns are on one picture; how each of them goes through the year is told by its corners (TreeLeaf.shader, FarTold).
                     for (var i = 3; i < mesh.Colours.Count; i += 4)
                     {
-                        mesh.Colours[i] = autumn ? 1 : 0;
+                        mesh.Colours[i] = (leafy + 1) / 16f;
                     }
                 }
 

@@ -180,7 +180,7 @@ namespace GuWorld.Core.Living
                 number++;
 
                 // Nothing is seen in the yellow water of the river at the foot.
-                if (river.Def.Id == "Foot")
+                if (river.Def.Id == Massif.Great)
                 {
                     continue;
                 }

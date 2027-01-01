@@ -261,7 +261,7 @@ namespace GuWorld.World
                 case Matter.Litter:
                 case Matter.Soil: return Tint(0x3F3D3A, 0.10f);
                 case Matter.Clay:
-                case Matter.Rubble: return Tint(0xA07450, 0.08f);
+                case Matter.Rubble: return Tint(0x8A6E54, 0.08f);
                 case Matter.Sand: return Tint(0x8C7F66, 0.16f);
                 case Matter.Silt: return Tint(0x5A5648, 0.10f);
                 case Matter.Peat: return Tint(0x2B1A10, 0.25f);
@@ -281,6 +281,8 @@ namespace GuWorld.World
         // So many nodes beyond a square's own its water is mixed with, and the square with that rim.
         const int Rim = 4, Broad = Side + 2 * Rim;
         static readonly Vector4[] murks = System.Array.ConvertAll((Matter[])System.Enum.GetValues(typeof(Matter)), Murk);
+        /// <summary>The great river's own colour: yellow loess.</summary>
+        static readonly Vector4 loess = Tint(0x7C683F, 0.5f);
         /// <summary>Of each node its colour by how much it counts; how muddy it is by how deep, how deep, how much it counts.</summary>
         Vector4[] stain = new Vector4[Broad * Broad], load = new Vector4[Broad * Broad], other = new Vector4[Broad * Broad];
 
@@ -345,7 +347,7 @@ namespace GuWorld.World
 
                             var counts = depth * (from.Mud[k] + 0.02f);
                             some |= from.Mud[k] > 0.01f;
-                            stain[v] = murks[(int)from.Of[k]] * counts;
+                            stain[v] = (from.Mud[k] > 0.5f && !float.IsNaN(from.River[k]) ? loess : murks[(int)from.Of[k]]) * counts;
                             load[v] = new Vector4(from.Mud[k] * depth, depth, counts, 0);
                         }
                     }

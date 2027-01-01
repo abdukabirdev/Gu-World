@@ -115,7 +115,7 @@ namespace GuWorld.World
 
                     for (var p = 0; p < parts.Count; p++)
                     {
-                        shape.Materials[at][p] = Forest.MaterialFor(Trees.WildPlum, parts[p]);
+                        shape.Materials[at][p] = Forest.MaterialFor(Trees.WildPlum, Forest.Petals(parts[p], shape.Name));
                     }
                 }
 

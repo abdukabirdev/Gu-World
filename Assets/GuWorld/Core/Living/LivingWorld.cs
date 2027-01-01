@@ -133,6 +133,8 @@ namespace GuWorld.Core.Living
         public float Reach = float.MaxValue;
         /// <summary>The air's degrees at a height now.</summary>
         public Func<float, float> Warmth = height => 20;
+        /// <summary>What the time of the year and the dry or wet days make of fire where one is: how strong it is thrown, how long it burns, how fast it climbs wood (1: a dry day of spring).</summary>
+        public float FireStrong = 1, FireLasts = 1, FireClimbs = 1;
         /// <summary>The trees that burn now.</summary>
         public readonly List<long> Alight = new List<long>();
         /// <summary>The bushes that burn now.</summary>
@@ -157,7 +159,8 @@ namespace GuWorld.Core.Living
             this.place = place;
             Soil = new Soil(-landHalf, place.Bed) { Broken = (x, z) => Rocks.Over(x, z, Soil.Side).Count > 0 };
             Ice = new Ice(-landHalf);
-            Flow = new Flow(-landHalf, place.Land, Ground, place.Stream, (x, z) => Soil.MatterAt(x, z));
+            // The great river (the one a frost takes six tenths on) is yellow with loess, and what comes out of it is so too.
+            Flow = new Flow(-landHalf, place.Land, Ground, place.Stream, (x, z) => Soil.MatterAt(x, z)) { Carries = (x, z) => Math.Abs(place.Current(x, z).chill - 0.6f) < 0.01f ? 1 : 0 };
             Fire = new Fire(Growth);
             Fire.BurntOut += cell =>
             {
@@ -280,6 +283,11 @@ namespace GuWorld.Core.Living
             if (force.Power <= 0 || depth >= DeepestChain)
             {
                 return 0;
+            }
+
+            if (force.Kind == ImpactKind.Fire && depth == 0)
+            {
+                force.Power *= FireStrong;
             }
 
             depth++;
@@ -492,7 +500,7 @@ namespace GuWorld.Core.Living
                 var (x, z) = bush.Form == BushForm.Uprooted ? (bush.Lies.X, bush.Lies.Z) : PlaceOf(bush.Key);
                 var foot = new V3(x, Ground(x, z), z);
 
-                if (Shrubs.Burn(bush, dt, rain))
+                if (Shrubs.Burn(bush, dt, rain, FireLasts))
                 {
                     BushesAlight.RemoveAt(i);
                     bush.Day = day;
@@ -519,7 +527,7 @@ namespace GuWorld.Core.Living
                 var (x, z) = PlaceOf(tree.Key);
                 var foot = new V3(x, Ground(x, z), z);
 
-                if (Timber.Burn(tree, dt, rain, tree.Height, (float)Math.Sqrt(windX * windX + windZ * windZ)))
+                if (Timber.Burn(tree, dt, rain, tree.Height, (float)Math.Sqrt(windX * windX + windZ * windZ), FireClimbs, FireLasts))
                 {
                     var wind = new V3(windX, 0, windZ);
                     tree.Fell = wind.Length > 0.3f ? wind.Normalized : new V3((tree.Key & 1) == 0 ? 1 : -1, 0, 0);
@@ -725,9 +733,10 @@ namespace GuWorld.Core.Living
                     }
                 }
 
-                if (bare >= 4)
+                // A round one touches the ground with its middle only: it is let go as soon as that is gone, and lies down where it finds a hold.
+                if (bare >= 2)
                 {
-                    to = to.Length > 0.02f ? to.Normalized * 0.8f : new V3(0, -0.3f, 0);
+                    to = to.Length > 0.02f ? to.Normalized * (bare >= 4 ? 0.8f : 0.35f) : new V3(0, -0.3f, 0);
                     Say(Happening.What.StoneMoved, near.At, to, near.Size, 0.5f, new Impact(ImpactKind.Weight, 1, at, to, radius), near.Key);
                 }
             }
@@ -1046,9 +1055,9 @@ namespace GuWorld.Core.Living
             var land = place.Land(force.At.X, force.At.Z);
             var floor = land + Soil.Height(force.At.X, force.At.Z);
             var high = force.At.Y - floor;
-            var stream = place.Stream(force.At.X, force.At.Z, 0);
-            // The gravel beside a river lies within its bed too, and is dry.
-            var river = stream != null && floor < stream.Value + 0.03f;
+            var stream = place.Stream(force.At.X, force.At.Z, Banks);
+            // The gravel beside a river lies within its bed too, and is dry; beyond the bed it is water wherever the land is lower than its face.
+            var river = stream != null && (land < stream.Value - 0.02f || floor < stream.Value + 0.03f && place.Stream(force.At.X, force.At.Z, 0) != null);
             var pool = river ? stream : Flow.FaceAt(force.At.X, force.At.Z, 0.05f);
 
             // It has to come near the ground to touch it, or near the water's face, however deep the bed is under that.
@@ -1350,14 +1359,22 @@ namespace GuWorld.Core.Living
         /// <summary>1.4 cm for each unit of its strength on standing water; a current takes some of it away.</summary>
         float Skin(Impact force, V3 at) => 0.014f * force.Power * (Flow.DeepAt(at.X, at.Z) > 0.03f ? 1 : place.Current(at.X, at.Z).chill);
 
+        /// <summary>How far over its bed's edge a stream's face is drawn (Shapes.River, and a pool's in MountainScene): wherever the land there is lower than it, it is seen under water.</summary>
+        const float Banks = 2.4f;
+
         /// <summary>The height of the water's face at a place: a stream's, or a puddle's; null where there is none (a hand's breadth into the bank there still is).</summary>
         public float? Water(float x, float z)
         {
-            var stream = place.Stream(x, z, 0.35f);
+            var stream = place.Stream(x, z, Banks);
 
-            if (stream != null && place.Land(x, z) < stream.Value + 0.15f)
+            if (stream != null)
             {
-                return stream;
+                var land = place.Land(x, z);
+
+                if (land < stream.Value - 0.02f || land < stream.Value + 0.15f && place.Stream(x, z, 0.35f) != null)
+                {
+                    return stream;
+                }
             }
 
             return Flow.FaceNear(x, z, 0.03f);

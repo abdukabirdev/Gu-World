@@ -23,9 +23,6 @@ namespace GuWorld.Core.Gen
         public const float Half = 8000;
         public const float Cell = 8;
         const int N = 2001;
-        /// <summary>Above it the rain falls as snow, metres (the old low mountain's line is at 420).</summary>
-        public const float SnowLine = 1650;
-
         static ushort[] heights;
         static byte[] bare, soft;
         static float low, step;
@@ -275,6 +272,9 @@ namespace GuWorld.Core.Gen
             public string Name;
             public float[] X, Z, Width;
         }
+
+        /// <summary>The great muddy river at the mountain's foot, by its name in the file.</summary>
+        public const string Great = "Foot";
 
         static readonly Dictionary<string, string> names = new Dictionary<string, string>
         {

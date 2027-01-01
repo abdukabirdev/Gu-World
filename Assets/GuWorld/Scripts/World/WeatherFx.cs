@@ -1,5 +1,6 @@
 using GuWorld.Actors;
 using GuWorld.Core;
+using GuWorld.Core.Living;
 using GuWorld.Fx;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -200,7 +201,10 @@ namespace GuWorld.World
             rain.transform.position = at + Vector3.up * 16 + camera.transform.forward * 8;
             snow.transform.position = at + Vector3.up * 12 + camera.transform.forward * 6;
             mist.transform.position = new Vector3(at.x, Mathf.Max(Game.Ground(at).y + 2, at.y - 12), at.z);
-            Rate(rain, sky == Sky.Rain || sky == Sky.Storm ? (sky == Sky.Storm ? 1400 : WorldMode.Empty ? 1300 : 800) * strength * scale : 0);
+            // On the bare mountain the warmth tells what comes down: rain, snow, or both at once.
+            var snowy = !WorldMode.Empty ? sky == Sky.Snow ? 1 : 0 : Atmosphere.Forced == Sky.Snow ? 1 : Climate.Snowy(Seasons.Warmth(at.y));
+            var pours = sky == Sky.Rain || sky == Sky.Storm || WorldMode.Empty && sky == Sky.Snow;
+            Rate(rain, pours ? (sky == Sky.Storm ? 1400 : WorldMode.Empty ? 1300 : 800) * strength * scale * (1 - snowy) : 0);
 
             if (splash != null)
             {
@@ -216,13 +220,13 @@ namespace GuWorld.World
                 carried.y = new ParticleSystem.MinMaxCurve(0);
                 carried.z = new ParticleSystem.MinMaxCurve(wind.y * 0.45f);
 
-                if (sky == Sky.Rain || sky == Sky.Storm)
+                if (pours && snowy < 1)
                 {
-                    Splash(at, (sky == Sky.Storm ? 260 : 170) * strength * scale);
+                    Splash(at, (sky == Sky.Storm ? 260 : 170) * strength * scale * (1 - snowy));
                 }
             }
 
-            Rate(snow, sky == Sky.Snow ? (WorldMode.Empty ? 900 : 420) * strength * scale : 0);
+            Rate(snow, WorldMode.Empty ? pours ? (Atmosphere.Whole == Sky.Storm ? 1500 : 900) * strength * scale * snowy : 0 : sky == Sky.Snow ? 420 * strength * scale : 0);
             Rate(mist, sky == Sky.Fog || sky == Sky.Rain ? 6 * strength : 0);
 
             if (hero != null && hero.Alive && !Game.Frozen && !Game.Busy && Weather.LightningWeather(sky, hero.transform.position.y))

@@ -351,7 +351,16 @@ Shader "GuWorld/Soil"
                     // Rime on what is frozen hard.
                     [branch] if (state.z > 0.42)
                     {
-                        albedo = lerp(albedo, half3(0.60, 0.69, 0.78), bare * saturate(state.z * 1.3 - 0.55) * smoothstep(0.50, 0.72, GuNoise(at * 23) * 0.6 + earth.high * 0.4) * saturate(normal.y));
+                        // Needles and crumbs of it, in patches as wide as a hand; from six metres on they are smaller than a dot.
+                        half grown = GuNoise(at * 2.3 + 9) * 0.55 + GuNoise(at * 7.1) * 0.45, crumbs = 0.375;
+                        half near = saturate((7 - distance(at, _WorldSpaceCameraPos)) / 2);
+
+                        [branch] if (near > 0)
+                        {
+                            crumbs = lerp(crumbs, GuNoise(at * 61) * 0.40 + GuNoise(at * 143) * 0.35, near);
+                        }
+
+                        albedo = lerp(albedo, half3(0.60, 0.69, 0.78), bare * saturate(state.z * 1.3 - 0.55) * smoothstep(0.30, 0.75, crumbs + earth.high * 0.25 + (grown - 0.5) * 0.9) * 0.85 * saturate(normal.y));
                     }
                 }
 
@@ -372,7 +381,7 @@ Shader "GuWorld/Soil"
 
                 #if defined(GU_MOUNTAIN)
                 half snow = GuWeather(at, facing, bare, albedo, smooth);
-                normal = normalize(lerp(normal, facing, 0.85 * snow));
+                normal = GuDrifts(normalize(lerp(normal, facing, 0.85 * snow)), at, snow);
                 #endif
 
                 InputData inputData = (InputData)0;

@@ -248,11 +248,12 @@ namespace GuWorld.Core.Living
         /// A step of a tree's own fire: the leaves go first, the bark chars, a thin or dead stem burns through and
         /// comes down, a thick one goes out black and stands. True when it comes down in this step.
         /// </summary>
-        public static bool Burn(TreeWounds tree, float dt, float rain, float height, float wind = 0)
+        /// <param name="climbs">How fast the fire goes up in this warmth and dryness, 1 on a dry day of spring (<see cref="Climate.Climbs"/>); <paramref name="lasts"/>: how long it burns.</param>
+        public static bool Burn(TreeWounds tree, float dt, float rain, float height, float wind = 0, float climbs = 1, float lasts = 1)
         {
-            Climb(tree, dt, rain, wind);
-            tree.Alight -= dt * (1 + rain * 6);
-            tree.State.Burnt = Math.Min(1, tree.State.Burnt + dt / Math.Max(10, tree.Burns) * (1 - 0.7f * rain));
+            Climb(tree, dt * climbs, rain, wind);
+            tree.Alight -= dt * (1 + rain * 6) / lasts;
+            tree.State.Burnt = Math.Min(1, tree.State.Burnt + dt / (Math.Max(10, tree.Burns) * lasts) * (1 - 0.7f * rain));
             tree.State.Wet = Math.Max(0, tree.State.Wet - dt * 0.1f);
             tree.State.Frozen = Math.Max(0, tree.State.Frozen - dt * 0.1f);
             // Its leaves go as the fire comes to them: the crown flares and is bare in some seconds.

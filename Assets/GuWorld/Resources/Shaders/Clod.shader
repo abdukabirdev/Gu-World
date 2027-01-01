@@ -77,7 +77,7 @@ Shader "GuWorld/Clod"
                 output.normalOS = normalize(input.normalOS / size);
                 output.positionCS = TransformWorldToHClip(positionWS);
                 output.fog = half3(GuFar(positionWS, output.positionCS.z), GuSunAt(positionWS), input.colour.r);
-                output.land = _GuCover.x == 0 ? half3(0.122, 0.184, 0.045) : SAMPLE_TEXTURE2D_LOD(_GuLand, sampler_GuLand, UNITY_MATRIX_M._m03_m23 / (GU_HALF * 2) + 0.5, 1).rgb;
+                output.land = _GuCover.x == 0 ? half3(0.122, 0.184, 0.045) : (_GuYear.w > 0.5 ? _GuEarthHue.rgb : half3(1, 1, 1)) * SAMPLE_TEXTURE2D_LOD(_GuLand, sampler_GuLand, UNITY_MATRIX_M._m03_m23 / (GU_HALF * 2) + 0.5, 1).rgb;
 
                 return output;
             }

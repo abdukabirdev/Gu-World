@@ -94,8 +94,17 @@ Shader "GuWorld/MountainFar"
 
                 #ifdef GU_RING
                 normal = normalize(input.normalWS);
+                half3 hue = input.colour.rgb;
+
+                // The year goes over them as over the mountain's own slopes; nobody has counted their trees: woods and meadows by large patches.
+                [branch] if (_GuYear.w > 0.5)
+                {
+                    half woods = GuPatch(at.xz * 0.0031);
+                    hue = GuHueOfYear(hue, half3(0.46 - 0.34 * woods, 0.22 + 0.40 * woods, 0.02 + 0.07 * GuPatch(at.xz * 0.0013 + 2.7)) * (1 - GuStony(hue)), at.y);
+                }
+
                 // Those hills are wooded: duller than meadows, grained by their crowns.
-                albedo = lerp(dot(input.colour.rgb, half3(0.3, 0.59, 0.11)), input.colour.rgb, 0.72) * (0.80 + 0.36 * GuPatch(at.xz * 0.012)) * (0.66 + 0.62 * GuPatch(at.xz * 0.045));
+                albedo = lerp(dot(hue, half3(0.3, 0.59, 0.11)), hue, 0.72) * (0.80 + 0.36 * GuPatch(at.xz * 0.012)) * (0.66 + 0.62 * GuPatch(at.xz * 0.045));
                 #else
                 albedo = GuAfar(at, normal);
                 #endif

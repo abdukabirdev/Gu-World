@@ -7,6 +7,7 @@ Shader "GuWorld/Cascade"
         _Water("Water", Color) = (0.62, 0.74, 0.80, 1)
         _White("White water", Color) = (0.95, 0.98, 1, 1)
         _Height("Its height (m)", Float) = 140
+        _Much("How much of it comes down (1: in full summer)", Range(0, 2)) = 1
     }
 
     SubShader
@@ -33,6 +34,7 @@ Shader "GuWorld/Cascade"
                 half4 _Water;
                 half4 _White;
                 float _Height;
+                float _Much;
             CBUFFER_END
 
             struct Varyings
@@ -73,8 +75,8 @@ Shader "GuWorld/Cascade"
                 float fine = GuPatch(float2(across * 9.5 + own * 91, run * 3.4));
                 float n = broad * 0.45 + streak * 0.35 + fine * 0.20;
                 // Whole at the lip, torn at the foot and at the edges.
-                float torn = 0.12 + 0.30 * smoothstep(0.05, 0.9, t);
-                float edge = input.colour.a;
+                float torn = 0.12 + 0.30 * smoothstep(0.05, 0.9, t) + 0.26 * (1 - _Much);
+                float edge = input.colour.a + 0.30 * (1 - _Much);
                 float alpha = smoothstep(torn - 0.16, torn + 0.22, n + 0.22 * (1 - t)) * (1 - smoothstep(0.38, 1, edge + (0.5 - streak) * 0.5));
                 // It thins a little at its foot, in its own mist.
                 alpha *= smoothstep(0, 0.015, t) * (1 - 0.65 * smoothstep(0.93, 1, t));

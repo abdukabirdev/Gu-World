@@ -38,6 +38,21 @@ half3 GuMirrored(half3 sky, float3 way, float3 at, half3 sunny, float fine)
     return sky;
 }
 
+// Foam, a metre and six tenths of it (Resources/Ground/foam): where it holds longest (R), its blots (G), its grain (B).
+TEXTURE2D(_GuFoamMap); SAMPLER(sampler_GuFoamMap);
+
+// How much white lies at a place whose water is stirred so much (0-1): lace full of holes, four fifths of it white at the blow, a fifth a moment later,
+// then nothing. Laid twice, in two sizes and turned, so that it is never seen to come again. `light`: how bright it is there.
+half GuFoam(float2 p, half stirred, out half light)
+{
+    half3 a = SAMPLE_TEXTURE2D(_GuFoamMap, sampler_GuFoamMap, p / 1.6).rgb;
+    half3 b = SAMPLE_TEXTURE2D(_GuFoamMap, sampler_GuFoamMap, float2(0.7986 * p.x - 0.6018 * p.y, 0.6018 * p.x + 0.7986 * p.y) / 4.3).rgb;
+    half keep = a.r * 0.46 + b.g * 0.30 + GuPatch(p * 0.9 + 3.1) * 0.24, k = 1 - 0.72 * stirred;
+    light = a.b;
+
+    return max(smoothstep(0, 0.16, keep - k), 0.35 * smoothstep(0, 0.40, keep + 0.18 * (1 - a.r) - k)) * saturate(stirred * 4);
+}
+
 // How much of the duckweed is left at a place, 0-1: the gaps close slowly, from their torn edges.
 half GuWeedLeft(float2 p)
 {

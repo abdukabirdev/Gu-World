@@ -121,15 +121,18 @@ Shader "GuWorld/Fire"
                 float v = uv.y;
                 float2 a = SAMPLE_TEXTURE2D(_Torn, sampler_Torn, float2(x * 0.30 + own * 7.3, v * 0.30 - _Time.y * 0.75 + own * 3.1)).rg;
                 float2 b = SAMPLE_TEXTURE2D(_Torn, sampler_Torn, float2(x * 0.72 + own * 1.7, v * 0.80 - _Time.y * 1.55 + own * 5.9)).rg;
-                // How high it licks here; its foot is among the stems, now higher, now lower.
+                // How high it licks here. Its foot is no line: it is rooted nearer in the middle than at its ends, and lick by lick now nearer, now farther; straight
+                // below, every flame seen from above was a pale tile of two metres.
+                float aside = uv.x * 2 - 1;
                 float sway = ((a.r - 0.5) * 0.9 + (b.g - 0.5) * 0.35) * v;
                 float tip = 0.22 + 0.78 * smoothstep(0.28, 0.74, SAMPLE_TEXTURE2D_LOD(_Torn, sampler_Torn, float2((x + sway) * 0.46 + own * 4.1, own * 2.3 - _Time.y * 0.32), 0).g);
-                float foot = 0.16 * SAMPLE_TEXTURE2D_LOD(_Torn, sampler_Torn, float2(x * 0.63 + own * 9.7, own * 5.1), 0).r;
-                float ends = smoothstep(0, 0.35, 1 - abs(uv.x * 2 - 1));
+                float foot = 0.22 * aside * aside + 0.30 * SAMPLE_TEXTURE2D_LOD(_Torn, sampler_Torn, float2(x * 0.63 + own * 9.7, own * 5.1), 0).r;
+                float ends = smoothstep(0, 0.35, 1 - abs(aside));
                 float torn = a.g * 0.55 + b.r * 0.45;
                 float body = (1 - v / max(0.05, tip * (0.35 + 0.65 * ends))) * 0.95 + (torn - 0.52) * (0.7 + 1.5 * v) - smoothstep(0.35, 1, age) * (0.25 + 0.9 * v);
-                half rim = smoothstep(foot, foot + 0.20, v) * smoothstep(0, 0.15, 1 - v) * ends;
-                half heat = saturate(body * 1.05 + 0.06 - v * 0.25);
+                half stands = smoothstep(foot, foot + 0.24, v);
+                half rim = stands * smoothstep(0, 0.15, 1 - v) * ends;
+                half heat = saturate(body * 1.05 + 0.06 - v * 0.25 - 0.26 * (1 - stands));
                 half cover = smoothstep(0, 0.5, body) * rim * strong;
 
                 return half4(Hue(heat) * (cover * _Bright), cover * lerp(0.30, 0.90, heat));

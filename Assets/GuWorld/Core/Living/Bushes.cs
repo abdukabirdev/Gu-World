@@ -377,10 +377,10 @@ namespace GuWorld.Core.Living
         }
 
         /// <summary>A step of its own fire: the leaves go first, then it stands black. True when it has burnt out in this step.</summary>
-        public static bool Burn(BushWounds bush, float dt, float rain)
+        public static bool Burn(BushWounds bush, float dt, float rain, float lasts = 1)
         {
-            var whole = BurnsFor(bush.Kind);
-            bush.Alight -= dt * (1 + rain * 4);
+            var whole = BurnsFor(bush.Kind) * lasts;
+            bush.Alight -= dt * (1 + rain * 4) / lasts;
             // Its leaves are black within two seconds; the rods take the rest of the time.
             bush.State.Burnt = Math.Min(1, bush.State.Burnt + dt / whole * (bush.State.Burnt < 0.6f ? 4.5f : 0.5f));
             bush.State.Wet = 0;

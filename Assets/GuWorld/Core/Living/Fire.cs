@@ -57,6 +57,8 @@ namespace GuWorld.Core.Living
         public event Action<Cell> Caught;
 
         public int Burning { get; private set; }
+        /// <summary>How fast it runs over the ground and how long a metre of it burns, by the warmth and the dryness: 1 on a dry day of spring (<see cref="Climate.Runs"/>, <see cref="Climate.Lasts"/>).</summary>
+        public float Runs = 1, Lasts = 1;
         public IEnumerable<Cell> Cells => cells.Values;
 
         /// <param name="fuel">What there is to burn at a point of the world.</param>
@@ -212,7 +214,7 @@ namespace GuWorld.Core.Living
                     continue;
                 }
 
-                cell.Left -= dt * (1 + rain * 5);
+                cell.Left -= dt * (1 + rain * 5) / Lasts;
 
                 if (cell.Left <= 0)
                 {
@@ -247,7 +249,7 @@ namespace GuWorld.Core.Living
                         var push = Math.Max(0.12f, 1 + 0.32f * with + Math.Max(-0.5f, Math.Min(1, up)));
                         // The wind and the slope keep it strong; dry stuff feeds it, green grass wears it out.
                         var wears = tires / Math.Max(0.6f, Math.Min(2.5f, push));
-                        Heat(cell.X + dx, cell.Z + dz, dt * 0.24f * heats * far * flame * push * (0.55f + 0.45f * cell.Strong), cell.Strong * (1 - wears / far * 0.9f));
+                        Heat(cell.X + dx, cell.Z + dz, dt * 0.24f * Runs * heats * far * flame * push * (0.55f + 0.45f * cell.Strong), cell.Strong * (1 - wears / far * 0.9f));
                     }
                 }
             }

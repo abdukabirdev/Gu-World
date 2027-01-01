@@ -18,6 +18,7 @@ Shader "GuWorld/Grass"
         _Upward("Lit as the ground is", Range(0, 1)) = 0.6
         _Sway("Sway in the wind", Range(0, 1)) = 0.2
         _Sinks("Sinks where the grass ends", Range(0, 1)) = 1
+        _Grows("Its year: grass 0, flowers 1, ferns 2, reeds 3, this autumn's leaves 4, old ones 5, needles and twigs 6, mushrooms 7", Float) = 6
     }
 
     SubShader
@@ -60,6 +61,7 @@ Shader "GuWorld/Grass"
                 half _Upward;
                 half _Sway;
                 half _Sinks;
+                half _Grows;
             CBUFFER_END
 
             #include "Living.hlsl"
@@ -140,6 +142,20 @@ Shader "GuWorld/Grass"
                 return at;
             }
 
+            // What the time of the year makes of a plant: how many of them are out (x), how high it stands (y), how much its green turns with the grass's (z).
+            half3 Time()
+            {
+                half3 of = half3(1, 1, 0);
+
+                [branch] if (_GuYear.w > 0.5)
+                {
+                    of = _Grows < 0.5 ? half3(1, _GuYear.y, 1) : _Grows < 1.5 ? half3(_GuGrassHue.w, lerp(1, _GuYear.y, 0.5), 1) : _Grows < 2.5 ? half3(0.35 + 0.65 * smoothstep(0.22, 0.60, _GuEarthHue.w), _GuEarthHue.w, 2) : _Grows < 3.5 ? half3(1, 1, 1)
+                        : _Grows < 4.5 ? half3(_GuYear.z, 1, 0) : _Grows < 5.5 ? half3(0.35 + 0.65 * _GuYear.z, 1, 0) : _Grows < 6.5 ? half3(1, 1, 0) : half3(_GuFloorHue.w, 1, 0);
+                }
+
+                return of;
+            }
+
             Varyings Vertex(Attributes input)
             {
                 Varyings output = (Varyings)0;
@@ -149,6 +165,10 @@ Shader "GuWorld/Grass"
                 float3 foot = TransformObjectToWorld(float3(0, 0, 0));
                 half4 ground = GuGroundAt(foot.xz);
                 float3 stands = TransformObjectToWorld(input.positionOS.xyz);
+                half3 time = Time();
+                // They come and go one by one.
+                stands = frac(sin(dot(foot.xz, float2(12.9898, 78.233))) * 43758.5453) < time.x ? stands : foot - float3(0, 0.1, 0);
+                stands.y = foot.y + (stands.y - foot.y) * time.y;
                 // The nearer the fire came, the less of a stem is left.
                 stands.y = foot.y + (stands.y - foot.y) * lerp(1, 0.38, smoothstep(0.35, 0.75, ground.r));
                 output.positionWS = Bowed(stands, foot, input.colour.a * (1 - 0.8 * ground.b), ground.a);
@@ -169,17 +189,30 @@ Shader "GuWorld/Grass"
                     half most = max(colour.r, max(colour.g, colour.b));
                     half rich = saturate(((most - min(colour.r, min(colour.g, colour.b))) / max(0.02, most) - 0.62) * 3.5);
                     colour = lerp(colour, land * (dot(colour, half3(0.3, 0.59, 0.11)) / max(0.01, dot(land, half3(0.3, 0.59, 0.11)))), (0.45 + 0.30 * rich) * green);
+                    // A fern's green is that of its sheet.
+                    colour *= lerp(half3(1, 1, 1), _GuGrassHue.rgb, time.z > 1.5 ? 1 : time.z * green);
+                    // What is dry is straw, whatever green it was: of the bluish green of the reeds the autumn's hue made a pink.
+                    half dry = saturate((_GuGrassHue.r / max(0.01, _GuGrassHue.g) - 1) * 1.4) * saturate(time.z) * green;
+                    colour = lerp(colour, min(colour, colour.g * half3(1.27, 1, 0.56)), dry);
+                }
+
+                half4 over = 0;
+
+                // What fell in autumn lies through the winter and is brown by spring; a fern withers where it stands, until its new fronds are up.
+                [branch] if (_GuYear.w > 0.5)
+                {
+                    half old = _Grows > 3.5 && _Grows < 5.5 ? (_GuYear.x > 20 ? saturate((_GuYear.x - 30) / 6) * 0.9 : 0.9) : _Grows > 1.5 && _Grows < 2.5 ? saturate((1 - _GuEarthHue.w) * 1.2) * 0.9 : 0;
+                    Lay(colour, over, _Grows < 2.5 ? half3(0.104, 0.070, 0.040) : half3(0.096, 0.058, 0.034), old);
                 }
 
                 // Singed to rust, black from the tips down; soaked, white with rime.
-                half4 over = 0;
                 colour = lerp(colour, half3(0.200, 0.130, 0.055) * (0.5 + 2.2 * dot(colour, half3(0.3, 0.59, 0.11))), saturate(ground.r * 4));
                 Lay(colour, over, half3(0.0130, 0.0108, 0.0092), saturate(ground.r * 2.4 - 0.75 + 0.5 * input.colour.a));
                 colour *= 1 - 0.25 * ground.g;
-                Lay(colour, over, half3(0.56, 0.64, 0.73), saturate(ground.b * 1.3) * (0.3 + 0.55 * input.colour.a));
+                Lay(colour, over, half3(0.56, 0.64, 0.73), max(saturate(ground.b * 1.3), 0.75 * GuRimed(foot)) * (0.3 + 0.55 * input.colour.a));
                 colour *= 1 - 0.22 * _GuCover.z;
                 half buried;
-                Lay(colour, over, half3(0.74, 0.79, 0.86), GuSnowLand(foot, 1, buried) * (0.35 + 0.6 * input.colour.a));
+                Lay(colour, over, GuSnowy(0.86), GuSnowLand(foot, 1, buried) * (0.35 + 0.6 * input.colour.a));
                 output.colour = colour;
                 #if defined(_ALPHATEST_ON)
                 output.over = over;

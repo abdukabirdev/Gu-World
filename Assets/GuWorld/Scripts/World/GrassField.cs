@@ -134,7 +134,7 @@ namespace GuWorld.World
                         look.Lods[i] = Meshes.From(model.Lods[i].Parts[0].Mesh, name + " LOD" + i);
                     }
 
-                    look.Material = MaterialOf(model.Lods[0].Parts[0].Material, name == "Leaves_Maple");
+                    look.Material = MaterialOf(model.Lods[0].Parts[0].Material, GrowsOf(name), name == "Leaves_Maple");
 
                     return look;
                 }
@@ -204,11 +204,16 @@ namespace GuWorld.World
             return true;
         }
 
+        /// <summary>How it goes through the year (Grass.shader, _Grows).</summary>
+        static int GrowsOf(string name)
+            => name.StartsWith("Flower_") ? 1 : name.StartsWith("Fern_") ? 2 : name.StartsWith("Reed_") || name == "Cattail" ? 3 : name == "Leaves_Maple" || name == "Leaves_Willow" ? 4 : name == "Leaves_Brown" ? 5
+                : name == "Needles" || name == "Twigs" || name.StartsWith("Moon_") ? 6 : name.StartsWith("Mushroom_") ? 7 : 0;
+
         /// <summary>Blades by their own colour; ferns and fallen leaves by a sheet of leaves.</summary>
-        static Material MaterialOf(string part, bool bright = false)
+        static Material MaterialOf(string part, int grows, bool bright = false)
         {
             var sheet = part.StartsWith("leaf:") ? part.Substring(5) : "";
-            var key = bright ? sheet + " bright" : sheet;
+            var key = sheet + " " + grows + (bright ? " bright" : "");
 
             if (materials.TryGetValue(key, out var material) && material != null)
             {
@@ -223,6 +228,7 @@ namespace GuWorld.World
             }
 
             material = new Material(shader) { name = "Grass " + key, enableInstancing = true };
+            material.SetFloat("_Grows", grows);
 
             if (sheet != "")
             {

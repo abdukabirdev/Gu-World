@@ -39,7 +39,7 @@ namespace GuWorld.World
         IceSheets ice;
         readonly GroundMap ground = new GroundMap();
         static readonly int RainId = Shader.PropertyToID("_GuRain");
-        float lastTime = -1;
+        Elapsed clock;
         float scorch;
         readonly float[] weights = new float[Surface.Layers];
         readonly List<Forest.Stand> stands = new List<Forest.Stand>();
@@ -52,6 +52,12 @@ namespace GuWorld.World
             field.plan = plan;
             EarthLook.Tell();
             field.Rules = new LivingWorld(field, Regions.Half);
+
+            if (Massif.On)
+            {
+                field.Rules.Warmth = Seasons.Warmth;
+            }
+
             field.Fx = LivingFx.Make(root.transform);
             field.soil = new SoilPatches(field, root.transform);
             field.felling = new Felling(field, root.transform);
@@ -393,6 +399,14 @@ namespace GuWorld.World
                 return fuel;
             }
 
+            // What lies under the snow does not burn.
+            var clear = Massif.On ? 1 - Mathf.Clamp01(Seasons.Deep(new Vector3(x, fuel.Y, z)) / 0.04f) : 1;
+
+            if (clear <= 0)
+            {
+                return fuel;
+            }
+
             plan.Surface.Paint(p, plan.Land.Height(x, z), plan.Land.Slope(x, z), weights);
             var grass = weights[Surface.Grass];
             var floor = weights[Surface.ForestFloor] + weights[Surface.Moss] * 0.4f;
@@ -400,18 +414,18 @@ namespace GuWorld.World
             if (plan.Waters.Nearest(p, out var water, out _, out var width, out _) && water < width * 0.5f + 3)
             {
                 fuel.Matter = Matter.Reeds;
-                fuel.Much = 0.55f;
+                fuel.Much = 0.55f * clear;
             }
             else if (grass >= floor)
             {
                 fuel.Matter = Matter.Grass;
-                fuel.Much = Mathf.Clamp01(grass * 0.95f);
+                fuel.Much = Mathf.Clamp01(grass * 0.95f) * clear;
             }
             else
             {
                 // Fallen leaves, needles, ferns: they burn low and slow.
                 fuel.Matter = Matter.Leaves;
-                fuel.Much = Mathf.Clamp01(floor * 0.45f);
+                fuel.Much = Mathf.Clamp01(floor * 0.45f) * clear;
             }
 
             return fuel;
@@ -425,13 +439,19 @@ namespace GuWorld.World
             {
                 if (Vec2.Distance(p, pool.At) < pool.Radius + reach)
                 {
-                    return pool.Level;
+                    return pool.Level + Seasons.Brook;
                 }
             }
 
-            if (plan.Waters.Nearest(p, out var distance, out var level, out var width, out _) && distance < width * 0.5f + reach)
+            if (plan.Waters.Nearest(p, out var distance, out var level, out var width, out var which))
             {
-                return level;
+                // By the time of the year it stands higher or lower, and where it is higher it is wider.
+                var rise = !Massif.On ? 0 : plan.Waters.Rivers[which].Def.Id == Massif.Great ? Seasons.River : Seasons.Brook;
+
+                if (distance < width * 0.5f + reach + Mathf.Max(0, rise) * 5)
+                {
+                    return level + rise;
+                }
             }
 
             return Marshy(x, z) ? Massif.MarshLevel : (float?)null;
@@ -512,6 +532,9 @@ namespace GuWorld.World
 
             return loud;
         }
+
+        /// <summary>How high the river, the brook, the pool or the marsh stands at a place; not a number where there is none.</summary>
+        public static float Stands(float x, float z) => Instance != null && Instance.plan != null && Instance.Stream(x, z, 2.4f) is float level ? level : float.NaN;
 
         /// <summary>What one sees of the earth at a place: the face of the water where that stands over the ground, else the ground.</summary>
         public static float Top(float x, float z)
@@ -597,7 +620,9 @@ namespace GuWorld.World
         {
             get
             {
-                var speed = Atmosphere.Sky == Sky.Storm ? 10f : Atmosphere.Sky == Sky.Rain ? 4.5f : Atmosphere.Sky == Sky.Fog ? 0.4f : Atmosphere.Sky == Sky.Cloudy ? 3f : Atmosphere.Sky == Sky.Snow ? 3.5f : 1.8f;
+                // A storm over the mountain is a blizzard where it is cold: it blows there all the same.
+                var sky = Massif.On ? Atmosphere.Whole : Atmosphere.Sky;
+                var speed = sky == Sky.Storm ? 10f : sky == Sky.Rain ? 4.5f : sky == Sky.Fog ? 0.4f : sky == Sky.Cloudy ? 3f : sky == Sky.Snow ? 3.5f : 1.8f;
                 var day = Game.Session != null ? Game.Session.State.Day : 1;
                 var way = day * 2.4f + Atmosphere.Hour * 0.21f + Mathf.Sin(Time.time * 0.05f) * 0.5f;
 
@@ -615,11 +640,25 @@ namespace GuWorld.World
             }
 
             var hero = Game.Focus;
-            var time = Game.Session.State.Day * 24 + Atmosphere.Hour;
-            var hours = lastTime < 0 ? 0 : Mathf.Clamp(time - lastTime, 0, 72);
-            lastTime = time;
+            var hours = Mathf.Clamp(clock.Next(Game.Session.State.Day, Atmosphere.Hour), 0, 240);
             var wind = Wind;
-            var frost = Atmosphere.Sky == Sky.Snow ? 0.7f : hero.y > Weather.SnowLine + 120 ? 0.35f : 0;
+            float frost;
+
+            if (Massif.On)
+            {
+                var warmth = Seasons.Warmth(hero.y);
+                var dry = Seasons.Dry(hero);
+                frost = Mathf.Clamp01((1 - warmth) / 8) * 0.7f;
+                Rules.FireStrong = Climate.Fire(warmth);
+                Rules.FireLasts = Rules.Fire.Lasts = Climate.Lasts(warmth);
+                Rules.Fire.Runs = Climate.Runs(warmth, dry);
+                Rules.FireClimbs = Climate.Climbs(warmth, dry);
+            }
+            else
+            {
+                frost = Atmosphere.Sky == Sky.Snow ? 0.7f : hero.y > Weather.SnowLine + 120 ? 0.35f : 0;
+            }
+
             var dt = Time.deltaTime;
             var eye = Game.Rig != null ? Game.Rig.transform.position : hero;
             Rules.Eye = To(eye);
@@ -628,6 +667,13 @@ namespace GuWorld.World
             if (Rules.Happenings.Count > 0)
             {
                 Show();
+            }
+
+            // The river has risen or gone down by a finger since: what was dug beside it finds its level anew.
+            if (Mathf.Abs(Seasons.River - stood) > 0.015f)
+            {
+                stood = Seasons.River;
+                Rules.Flow.Relevel();
             }
 
             soil.Update(hero);
@@ -647,6 +693,7 @@ namespace GuWorld.World
             Thunder(hero, dt);
         }
 
+        float stood;
         float thunder = 9;
 
         /// <summary>In a storm lightning finds the tallest tree somewhere near by: it splits, or stands burning until the rain has put it out.</summary>

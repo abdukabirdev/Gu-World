@@ -32,7 +32,7 @@ namespace GuWorld.World
         readonly List<long> gone = new List<long>();
         readonly Vector3[] at = new Vector3[Side * Side];
         readonly List<Vector4> ice = new List<Vector4>();
-        readonly List<(int, Vector4)> under = new List<(int, Vector4)>();
+        readonly List<(int, Vector4, float)> under = new List<(int, Vector4, float)>();
         readonly List<int> faces = new List<int>(), solid = new List<int>();
         static Material material, solid_;
         static Texture2D grain;
@@ -296,6 +296,7 @@ namespace GuWorld.World
 
                 int i = v % Side, j = v / Side, n = 0;
                 var sum = Vector4.zero;
+                var stands = 0f;
 
                 for (var k = 0; k < 8; k++)
                 {
@@ -304,19 +305,22 @@ namespace GuWorld.World
                     if (x >= 0 && z >= 0 && x < Side && z < Side && ice[z * Side + x].x > 0)
                     {
                         sum += ice[z * Side + x];
+                        stands += at[z * Side + x].y;
                         n++;
                     }
                 }
 
                 if (n > 0 && field.Rules.Water(corner.x + i * Ice.Step, corner.z + j * Ice.Step) == null)
                 {
-                    under.Add((v, sum / n));
+                    // A node on dry land was told the height of the blow, and that may have been up on the bank: the ice stood up there in teeth.
+                    under.Add((v, sum / n, stands / n));
                 }
             }
 
-            foreach (var (v, own) in under)
+            foreach (var (v, own, stood) in under)
             {
                 ice[v] = own;
+                at[v].y = stood;
             }
 
             var middle = at[at.Length / 2].y;
@@ -327,7 +331,7 @@ namespace GuWorld.World
             }
 
             // It is frozen to the bank: there it bends down into the ground. It stands a finger out of the water, and on a flat shore its last nodes hung over the sand in teeth.
-            foreach (var (v, _) in under)
+            foreach (var (v, _, _) in under)
             {
                 at[v].y = Mathf.Min(at[v].y, field.Rules.Ground(corner.x + at[v].x, corner.z + at[v].z) - 0.01f - middle);
             }

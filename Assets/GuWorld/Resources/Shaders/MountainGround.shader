@@ -100,7 +100,7 @@ Shader "GuWorld/MountainGround"
                 half3 normal;
                 GuFace face = GuLandFace(at, input.away, up, _Weights0, _Weights1, sampler_Weights0, (input.uv * (_Weights0_TexelSize.zw - 1) + 0.5) * _Weights0_TexelSize.xy, normal);
                 half deep = GuWeather(at, up, 0, face.albedo, face.smooth);
-                normal = normalize(lerp(normal, up, 0.85 * deep));
+                normal = GuDrifts(normalize(lerp(normal, up, 0.85 * deep)), at, deep);
                 InputData inputData = (InputData)0;
                 inputData.positionWS = at;
                 inputData.positionCS = input.positionCS;

@@ -21,14 +21,30 @@ TEXTURE2D(_GuN3);
 // The whole mountain: its colours, its slopes (rise eastward and northward, 0.5 is level), the clouds' noise.
 TEXTURE2D(_GuLand); SAMPLER(sampler_GuLand);
 TEXTURE2D(_GuLandLie); SAMPLER(sampler_GuLandLie);
+// What of its colours goes with the year: grass, woods that shed their leaves, maples (their shares).
+TEXTURE2D(_GuLandYear);
 // How it lies at large, without its ledges and bumps: how level it is (the cosine of its slope), how hollow (0.5: neither hollow nor crest).
 TEXTURE2D(_GuLandForm);
 TEXTURE2D(_GuClouds); SAMPLER(sampler_GuClouds);
 // The far land takes the layers' pictures without the first of them, whose own sampler is then not there: this one belongs to none.
 SAMPLER(gu_trilinear_repeat_sampler);
 
-// The snow's line (metres), how much snow there is, how wet the ground is, how much the clouds shade.
+// 1 on the bare mountain (nought anywhere else), 1 where snow lies at any height, how wet the ground is, how much the clouds shade.
 float4 _GuCover;
+// How deep the snow lies (metres) at every 75 m of height (Seasons): on level ground at the height i * 75 and at the next (x, y), on boughs (z, w).
+float4 _GuSnowDeep[33];
+#ifndef GU_YEAR_TOLD
+#define GU_YEAR_TOLD
+// The day of the year (0-40, with its hours), how high the grass stands, how much fallen leaf lies, 1 where there is a year at all (Seasons).
+float4 _GuYear;
+#endif
+// What the green of the blades, the turf and the floor of the woods are multiplied by now (rgb); how many of the flowers, how much of the ferns, how many of the mushrooms there are (w).
+half4 _GuGrassHue;
+half4 _GuEarthHue;
+half4 _GuFloorHue;
+// A wood from afar at every 75 m of height, the broad trees and after them the maples: what its summer green is multiplied by and what its mere brightness is, both together.
+float4 _GuFarOwn[66];
+float4 _GuFarTurned[66];
 // The clouds' drift (x, z), the size of the clouds' noise on the ground (1/m), how much of the sky they fill.
 float4 _GuDrift;
 // Where the mountain's own shadow falls: two pictures of the whole square, 1 in the sun, a little while apart
@@ -196,7 +212,80 @@ half3 GuMisted(half3 colour, half far)
     return _GuCover.x == 0 ? MixFog(colour, far) : lerp(colour, unity_FogColor.rgb, far);
 }
 
-// Snow lies on what faces up, above its line, in the lee first.
+// Metres of snow at a height: on level ground, on boughs.
+float2 GuSnowAt(float high)
+{
+    float u = clamp(high / 75, 0, 31.999);
+    float4 to = _GuSnowDeep[(int)u];
+
+    return lerp(to.xz, to.yw, frac(u));
+}
+
+// How many metres lower the snow lies at a place than by its height alone: its edge comes down in tongues as wide as a hillside, and no line goes round
+// the mountains, near or far. The same is reckoned in Core (Climate.Edge): what one sees and what the rules know is one snow.
+float GuSnowEdge(float2 p)
+{
+    return 62 * (sin(p.x * 0.0052 + 1.6 * sin(p.y * 0.0037)) + sin(p.y * 0.0061 + 1.6 * sin(p.x * 0.0043) + 2.1)) + 34 * sin(p.x * 0.017 + p.y * 0.011 + 1.3 * sin(p.y * 0.0152 - p.x * 0.0071));
+}
+
+// Rime: how much of it the hour has left (x: it comes after dusk, and the morning's sun takes it), from what height up it is cold enough for it (y), how soon it is thick above that (z).
+float4 _GuRime;
+
+half GuRimed(float3 at)
+{
+    return _GuRime.x * saturate((at.y + 0.5 * GuSnowEdge(at.xz) - _GuRime.y) * _GuRime.z);
+}
+
+// How much of it is seen: a finger's breadth lies in patches, a hand's breadth hides all that is level, more hides what is steep as well.
+half GuSnowMuch(float depth)
+{
+    return min(2.2, 1.5 * pow(max(0, depth) / 0.12, 0.6));
+}
+
+// New snow as the eye sees it. In the full sun nothing there is as bright, and the eye shuts a little: taken as it is, it was a sheet of white paper
+// with neither drifts nor shade on it. `bright`: how clean it is.
+half3 GuSnowy(half bright)
+{
+    return half3(0.87, 0.925, 1) * bright / (1 + 0.24 * dot(_MainLightColor.rgb, half3(0.3, 0.59, 0.11)));
+}
+
+// The noise of GuPatch with how it leans: its value (x), its slope along both sides of `p` (y, z).
+float3 GuPatchLean(float2 p)
+{
+    float2 i = floor(p), f = frac(p), u = f * f * (3 - 2 * f), d = 6 * f * (1 - f);
+    float a = GuCell(i), b = GuCell(i + float2(1, 0)), c = GuCell(i + float2(0, 1)), e = a - b - c + GuCell(i + 1);
+
+    return float3(a + (b - a) * u.x + (c - a) * u.y + e * u.x * u.y, d * (float2(b - a, c - a) + e * u.yx));
+}
+
+// What the wind makes of deep snow: long low drifts across its way, smaller ones on them from two hundred metres on, ripples at one's feet.
+half3 GuDrifts(half3 normal, float3 at, half deep)
+{
+    [branch] if (deep > 0.01)
+    {
+        float d = distance(at, _WorldSpaceCameraPos);
+        half much = saturate(deep * 1.6) * saturate((1500 - d) / 1000) * saturate(normal.y * 2 - 0.6);
+
+        [branch] if (much > 0.01)
+        {
+            float2 p = float2(0.94 * at.x + 0.34 * at.z, 0.94 * at.z - 0.34 * at.x);
+            p.y += 2.6 * sin(p.x * 0.061);
+            const float2 broad = float2(0.052, 0.145), small = float2(0.21, 0.62), fine = float2(0.9, 3.1);
+            float2 lean = GuPatchLean(p * broad).yz * broad * 1.5;
+            half near = saturate((220 - d) / 160), close = saturate((45 - d) / 30);
+
+            [branch] if (near > 0.01) { lean += GuPatchLean(p * small + 7).yz * small * (0.22 * near); }
+            [branch] if (close > 0.01) { lean += GuPatchLean(p * fine + 3).yz * fine * (0.026 * close); }
+
+            lean = float2(0.94 * lean.x - 0.34 * lean.y, 0.34 * lean.x + 0.94 * lean.y) * much;
+            normal = normalize(half3(normal.x - lean.x, normal.y, normal.z - lean.y));
+        }
+    }
+
+    return normal;
+}
+
+// Snow lies on what faces up, in the lee first. Where it is cold enough for it and where not any more is no line: the patches come down the slope here and stay high there.
 half GuSnow(float3 at, half up)
 {
     if (_GuCover.y < 0.003)
@@ -206,12 +295,21 @@ half GuSnow(float3 at, half up)
 
     float n = GuPatch(at.xz * 0.11) * 0.6 + GuPatch(at.xz * 0.9) * 0.4;
     // Far off its patches are smaller than a dot of the picture: an even edge instead of a ragged one.
-    float far = saturate((distance(at, _WorldSpaceCameraPos) - 1500) / 4000);
-    n = lerp(n, 0.5, far);
-    // And a wide one: from afar the ranges are not cut across by a white line.
-    float above = saturate((at.y - _GuCover.x + (n - 0.5) * 140) / (160 + 520 * far));
+    n = lerp(n, 0.5, saturate((distance(at, _WorldSpaceCameraPos) - 1500) / 4000));
 
-    return saturate((_GuCover.y * 1.5 * above - (1 - n) * 0.5) * 3) * smoothstep(0.30, 0.68, up);
+    return saturate((GuSnowMuch(GuSnowAt(at.y + (n - 0.5) * 140 + GuSnowEdge(at.xz)).x) - (1 - n) * 0.5) * 3) * smoothstep(0.30, 0.68, up);
+}
+
+// Snow on leaves, needles, boughs: by what has lately fallen, it slides off and thaws in a day or two. How much of it there is at a place: what faces up holds it.
+// On a cold clear night they are grey with rime.
+half GuSnowBoughs(float3 at)
+{
+    return max(0.4 * GuRimed(at), _GuCover.y < 0.003 ? 0 : saturate(GuSnowAt(at.y + GuSnowEdge(at.xz)).y / 0.035));
+}
+
+half GuSnowCrown(float3 at, half up)
+{
+    return GuSnowBoughs(at) * smoothstep(0.15, 0.60, up);
 }
 
 // Snow on the land itself: whole on gentle slopes, in patches on steep ones, deep in the hollows and blown off the ribs. Told by how the land lies
@@ -229,11 +327,9 @@ half GuSnowLand(float3 at, half up, out half deep)
     float2 over = at.xz / (GU_HALF * 2) + 0.5;
     half2 form = all(abs(over - 0.5) < 0.4995) ? SAMPLE_TEXTURE2D_LOD(_GuLandForm, gu_trilinear_repeat_sampler, over, 0).rg : half2(up, 0.5);
     float n = GuPatch(at.xz * 0.021) * 0.42 + GuPatch(at.xz * 0.083) * 0.34 + lerp(GuPatch(at.xz * 0.47), 0.5, saturate(d / 900)) * 0.24;
-    float far = saturate((d - 1500) / 4000);
-    n = lerp(n, 0.5, far * 0.7);
-    // A wide edge far off: from there the ranges are not cut across by a white line.
-    float above = saturate((at.y - _GuCover.x + (n - 0.5) * 140) / (160 + 520 * far));
-    half much = _GuCover.y * 1.5 * above;
+    // Far off its small patches are smaller than a dot of the picture.
+    n = lerp(n, 0.5, saturate((d - 1500) / 4000));
+    half much = GuSnowMuch(GuSnowAt(at.y + (n - 0.5) * 140 + GuSnowEdge(at.xz)).x);
     half holds = smoothstep(0.50, 0.84, form.x);
     half lies = much * (lerp(0.10, 1.25, holds) + (form.y * 2 - 1) * 0.75);
     half snow = saturate((lies - (1 - n) * 0.62) * 3.2);
@@ -259,7 +355,15 @@ half3 GuCovered(half3 albedo, float3 at, half up, half drinks)
 {
     albedo *= 1 - drinks * GuDamp(at);
 
-    return lerp(albedo, half3(0.78, 0.83, 0.90), GuSnow(at, up) * 0.9);
+    return lerp(albedo, GuSnowy(0.90), GuSnow(at, up) * 0.9);
+}
+
+// The same for trunks and boughs.
+half3 GuCoveredBough(half3 albedo, float3 at, half up, half drinks)
+{
+    albedo *= 1 - drinks * GuDamp(at);
+
+    return lerp(albedo, GuSnowy(0.90), GuSnowCrown(at, up) * 0.9);
 }
 
 struct GuFace
@@ -275,6 +379,28 @@ struct GuFace
 // The rock of Qing Mao is grey and cold: its pictures were taken in warm light, and looked like sand.
 static const half3 GU_ROCK = half3(0.76, 0.84, 0.92);
 
+// What the time of the year makes of a colour of full summer, by what grows there (`of`: turf, broad trees, maples, each its share) and how high up:
+// in the woods from above or from below.
+half3 GuHueOfYear(half3 c, half3 of, float high)
+{
+    half bright = dot(c, half3(0.3, 0.59, 0.11));
+    float u = clamp(high / 75, 0, 31.999);
+    int i = (int)u;
+    half k = frac(u);
+    half3 broad = c * lerp(_GuFarOwn[i].rgb, _GuFarOwn[i + 1].rgb, k) + bright * lerp(_GuFarTurned[i].rgb, _GuFarTurned[i + 1].rgb, k);
+    half3 maple = c * lerp(_GuFarOwn[i + 33].rgb, _GuFarOwn[i + 34].rgb, k) + bright * lerp(_GuFarTurned[i + 33].rgb, _GuFarTurned[i + 34].rgb, k);
+
+    return c * saturate(1 - of.r - of.g - of.b) + c * _GuEarthHue.rgb * of.r + broad * of.g + maple * of.b;
+}
+
+// How much of a dot of the far pictures is bare rock: what has hardly a colour of its own.
+half GuStony(half3 c)
+{
+    half most = max(c.r, max(c.g, c.b));
+
+    return smoothstep(0.46, 0.24, (most - min(c.r, min(c.g, c.b))) / max(0.01, most));
+}
+
 // The picture of the whole mountain, and how it lies.
 half3 GuAfar(float3 at, out half3 normal)
 {
@@ -283,9 +409,15 @@ half3 GuAfar(float3 at, out half3 normal)
     half2 rise = packed * abs(packed) * 3;
     normal = normalize(half3(-rise.x, 1, -rise.y));
     half3 c = SAMPLE_TEXTURE2D(_GuLand, sampler_GuLand, over).rgb;
-    half most = max(c.r, max(c.g, c.b));
-    // What has hardly a colour of its own there is rock.
-    c *= lerp(1, GU_ROCK, smoothstep(0.46, 0.24, (most - min(c.r, min(c.g, c.b))) / max(0.01, most)));
+    half rock = GuStony(c);
+
+    // The colours of the picture are those of full summer. Bare rock and steep walls know no seasons: the crowns on a cliff's edge had all of it red in autumn.
+    [branch] if (_GuYear.w > 0.5)
+    {
+        c = GuHueOfYear(c, SAMPLE_TEXTURE2D(_GuLandYear, sampler_GuLandLie, over).rgb * ((1 - rock) * smoothstep(0.58, 0.76, normal.y)), at.y);
+    }
+
+    c *= lerp(1, GU_ROCK, rock);
     float d = distance(at, _WorldSpaceCameraPos);
 
     // Its dots are eight metres: nearer than a kilometre or two the layers' own pictures, many times enlarged, give back the grain.
@@ -333,12 +465,24 @@ TEXTURE2D_ARRAY(_GuEarths); SAMPLER(sampler_GuEarths);
 TEXTURE2D_ARRAY(_GuEarthReliefs);
 #endif
 
-void GuLay(inout half4 sum, inout half2 lie, inout half all, float share, half4 c, half4 packed, half strong, half shine)
+// Sand that lies level. Its picture is of a cut through it, in slanting layers that do not run on from one tile to the next: laid flat it was a floor of boards
+// with a seam across them every few steps. Here only the grain of it is taken, each layer is brought to the tone of them all, and every other tile is turned over.
+half3 GuSandLevel(float2 uv, float2 dx, float2 dy)
+{
+    uv = abs(frac(uv * 0.5) * 2 - 1);
+    float blurred = max(4.5, 10 + 0.5 * log2(max(1e-12, max(dot(dx, dx), dot(dy, dy)))));
+    half3 layer = SAMPLE_TEXTURE2D_ARRAY_LOD(_GuEarths, sampler_GuEarths, uv, 4, blurred).rgb, all = SAMPLE_TEXTURE2D_ARRAY_LOD(_GuEarths, sampler_GuEarths, float2(0.5, 0.5), 4, 10).rgb;
+
+    return SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarths, sampler_GuEarths, uv, 4, dx, dy).rgb / max(0.02, layer) * all;
+}
+
+// `hue`: what the time of the year makes of its colour (it takes no more and no less of the ground for that).
+void GuLay(inout half4 sum, inout half2 lie, inout half all, float share, half4 c, half4 packed, half strong, half shine, half3 hue)
 {
     // What is light in a layer (a stone, a crest) stands out of what is dark in another.
     half light = dot(c.rgb, half3(0.3, 0.59, 0.11));
     half w = share * (0.12 + 2.6 * light);
-    sum += half4(c.rgb, shine) * w;
+    sum += half4(c.rgb * hue, shine) * w;
     lie += UnpackNormal(packed).xy * (strong * w);
     all += w;
 }
@@ -382,7 +526,8 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
     half4 sum = 0;
     half2 lie = 0;
     half all = 0.0001;
-
+    bool year = _GuYear.w > 0.5;
+    half3 turf = year ? _GuEarthHue.rgb : half3(1, 1, 1);
 
     [branch] if (a.x > 0.01)
     {
@@ -396,10 +541,10 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
             meadow = lerp(meadow, SAMPLE_TEXTURE2D_GRAD(_GuM0, sampler_GuM0, mul(round, at.xz) / 15.7, mul(round, dx) / 15.7, mul(round, dy) / 15.7), wide);
         }
 
-        GuLay(sum, lie, all, a.x, meadow, GU_TAKE(_GuN0, sampler_GuN0, 4.3), 0.7, 0.05);
+        GuLay(sum, lie, all, a.x, meadow, GU_TAKE(_GuN0, sampler_GuN0, 4.3), 0.7, 0.05, turf);
     }
 
-    [branch] if (a.y > 0.01) { GuLay(sum, lie, all, a.y, GU_TAKE(_GuM1, sampler_GuM0, 3.4), GU_TAKE(_GuN1, sampler_GuN0, 3.4), 0.9, 0.06); }
+    [branch] if (a.y > 0.01) { GuLay(sum, lie, all, a.y, GU_TAKE(_GuM1, sampler_GuM0, 3.4), GU_TAKE(_GuN1, sampler_GuN0, 3.4), 0.9, 0.06, year ? _GuFloorHue.rgb : half3(1, 1, 1)); }
     [branch] if (a.w > 0.01)
     {
         // By running water it is not scree that lies, but what the river has rolled: no mud is laid anywhere else (but in a den's yard and in the marsh).
@@ -410,7 +555,7 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
             half4 scree = GU_TAKE(_GuM3, sampler_GuM0, 5.2);
             // The great white slabs of that picture came again and again in a row, like sheets of paper laid out.
             scree.rgb /= 1 + 2.6 * max(0, dot(scree.rgb, half3(0.3, 0.59, 0.11)) - 0.20);
-            GuLay(sum, lie, all, a.w * (1 - rolled), scree, GU_TAKE(_GuN3, sampler_GuN0, 5.2), 1.1, 0.12);
+            GuLay(sum, lie, all, a.w * (1 - rolled), scree, GU_TAKE(_GuN3, sampler_GuN0, 5.2), 1.1, 0.12, year ? half3(0.87, 0.95, 1.11) : half3(1, 1, 1));
         }
 
         [branch] if (rolled > 0.01)
@@ -430,7 +575,20 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
             [branch] if (sandy > 0.01)
             {
                 const float2x2 round = float2x2(0.34, -0.94, 0.94, 0.34);
-                bank += SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarths, sampler_GuEarths, mul(round, at.xz) / 2.6, 4, mul(round, dx) / 2.6, mul(round, dy) / 2.6).rgb * half3(0.74, 0.76, 0.80) * sandy;
+                float2 p = mul(round, at.xz);
+                half3 sand = GuSandLevel(p / 2.6, mul(round, dx) / 2.6, mul(round, dy) / 2.6) * (0.90 + 0.20 * GuPatch(p * 0.43 + 3));
+                // Under the water it is combed into ripples, half a foot apart, which bend and run into one another; higher up the wind has smoothed them.
+                half combed = sandy * smoothstep(0.35, 0.95, wet) * saturate(1.6 - 40 * max(length(dx), length(dy))) * smoothstep(0.30, 0.60, GuPatch(p * 0.37 + 11));
+
+                [branch] if (combed > 0.01)
+                {
+                    half2 wave;
+                    sincos(6.2832 * (p.x / 0.14 + 0.9 * sin(p.y * 1.7 + 2.3 * GuPatch(p * 0.6)) + 2.2 * GuPatch(p * 0.9 + 5)), wave.x, wave.y);
+                    sand *= 1 + 0.10 * combed * wave.x;
+                    leans += half2(0.34, -0.94) * (0.30 * combed * wave.y);
+                }
+
+                bank += sand * half3(0.74, 0.76, 0.80) * sandy;
             }
 
             bank *= lerp(0.86, 0.52, wet);
@@ -440,9 +598,9 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
             all += k;
         }
     }
-    [branch] if (b.x > 0.01) { GuLay(sum, lie, all, b.x, GU_TAKE(_GuM4, sampler_GuM0, 3.1), GU_TAKE(_GuN0, sampler_GuN0, 3.1), 0.9, 0.08); }
-    [branch] if (b.y > 0.01) { GuLay(sum, lie, all, b.y, GU_TAKE(_GuM5, sampler_GuM0, 4.7), GU_TAKE(_GuN1, sampler_GuN0, 4.7), 1.0, 0.07); }
-    [branch] if (b.z > 0.01) { GuLay(sum, lie, all, b.z, GU_TAKE(_GuM6, sampler_GuM0, 3.9), GU_TAKE(_GuN1, sampler_GuN0, 3.9), 0.6, 0.32); }
+    [branch] if (b.x > 0.01) { GuLay(sum, lie, all, b.x, GU_TAKE(_GuM4, sampler_GuM0, 3.1), GU_TAKE(_GuN0, sampler_GuN0, 3.1), 0.9, 0.08, lerp(half3(1, 1, 1), turf, 0.6)); }
+    [branch] if (b.y > 0.01) { GuLay(sum, lie, all, b.y, GU_TAKE(_GuM5, sampler_GuM0, 4.7), GU_TAKE(_GuN1, sampler_GuN0, 4.7), 1.0, 0.07, half3(1, 1, 1)); }
+    [branch] if (b.z > 0.01) { GuLay(sum, lie, all, b.z, GU_TAKE(_GuM6, sampler_GuM0, 3.9), GU_TAKE(_GuN1, sampler_GuN0, 3.9), 0.6, 0.32, half3(1, 1, 1)); }
 
     // Rock from the side it faces, so a wall is not smeared.
     [branch] if (a.z > 0.01)
@@ -577,9 +735,17 @@ half GuWeather(float3 at, half3 normal, half opened, inout half3 albedo, inout h
     albedo *= 1 - 0.38 * spray;
     smooth = lerp(smooth, 0.56, 0.85 * spray * saturate(normal.y * 1.4 - 0.4));
 
+    // On a cold clear night all that lies open is grey with rime, by patches.
+    half rime = GuRimed(at) * (1 - opened) * saturate(normal.y * 2 - 0.9);
+
+    [branch] if (rime > 0.01)
+    {
+        albedo = lerp(albedo, GuSnowy(0.78), 0.55 * rime * smoothstep(0.24, 0.72, GuPatch(at.xz * 0.31 + 1.7) * 0.5 + GuPatch(at.xz * 2.3) * 0.5));
+    }
+
     half deep;
     half snow = GuSnowLand(at, normal.y, deep) * (1 - 0.85 * opened);
-    albedo = lerp(albedo, half3(0.80, 0.85, 0.92) * (0.94 + 0.06 * deep), snow);
+    albedo = lerp(albedo, GuSnowy(0.865 + 0.055 * deep), snow);
     smooth = lerp(smooth, 0.25, snow);
 
     return deep * (1 - opened);

@@ -173,13 +173,12 @@ namespace GuWorld.Core.Gen
             }
         }
 
-        static readonly Flora.TreeLibrary sizes = new Flora.TreeLibrary(1);
         static readonly int maple = Flora.Biomes.KindIndex("young_maple"), oak = Flora.Biomes.KindIndex("young_oak"), plum = Flora.Biomes.KindIndex("wild_plum"), giant = Flora.Biomes.KindIndex("great_oak");
 
         /// <summary>
-        /// The leaves that lie in a carpet under the crowns on the bare mountain: thick and red under the maples that the autumn has
-        /// turned (<see cref="Flora.Autumn"/>), thin and brown under the green ones, the broad trees and the plums; thicker toward
-        /// the trunk. (The rule is qingmao_life.py's for the autumn; that it holds all the year is the game's own choice: there are no seasons.)
+        /// The leaves that lie in a carpet under the crowns on the bare mountain when they have all come down: thick and red under the maples, brown under
+        /// the broad trees and the plums; thicker toward the trunk. How many of them are seen at a time of the year is the shader's (Grass.shader, _Grows):
+        /// a third of the brown ones lie there all the year, the red ones only from the fall till the spring.
         /// </summary>
         static void Carpet(WorldPlan world, float x0, float z0, float size, float density, List<Tuft> into)
         {
@@ -199,8 +198,7 @@ namespace GuWorld.Core.Gen
                             continue;
                         }
 
-                        var autumn = tree.Species == maple ? Flora.Autumn.Of(sizes.Place(tree, tree.Height > 0 ? Flora.Trees.All[maple].Models[sizes.Choose(tree)].Height : 1).scale) : 0;
-                        var red = autumn > 0.3f;
+                        var red = tree.Species == maple;
                         // How far its crown reaches, by its height.
                         var crown = Math.Min(8, tree.Height * (tree.Height < 6 ? 0.46f : red ? 0.62f : 0.55f));
                         var wide = crown * 1.25f;
@@ -211,7 +209,7 @@ namespace GuWorld.Core.Gen
                         }
 
                         var rng = new Rng(tree.Seed, (int)Math.Floor(tree.At.X), 4517);
-                        var many = (int)(Math.Min(95, 5 + crown * crown * 2.5f) * (red ? 1 : 0.4f) * share);
+                        var many = (int)(Math.Min(95, 5 + crown * crown * 2.5f) * (red ? 1 : 0.8f) * share);
 
                         for (var i = 0; i < many; i++)
                         {
@@ -220,7 +218,7 @@ namespace GuWorld.Core.Gen
                             var tuft = new Tuft
                             {
                                 X = tree.At.X + (float)Math.Cos(way) * off, Z = tree.At.Z + (float)Math.Sin(way) * off, Yaw = rng.Range(0f, 360f), Scale = rng.Range(0.62f, 1.02f), Kind = Litter,
-                                Look = red || rng.Chance(0.12f) ? 0 : 1, Lies = true, Lift = rng.Range(0.01f, 0.06f),
+                                Look = red && rng.Chance(0.8f) ? 0 : 1, Lies = true, Lift = rng.Range(0.01f, 0.06f),
                             };
 
                             // Each patch belongs to the cell it lies in, whichever cell its tree stands in.

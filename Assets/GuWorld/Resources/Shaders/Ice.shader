@@ -148,7 +148,7 @@ Shader "GuWorld/Ice"
                 half rim = smoothstep(0.016, 0.004, thick) * 0.38;
                 colour = lerp(colour, half3(0.66, 0.80, 0.88) * light, rim);
                 hidden = lerp(hidden, 1, rim);
-                colour = lerp(colour, lerp(half3(0.47, 0.56, 0.64), half3(0.76, 0.82, 0.90), saturate(snow * 1.3)) * light, white);
+                colour = lerp(colour, lerp(half3(0.47, 0.56, 0.64), GuSnowy(0.88), saturate(snow * 1.3)) * light, white);
                 hidden = lerp(hidden, 1, white);
                 colour = lerp(colour, mirror, fresnel);
                 hidden = lerp(hidden, 1, fresnel);

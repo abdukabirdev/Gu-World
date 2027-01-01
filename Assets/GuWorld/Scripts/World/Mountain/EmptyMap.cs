@@ -63,7 +63,7 @@ namespace GuWorld.World
         bool shown = true;
         float wait;
         Canvas canvas;
-        Text where, help, said;
+        Text where, air, help, said;
         Graphic veil;
         Counters counters;
         float saidFor;
@@ -156,8 +156,8 @@ namespace GuWorld.World
             LivingField.Make(world, plan);
             Governor.Make(world);
             WeatherFx.Make(world);
-            Atmosphere.Hour = 9.5f;
             Atmosphere.Forced = Sky.Clear;
+            Seasons.Open();
             Atmosphere.Settle();
             var walker = Wanderer.Make(world);
             Build();
@@ -230,11 +230,13 @@ namespace GuWorld.World
         {
             canvas = UiKit.Canvas("Empty map", 5);
             canvas.transform.SetParent(transform, false);
-            veil = Veil(canvas.transform, 0, 700, 262);
+            veil = Veil(canvas.transform, 0, 760, 318);
             where = UiKit.Label("", canvas.transform, 26, UiKit.GoldText).Shadowed();
             where.rectTransform.TopLeft(36, 30, 900, 36);
+            air = UiKit.Label("", canvas.transform, 22, UiKit.Text).Shadowed();
+            air.rectTransform.TopLeft(36, 64, 900, 32);
             help = UiKit.Label("", canvas.transform, 19, UiKit.Text2, TextAnchor.UpperLeft).Shadowed();
-            help.rectTransform.TopLeft(36, 72, 760, 280);
+            help.rectTransform.TopLeft(36, 104, 760, 300);
             help.lineSpacing = 1.15f;
             said = UiKit.Label("", canvas.transform, 24, UiKit.Text, TextAnchor.LowerCenter).Shadowed();
             said.rectTransform.anchorMin = said.rectTransform.anchorMax = new Vector2(0.5f, 0);
@@ -272,16 +274,30 @@ namespace GuWorld.World
         void Tell()
         {
             var hour = Atmosphere.Hour;
-            var height = Game.Focus.y;
-            where.text = $"{Weather.Name(Atmosphere.Sky)} · {(int)hour:00}:{(int)(hour % 1 * 60):00} · высота {height:0} м";
+            var at = Game.Focus;
+            var (warmth, damp) = Seasons.At(Seasons.SpotAt(at));
+            var deep = Seasons.Deep(at) * 100;
+            where.text = $"{Climate.Name(Seasons.Season)}, {(int)(Seasons.D % Climate.Quarter) + 1}-й день · {(int)hour:00}:{(int)(hour % 1 * 60):00} · {Sky_(warmth)}";
+            air.text = $"{Degrees(warmth)} · влажность {damp * 100:0} % · высота {at.y:0} м · X {at.x:0}, Z {at.z:0}{(deep >= 1 ? $" · снег {deep:0} см" : "")}";
             help.text = "WASD — идти · Shift — бежать · Пробел — прыжок · F — полёт\n" +
                         "1–6 — погода: ясно, облачно, дождь, гроза, туман, снег · 0 — сама\n" +
-                        "T — на час вперёд · N — другое место\n" +
+                        "G — другое время года · T — на час вперёд · N — другое место\n" +
                         $"Левая кнопка — сила: {forces[force].Name} · Q, E — другая\n" +
                         $"R — откуда бить: {sides[side].name}\n" +
                         $"V — что грузить: {(Gaze.Only ? "перед глазами" : "круг")} · C — счётчики\n" +
                         "H — убрать подсказки · Esc — меню";
         }
+
+        static string Degrees(float warmth)
+        {
+            var whole = Mathf.RoundToInt(warmth);
+
+            return whole > 0 ? $"+{whole} °C" : whole < 0 ? $"−{-whole} °C" : "0 °C";
+        }
+
+        /// <summary>What the sky does here: the same cloud gives rain below and snow above.</summary>
+        static string Sky_(float warmth) =>
+            Atmosphere.Sky == Sky.Snow && Atmosphere.Whole == Sky.Storm ? "Метель" : Climate.FallsAt(Atmosphere.Sky, warmth) == Falls.Sleet ? "Дождь со снегом" : Weather.Name(Atmosphere.Sky);
 
         /// <summary>Loads only what is before the eyes, or all round; the two ways are compared by their numbers, so these are shown.</summary>
         public void Watch(bool only, bool numbers)
@@ -354,10 +370,17 @@ namespace GuWorld.World
                 Atmosphere.Pass(Keys.Shift ? 23 : 1);
             }
 
+            if (Keys.Down(Key.G))
+            {
+                Seasons.Next();
+                Game.Say(Climate.Name(Seasons.Season));
+                wait = 0;
+            }
+
             if (Keys.Down(Key.H))
             {
                 shown = !shown;
-                where.enabled = help.enabled = veil.enabled = shown;
+                where.enabled = air.enabled = help.enabled = veil.enabled = shown;
             }
 
             if (Keys.Down(Key.V))

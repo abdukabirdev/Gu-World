@@ -98,6 +98,12 @@ namespace GuWorld.Core.Living
         /// <param name="weather">What the sky adds (it changes little by little when the weather does).</param>
         public static float Warmth(float d, float hour, float weather, float height) => Foot(d) + 6 * Noon(hour) + weather - Lapse * height / 1000;
 
+        /// <summary>How much of the night's rime there is at an hour, 0–1: it comes after dusk, and by half past nine the sun has taken it.</summary>
+        public static float Rime(float hour) => hour > 12 ? Ramp(20, 24, hour) : 1 - Ramp(7.5f, 9.5f, hour);
+
+        /// <summary>From how many metres up it is cold enough for rime (and for snow), when it is so warm at the foot of the mountain.</summary>
+        public static float ColdFrom(float foot) => (foot - Freezes) / Lapse * 1000;
+
         /// <summary>A place of its own: a slope, a wood, a bank.</summary>
         public struct Spot
         {
@@ -293,33 +299,66 @@ namespace GuWorld.Core.Living
 
         // ------------------------------------------------------------------ Leaves
 
-        /// <summary>What grows leaves, by how it goes through the year.</summary>
-        public enum Leafy { Maple, Broad, Willow, Plum, Pine, Fir, Bamboo, Shrub, Azalea, Rose, Berry }
+        /// <summary>What grows leaves, by how it goes through the year; the last is the plum's blossom, out on the bare wood before its leaves are.</summary>
+        public enum Leafy { Maple, Broad, Willow, Plum, Pine, Fir, Bamboo, Shrub, Azalea, Rose, Berry, Blossom }
 
-        /// <summary>A kind's year: between which days it opens, between which it turns and how far, between which it drops them, how many stay.</summary>
+        /// <summary>
+        /// A kind's year: between which days it opens, between which it turns and how far, between which it drops them, how many stay. Few: a crown's
+        /// leaves lie some twenty deep before the eye, and eight in a hundred of them still hid a third of the sky.
+        /// </summary>
         public struct Leafing
         {
             public float OpensFrom, OpensTo, TurnsFrom, TurnsTo, Turned, FallsFrom, FallsTo, Stays;
-            /// <summary>Between which days it flowers (the second may be in the next year).</summary>
-            public float BloomsFrom, BloomsTo;
+            /// <summary>Between which days it flowers (the first may be of the year before), between which its fruits are on it.</summary>
+            public float BloomsFrom, BloomsTo, FruitsFrom, FruitsTo;
         }
 
         static readonly Leafing[] leafings =
         {
-            new Leafing { OpensFrom = 1, OpensTo = 5, TurnsFrom = 20, TurnsTo = 24, Turned = 1, FallsFrom = 26, FallsTo = 30, Stays = 0.05f },
-            new Leafing { OpensFrom = 2, OpensTo = 6, TurnsFrom = 20, TurnsTo = 25, Turned = 0.45f, FallsFrom = 25, FallsTo = 31, Stays = 0.08f },
+            new Leafing { OpensFrom = 1, OpensTo = 5, TurnsFrom = 20, TurnsTo = 24, Turned = 1, FallsFrom = 26, FallsTo = 30, Stays = 0.012f },
+            new Leafing { OpensFrom = 2, OpensTo = 6, TurnsFrom = 20, TurnsTo = 25, Turned = 0.45f, FallsFrom = 25, FallsTo = 31, Stays = 0.02f },
             new Leafing { OpensFrom = -2, OpensTo = 2, TurnsFrom = 22, TurnsTo = 28, Turned = 0.35f, FallsFrom = 28, FallsTo = 33, Stays = 0 },
             new Leafing { OpensFrom = 2, OpensTo = 5, TurnsFrom = 21, TurnsTo = 25, Turned = 0.8f, FallsFrom = 25, FallsTo = 28, Stays = 0, BloomsFrom = -4, BloomsTo = 2 },
             new Leafing { Stays = 1 },
             new Leafing { Stays = 1 },
             new Leafing { Stays = 1 },
-            new Leafing { OpensFrom = 0, OpensTo = 4, TurnsFrom = 21, TurnsTo = 27, Turned = 0.5f, FallsFrom = 27, FallsTo = 31, Stays = 0.1f },
+            new Leafing { OpensFrom = 0, OpensTo = 4, TurnsFrom = 21, TurnsTo = 27, Turned = 0.5f, FallsFrom = 27, FallsTo = 31, Stays = 0.03f },
             new Leafing { Stays = 1, BloomsFrom = 5, BloomsTo = 10 },
-            new Leafing { OpensFrom = 0, OpensTo = 4, TurnsFrom = 22, TurnsTo = 27, Turned = 0.4f, FallsFrom = 27, FallsTo = 31, Stays = 0, BloomsFrom = 9, BloomsTo = 15 },
-            new Leafing { OpensFrom = 0, OpensTo = 4, TurnsFrom = 21, TurnsTo = 27, Turned = 0.5f, FallsFrom = 27, FallsTo = 31, Stays = 0 },
+            new Leafing { OpensFrom = 0, OpensTo = 4, TurnsFrom = 22, TurnsTo = 27, Turned = 0.4f, FallsFrom = 27, FallsTo = 31, Stays = 0, BloomsFrom = 9, BloomsTo = 15, FruitsFrom = 21, FruitsTo = 33 },
+            new Leafing { OpensFrom = 0, OpensTo = 4, TurnsFrom = 21, TurnsTo = 27, Turned = 0.5f, FallsFrom = 27, FallsTo = 31, Stays = 0, FruitsFrom = 20, FruitsTo = 36 },
+            new Leafing { OpensFrom = -4, OpensTo = -2.5f, FallsFrom = 1, FallsTo = 3.5f },
         };
 
         public static Leafing Of(Leafy kind) => leafings[(int)kind];
+
+        static readonly (string part, Leafy kind)[] named =
+        {
+            ("plum_flower", Leafy.Blossom), ("maple", Leafy.Maple), ("broad", Leafy.Broad), ("willow", Leafy.Willow), ("plum", Leafy.Plum), ("pine", Leafy.Pine), ("fir", Leafy.Fir), ("bamboo", Leafy.Bamboo),
+            // The giants are camphors: green all the year, like the ivy on the rocks.
+            ("giant", Leafy.Fir), ("vine", Leafy.Fir), ("shrub", Leafy.Shrub), ("fern", Leafy.Shrub), ("azalea", Leafy.Azalea), ("rose", Leafy.Rose), ("berry", Leafy.Berry),
+        };
+
+        /// <summary>How what is called so (a model of the library, a sheet of leaves) goes through the year: the number of its <see cref="Leafy"/>, -1 for what has no leaves.</summary>
+        public static int LeafyOf(string name)
+        {
+            foreach (var (part, kind) in named)
+            {
+                if (name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return (int)kind;
+                }
+            }
+
+            return -1;
+        }
+
+        /// <summary>A tree's own number, 0–1, by its size: the one thing that whoever places a tree, the shader that draws many at once and the squares of the far woods all know of it (GuTreeNumber in Leaves.hlsl).</summary>
+        public static float NumberOf(float scale)
+        {
+            var number = scale * 97.31f;
+
+            return (float)Math.Floor((number - Math.Floor(number)) * 255 + 0.5) / 255;
+        }
 
         /// <summary>Spring climbs the slopes and autumn comes down them: a day for every 300 m, counted from Gu Yue.</summary>
         public static float Later(float height) => (height - 770) / 300;
@@ -341,7 +380,7 @@ namespace GuWorld.Core.Living
             // The height shifts spring one way and autumn the other.
             float late = d - own - Later(height), early = d - own + Later(height);
             // What is left of this year's leaves, and those of the next: a willow opens its first before the year does.
-            var left = d > 12 ? 1 - Ramp(of.FallsFrom, of.FallsTo, early) : Ramp(of.OpensFrom, of.OpensTo, late);
+            var left = d > 12 ? 1 - Ramp(of.FallsFrom, of.FallsTo, early) : Ramp(of.OpensFrom, of.OpensTo, late) * (kind == Leafy.Blossom ? 1 - Ramp(of.FallsFrom, of.FallsTo, late) : 1);
             var next = d > 30 ? Ramp(of.OpensFrom, of.OpensTo, late - Year) : 0;
             var whole = Math.Max(of.Stays, Math.Max(left, next));
             var most = kind == Leafy.Broad && number * 5 % 1 < 0.2f ? 0.6f : kind == Leafy.Maple ? 0.45f + 0.55f * (number * 7.3f % 1) : of.Turned;
@@ -356,16 +395,98 @@ namespace GuWorld.Core.Living
             return (whole, turned);
         }
 
-        /// <summary>What the summer colour of the grass and of the ground under it is multiplied by (linear).</summary>
-        public static (float r, float g, float b) Grass(float d) => (Between(d, 1.20f, 1, 2.05f, 1.35f), Between(d, 1.36f, 1, 1.12f, 1.02f), Between(d, 0.58f, 1, 0.55f, 0.72f));
+        /// <summary>Whether the plums wear their blossom: until the middle of the third day of spring some of it is left, and then their leaves are opening.</summary>
+        public static bool Blossoms(float d) => d > 33 || d < 2.6f;
 
-        public static (float r, float g, float b) Earth(float d) => (Between(d, 1.16f, 1, 1.75f, 1.10f), Between(d, 1.30f, 1, 1.05f, 1.02f), Between(d, 0.62f, 1, 0.52f, 0.92f));
+        /// <summary>How fresh a tree's leaves are, 1 as they open, 0 a week and a half later.</summary>
+        static float Fresh(Leafy kind, float d, float height)
+        {
+            var of = leafings[(int)kind];
+            var late = d - Later(height);
+
+            return d > 30 ? Ramp(of.OpensFrom, of.OpensTo, late - Year) > 1 - Ramp(of.FallsFrom, of.FallsTo, d + Later(height)) ? 1 : 0 : 1 - Ramp(of.OpensTo + 3, of.OpensTo + 9, late);
+        }
+
+        /// <summary>
+        /// A wood of such trees from afar, where no tree is told from another: what the summer's green of its crowns is multiplied by, and what their
+        /// mere brightness is; the sum of the two is its colour (linear). Near by the shader does it for each tree by itself (Leaves.hlsl).
+        /// </summary>
+        public static ((float r, float g, float b) own, (float r, float g, float b) turned) Afar(Leafy kind, float d, float height)
+        {
+            var (leaves, turned) = Leaves(kind, d, height, 0.5f);
+            var fresh = Fresh(kind, d, height);
+            var maple = kind == Leafy.Maple;
+            // The five tones of the broad trees by their shares; a maple between orange and red.
+            var autumn = maple ? (2.36f, 0.62f, 0.065f) : (2.75f, 1.59f, 0.31f);
+            var spring = maple ? (1.43f, 1.94f, 0.23f) : (1.34f, 1.95f, 0.26f);
+            var twigs = maple ? (0.173f, 0.137f, 0.109f) : (0.124f, 0.100f, 0.082f);
+            var went = (turned - 0.10f) / 0.30f;
+            went = went <= 0 ? 0 : went >= 1 ? 1 : went * went * (3 - 2 * went);
+
+            // The brightness of a green crown there is about 0.073; bare ones are seen against the floor of the wood.
+            (float own, float bright) One(float summer, float young, float gold, float bare)
+            {
+                var own = leaves * (1 - went) * (1 - fresh) * (summer + (young - summer) * fresh);
+                var bright = leaves * ((1 - went) * fresh * (summer + (young - summer) * fresh) + went * gold) + (1 - leaves) * bare * 0.8f / 0.073f;
+
+                return (own, bright);
+            }
+
+            var (r, rb) = One(0.77f, spring.Item1, autumn.Item1, twigs.Item1);
+            var (g, gb) = One(0.74f, spring.Item2, autumn.Item2, twigs.Item2);
+            var (b, bb) = One(0.89f, spring.Item3, autumn.Item3, twigs.Item3);
+
+            return ((r, g, b), (rb, gb, bb));
+        }
+
+        /// <summary>How high the ferns stand, 1 in full summer: in winter they lie brown; how many mushrooms there are.</summary>
+        public static float Ferns(float d) => d < 8 ? 0.25f + 0.75f * Ramp(1, 8, d) : Between(d, 1, 1, 0.75f, 0.22f);
+
+        public static float Mushrooms(float d) => Between(d, 0.4f, 1, 1, 0);
+
+        /// <summary>
+        /// What the summer colour of the grass and of the ground under it is multiplied by (linear). The game's own summer green has three quarters as much
+        /// red as green in it: in autumn it must come to straw and rust, not to lemon, and in winter to pale straw.
+        /// </summary>
+        public static (float r, float g, float b) Grass(float d) => (Between(d, 1.10f, 1, 1.95f, 1.75f), Between(d, 1.20f, 1, 0.98f, 0.92f), Between(d, 0.86f, 1, 0.84f, 1.25f));
+
+        public static (float r, float g, float b) Earth(float d) => (Between(d, 1.09f, 1, 1.72f, 1.60f), Between(d, 1.18f, 1, 0.98f, 0.94f), Between(d, 0.84f, 1, 0.74f, 1.20f));
+
+        /// <summary>
+        /// How many metres lower the snow lies at a place than by its height alone (GuSnowEdge in Mountain.hlsl, number for number): its edge
+        /// comes down in tongues as wide as a hillside, and what the eye sees is what the rules know.
+        /// </summary>
+        public static float Edge(float x, float z) => (float)(62 * (Math.Sin(x * 0.0052 + 1.6 * Math.Sin(z * 0.0037)) + Math.Sin(z * 0.0061 + 1.6 * Math.Sin(x * 0.0043) + 2.1))
+            + 34 * Math.Sin(x * 0.017 + z * 0.011 + 1.3 * Math.Sin(z * 0.0152 - x * 0.0071)));
 
         /// <summary>How high the grass stands; how many of the meadow's flowers are out; how much fallen leaf lies on the ground.</summary>
         public static float Tall(float d) => d < 8 ? 0.6f + 0.4f * Ramp(0, 8, d) : Between(d, 1, 1, 0.9f, 0.55f);
 
         public static float Flowers(float d) => Between(d, 1, 0.7f, 0.15f, 0);
         public static float Fallen(float d) => d < 10 ? 0.2f * (1 - Ramp(4, 10, d)) : d < 24 ? 0 : d < 30 ? Ramp(24, 29, d) : 1 - 0.3f * Ramp(30, 36, d);
+
+        // ------------------------------------------------------------------ Beasts
+
+        /// <summary>The share of a kind that is about at this time of the year and in this warmth (times <see cref="Beasts.Awake"/>, which asks the hour and the sky).</summary>
+        public static float Stirs(Beast kind, float d, float warmth)
+        {
+            switch (kind)
+            {
+                case Beast.Cricket: return Between(d, 0.3f, 1, 0.8f, 0) * Ramp(8, 14, warmth);
+                case Beast.Butterfly: return Between(d, 0.8f, 1, 0.4f, 0) * Ramp(13, 18, warmth);
+                // The first of them come to the plums that flower in the last days of winter.
+                case Beast.Bee: return Math.Max(Between(d, 1, 1, 0.4f, 0) * Ramp(11, 16, warmth), d > 36 ? 0.3f * Ramp(8, 12, warmth) : 0);
+                case Beast.Fish: return Between(d, 1, 1, 1, 0.4f);
+                case Beast.Leaf: return d > 24 && d < 31 ? 1.6f : Between(d, 0.15f, 0.1f, 1, 0.1f);
+                case Beast.Petal: return d > 36 || d < 3 ? 1 : d > 8 && d < 11 ? 0.4f : 0;
+                case Beast.Pollen: return Between(d, 1, 0.5f, 0, 0) * Ramp(10, 15, warmth);
+                case Beast.Bird: return Between(d, 1, 0.8f, 0.7f, 0.4f);
+                case Beast.Dragonfly: return Between(d, 0.2f, 1, 0.4f, 0) * Ramp(16, 21, warmth);
+                case Beast.Heron: return Between(d, 1, 1, 1, 0.2f);
+                case Beast.Kite: return Between(d, 1, 1, 1, 0.6f);
+                default: return 1;
+            }
+        }
 
         // ------------------------------------------------------------------ A man (rules only: there is none on the bare mountain yet)
 
@@ -382,6 +503,30 @@ namespace GuWorld.Core.Living
         public static float Felt(float warmth, bool soaked) => warmth - (soaked ? 8 : 0);
     }
 
+    /// <summary>Hours that went by since it was last asked. At midnight the hour turns a frame before the day is counted: that frame has none.</summary>
+    public struct Elapsed
+    {
+        double last;
+        bool begun;
+
+        /// <returns>Less than nought when the day was set back.</returns>
+        public float Next(int day, float hour)
+        {
+            var now = day * 24.0 + hour;
+            var gone = begun ? now - last : 0;
+
+            if (gone < 0 && gone > -25)
+            {
+                return 0;
+            }
+
+            begun = true;
+            last = now;
+
+            return (float)gone;
+        }
+    }
+
     /// <summary>
     /// How deep the snow lies, by the height alone: it falls where it is cold enough, melts where it is not, settles all the
     /// time. What a slope, a hollow or a wood makes of it is the picture's business (<see cref="Held"/>).
@@ -395,6 +540,8 @@ namespace GuWorld.Core.Living
         public const float Hour = 0.026f;
 
         public readonly float[] Depth = new float[Count];
+        /// <summary>How deep it lies on boughs at the same heights: it comes with every fall and is gone in a day or two, sooner where it thaws.</summary>
+        public readonly float[] Boughs = new float[Count];
         /// <summary>It goes up with every change one could see.</summary>
         public int Version { get; private set; } = 1;
         public bool Any { get; private set; }
@@ -428,6 +575,8 @@ namespace GuWorld.Core.Living
 
                 Depth[i] = deep < 0.002f ? 0 : deep;
                 any |= Depth[i] > 0;
+                var bough = Boughs[i] + Hour * pours * Climate.Snowy(warmth) * hours - (0.0016f + 0.006f * Math.Max(0, warmth + 1)) * hours;
+                Boughs[i] = Math.Max(0, Math.Min(0.06f, bough));
             }
 
             Any = any;
@@ -438,6 +587,7 @@ namespace GuWorld.Core.Living
         public void Since(int day, float hour)
         {
             Array.Clear(Depth, 0, Count);
+            Array.Clear(Boughs, 0, Count);
             // Snow of the year before last is no more, but on the summit.
             var from = day - Climate.Year;
 
@@ -448,6 +598,28 @@ namespace GuWorld.Core.Living
                 var sky = Climate.SkyAt(then, clock);
                 Live(1, Climate.DayOf(then, clock), clock, sky, Climate.Under(sky, clock));
             }
+        }
+
+        /// <summary>Of some days the one with the most snow on the heights where one mostly is, at an hour.</summary>
+        public static int Deepest(int from, int to, float hour)
+        {
+            var snow = new SnowCover();
+            int best = from;
+            var most = -1f;
+
+            for (var day = from; day <= to; day++)
+            {
+                snow.Since(day, hour);
+                var lies = Math.Min(0.15f, snow.At(520)) * 2 + Math.Min(0.25f, snow.At(770)) + Math.Min(0.3f, snow.At(1100)) * 0.5f;
+
+                if (lies > most)
+                {
+                    most = lies;
+                    best = day;
+                }
+            }
+
+            return best;
         }
 
         /// <summary>The share of it that stays on a slope so steep (degrees, of the slope's broad shape).</summary>

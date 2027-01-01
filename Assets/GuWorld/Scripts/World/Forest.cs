@@ -777,7 +777,7 @@ namespace GuWorld.World
 
                 for (var i = 0; i < parts.Count; i++)
                 {
-                    next.Materials[lod][i] = MaterialFor(model0.Species, parts[i]);
+                    next.Materials[lod][i] = MaterialFor(model0.Species, Petals(parts[i], model0.Name));
                 }
 
                 // The generator's copy of this level is not needed again.
@@ -846,9 +846,18 @@ namespace GuWorld.World
                     indices[i] = data.Triangles[i] + at;
                 }
 
-                if (boughs && part.Material.StartsWith("leaf:qm_bough") && indices.Length == count / 4 * 6)
+                if (Massif.On && indices.Length == count / 4 * 6 && (part.Material.StartsWith("leaf:qm_leaf") || part.Material.StartsWith("leaf:qm_bough")))
                 {
-                    Stems(vertices, at, count, stems, ways);
+                    // Each card's number rides on its place across the sheet, in whole twos (GuCard in Leaves.hlsl): by it a bare crown leaves most of them out. What is cut off a tree keeps it.
+                    for (var i = 0; i < count; i++)
+                    {
+                        uvs[at + i].x += (1 + i / 4 % 63) * 2 + 0.5f;
+                    }
+
+                    if (boughs && part.Material.StartsWith("leaf:qm_bough"))
+                    {
+                        Stems(vertices, at, count, stems, ways);
+                    }
                 }
 
                 triangles.Add(indices);
@@ -909,6 +918,91 @@ namespace GuWorld.World
                     ways[i + k] = new Vector4(way.x, way.y, way.z, k < 2 ? 0 : along);
                 }
             }
+        }
+
+        /// <summary>Petals and berries are out at their own time of the year: those of a kind that has one get a material of their own.</summary>
+        public static string Petals(string part, string model)
+        {
+            if (part != "extra" || model == null || !WorldMode.Empty)
+            {
+                return part;
+            }
+
+            var kind = Core.Living.Climate.LeafyOf(model);
+
+            return kind == (int)Core.Living.Climate.Leafy.Azalea || kind == (int)Core.Living.Climate.Leafy.Rose || kind == (int)Core.Living.Climate.Leafy.Berry ? part + ":" + kind : part;
+        }
+
+        static readonly List<(Material material, string name)> plums = new List<(Material, string)>();
+        static bool blossom;
+
+        /// <summary>The plums flower on the bare wood before their leaves open: their sprays and boughs are other pictures then.</summary>
+        public static void Blossom(bool now)
+        {
+            if (now == blossom)
+            {
+                return;
+            }
+
+            blossom = now;
+
+            foreach (var (material, name) in plums)
+            {
+                Blossom(material, name);
+            }
+        }
+
+        static void Blossom(Material material, string name)
+        {
+            var wears = blossom ? name + "_flower" : name;
+            var texture = Resources.Load<Texture2D>("Trees/" + wears);
+
+            if (texture == null)
+            {
+                return;
+            }
+
+            texture.wrapMode = TextureWrapMode.Clamp;
+            material.SetTexture("_BaseMap", texture);
+            material.SetFloat("_Leafy", Core.Living.Climate.LeafyOf(wears));
+            Bare(material, wears);
+        }
+
+        static readonly Dictionary<string, Texture2D> bares = new Dictionary<string, Texture2D>();
+
+        /// <summary>
+        /// What is left of a sheet of leaves when they fall (qm_..._bare.bytes: the sheet's width, height and number of sizes, then each size's dots from the
+        /// bottom row up): each leaf's own number and the bare twigs behind them. Only the kinds that shed their leaves have one; without it none falls.
+        /// </summary>
+        static void Bare(Material material, string name)
+        {
+            if (!bares.TryGetValue(name, out var sheet) || sheet == null)
+            {
+                var data = Resources.Load<TextAsset>("Trees/" + name + "_bare");
+
+                if (data == null)
+                {
+                    return;
+                }
+
+                var bytes = data.bytes;
+                int wide = System.BitConverter.ToInt32(bytes, 0), high = System.BitConverter.ToInt32(bytes, 4), sizes = System.BitConverter.ToInt32(bytes, 8);
+                // The nearest dot and nothing between: a leaf's number is never the mean of two.
+                sheet = new Texture2D(wide, high, TextureFormat.RG16, sizes, true) { name = name + " bare", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+                var at = 12;
+
+                for (var size = 0; size < sizes; size++)
+                {
+                    sheet.SetPixelData(bytes, size, at);
+                    at += 2 * Mathf.Max(1, wide >> size) * Mathf.Max(1, high >> size);
+                }
+
+                sheet.Apply(false, true);
+                Resources.UnloadAsset(data);
+                bares[name] = sheet;
+            }
+
+            material.SetTexture("_Bare", sheet);
         }
 
         /// <summary>The material of one part of a kind of tree: its bark (with the moss), its foliage, the rest.</summary>
@@ -979,8 +1073,19 @@ namespace GuWorld.World
                         // From the near to the far, and the ground after them (its shader asks for 2445): what a crown hides is not painted at all.
                         material.renderQueue = name.StartsWith("qm_leaf") ? 2440 : 2442;
                         material.SetFloat("_Boughs", name.StartsWith("qm_bough") ? 1 : 0);
-                        material.SetFloat("_Turn", name.EndsWith("_maple") || name == "qm_far" ? Autumn.Red : 0);
-                        material.SetFloat("_TurnBy", name == "qm_far" ? 1 : 0);
+                        material.SetFloat("_Leafy", Core.Living.Climate.LeafyOf(name));
+                        Bare(material, name);
+
+                        if (name == "qm_leaf_plum" || name == "qm_bough_plum")
+                        {
+                            plums.Add((material, name));
+                            Blossom(material, name);
+                        }
+
+                        if (name == "qm_far")
+                        {
+                            FarCrowns.Wear(material);
+                        }
                     }
                 }
                 else
@@ -1018,13 +1123,19 @@ namespace GuWorld.World
                 // Floes, shards, needles of frost, icicles.
                 material = IceSheets.Solid;
             }
-            else if (part == "extra")
+            else if (part.StartsWith("extra"))
             {
                 // Petals, berries, spikes from Blender: coloured by their vertices as the eye sees them, seen from both sides.
                 material = new Material(vertexLit) { name = "Petals and berries" };
                 material.SetFloat("_Seen", 1);
                 material.SetFloat("_Cull", 0);
                 material.SetFloat("_Sway", 0.012f);
+
+                if (part.Length > 6 && int.TryParse(part.Substring(6), out var kind))
+                {
+                    var year = Core.Living.Climate.Of((Core.Living.Climate.Leafy)kind);
+                    material.SetVector("_Blooms", new Vector4(year.BloomsFrom, year.BloomsTo, year.FruitsFrom, year.FruitsTo));
+                }
             }
             else if (part == "glow")
             {

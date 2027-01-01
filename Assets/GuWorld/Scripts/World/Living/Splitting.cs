@@ -97,7 +97,12 @@ namespace GuWorld.World
             switch (h.Kind)
             {
                 case Happening.What.StoneMoved:
-                    Sound.AudioDirector.Play("hit_stone", at, Mathf.Clamp01(0.3f + h.Amount * 0.1f), 0.15f);
+                    // One that only settles in its pit is heard once.
+                    if (h.By.Kind != ImpactKind.Weight || !loose.ContainsKey(h.Key))
+                    {
+                        Sound.AudioDirector.Play("hit_stone", at, Mathf.Clamp01(0.3f + h.Amount * 0.1f), 0.15f);
+                    }
+
                     var moved = Freed(h.Key);
 
                     if (moved != null)

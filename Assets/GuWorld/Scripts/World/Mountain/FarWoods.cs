@@ -122,7 +122,8 @@ namespace GuWorld.World
             woods.far = Far;
             woods.material = new Material(Forest.MaterialFor(Trees.WildPlum, "leaf:qm_far")) { name = "The far woods" };
             woods.material.SetFloat("_Sway", 0);
-            woods.material.SetFloat("_TurnBy", 2);
+            // The squares know their trees' kinds and numbers by heart: no square is put together anew when the season changes.
+            woods.material.SetFloat("_Told", 1);
             woods.material.enableInstancing = false;
             // After the ground: much of it stands behind a ridge.
             woods.material.renderQueue = 2458;
@@ -230,7 +231,8 @@ namespace GuWorld.World
                         continue;
                     }
 
-                    var card = Cards.Of(Trees.All[tree.Species].Models[library.Choose(tree)].Name);
+                    var name = Trees.All[tree.Species].Models[library.Choose(tree)].Name;
+                    var card = Cards.Of(name);
 
                     if (card == null || card.Height < Least * 0.7f || (tile.Leave != null && System.Array.IndexOf(tile.Leave, LivingWorld.KeyOf(tree.At.X, tree.At.Z)) >= 0))
                     {
@@ -243,7 +245,8 @@ namespace GuWorld.World
                     float sin = Mathf.Sin(turn), cos = Mathf.Cos(turn);
                     var foot = new Vector3(tree.At.X - tile.Origin.x, plan.Land.Height(tree.At.X, tree.At.Z) - 0.1f - tile.Origin.y, tree.At.Z - tile.Origin.z);
                     var from = corners.Count;
-                    var turned = tree.Species == Autumn.Kind ? (byte)Mathf.Clamp(Mathf.RoundToInt(Autumn.Of(scale) * 255), 0, 255) : (byte)0;
+                    var number = (byte)Mathf.RoundToInt(Climate.NumberOf(scale) * 255);
+                    var leafy = (sbyte)(Climate.LeafyOf(name) + 1);
 
                     for (var i = 0; i < card.Count; i++)
                     {
@@ -253,8 +256,8 @@ namespace GuWorld.World
                         var at = foot + new Vector3((x * cos + z * sin) * scale, y * scale, (z * cos - x * sin) * scale);
                         corners.Add(new Corner
                         {
-                            At = at, Nx = Short(nx * cos + nz * sin), Ny = Short(card.Normals[i * 3 + 1]), Nz = Short(nz * cos - nx * sin),
-                            Colour = new Color32(card.Colours[i * 4], card.Colours[i * 4 + 1], card.Colours[i * 4 + 2], turned),
+                            At = at, Nx = Short(nx * cos + nz * sin), Ny = Short(card.Normals[i * 3 + 1]), Nz = Short(nz * cos - nx * sin), Nw = leafy,
+                            Colour = new Color32(card.Colours[i * 4], card.Colours[i * 4 + 1], card.Colours[i * 4 + 2], number),
                             U = (ushort)(Mathf.Clamp01(card.Uvs[i * 2]) * 65535), V = (ushort)(Mathf.Clamp01(card.Uvs[i * 2 + 1]) * 65535),
                         });
                         low = Vector3.Min(low, at);

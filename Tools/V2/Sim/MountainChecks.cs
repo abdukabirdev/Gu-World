@@ -337,7 +337,7 @@ static class MountainChecks
 
         if (paint)
         {
-            Paint(plan, Path.Combine(folder, "land.png"));
+            Paint(plan, Path.Combine(folder, "land.png"), Path.Combine(folder, "land_year.png"));
         }
     }
 
@@ -641,13 +641,18 @@ static class MountainChecks
 
     static double Linear(int c) => Math.Pow(c / 255.0, 2.2);
 
-    static void Paint(WorldPlan plan, string file)
+    /// <summary>The mountain in full summer, and beside it what of each dot goes with the year: its turf, its trees that shed their leaves, its maples (Mountain.hlsl, GuOfYear).</summary>
+    static void Paint(WorldPlan plan, string file, string yearly)
     {
         const int size = 2048;
         var pixels = new byte[size * size * 3];
+        // At half the size: what grows there changes more slowly than its light.
+        var shares = new float[size / 2 * (size / 2) * 3];
         var each = 16000f / size;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var wood = 0L;
+        // Two rows of the one make a row of the other.
+        var rows = Enumerable.Range(0, size / 2).Select(_ => new object()).ToArray();
 
         Parallel.For(0, size, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 4) }, j =>
         {
@@ -657,6 +662,7 @@ static class MountainChecks
             for (var i = 0; i < size; i++)
             {
                 double r = 0, g = 0, b = 0;
+                float turf = 0, broad = 0, maples = 0;
 
                 // Four looks into each pixel, so its patches have soft edges.
                 for (var s = 0; s < 4; s++)
@@ -677,19 +683,14 @@ static class MountainChecks
 
                     // The crowns over the ground, each pixel of them a little lighter or darker.
                     var cover = Noise.Smooth(0.08f, 0.75f, at.Wood) * (0.52 + 0.42 * at.Thick) * (at.Grove > 0.35f ? 1 : 0.92);
+                    var crown = cover > 0.01 ? (float)cover : 0;
+                    var green = (weights[Surface.Grass] + 0.6f * weights[Surface.Moss]) * (1 - crown);
 
                     if (cover > 0.01)
                     {
                         var c = crowns[at.Most];
                         var light = 0.40 + 0.46 * Noise.Hash01((int)Math.Floor(x / 4), (int)Math.Floor(z / 4), 77);
                         double cr = Linear(c >> 16), cg = Linear(c >> 8 & 255), cb = Linear(c & 255);
-
-                        if (at.Most == MountainWoods.Maple)
-                        {
-                            // Each crown has turned in its own way.
-                            (cr, cg, cb) = Autumn.Paint(cr, cg, cb, Autumn.Of(1 + Noise.Hash01((int)Math.Floor(x / 7), (int)Math.Floor(z / 7), 78)));
-                        }
-
                         pr += (cr * light - pr) * cover;
                         pg += (cg * light - pg) * cover;
                         pb += (cb * light - pb) * cover;
@@ -707,16 +708,22 @@ static class MountainChecks
                     {
                         var foot = plan.Waters.Rivers[river].Def.Id == "Foot";
                         (pr, pg, pb) = foot ? (0.20, 0.165, 0.09) : (0.16, 0.20, 0.20);
+                        crown = green = 0;
                     }
                     else if (Vec2.Distance(new Vec2(x, z), Massif.PoolAt) < Massif.PoolRadius)
                     {
                         (pr, pg, pb) = (0.10, 0.16, 0.16);
+                        crown = green = 0;
                     }
                     else if (at.Marsh > 0.05f && h < Massif.MarshLevel)
                     {
                         (pr, pg, pb) = (0.012, 0.014, 0.014);
+                        crown = green = 0;
                     }
 
+                    turf += green / 4 * (1 - (float)yard);
+                    maples += at.Most == MountainWoods.Maple ? crown / 4 : 0;
+                    broad += at.Most == MountainWoods.Broad || at.Most == MountainWoods.Willow || at.Most == MountainWoods.Plum ? crown / 4 : 0;
                     r += pr / 4;
                     g += pg / 4;
                     b += pb / 4;
@@ -727,12 +734,23 @@ static class MountainChecks
                 pixels[o] = Byte(r);
                 pixels[o + 1] = Byte(g);
                 pixels[o + 2] = Byte(b);
+                var y = ((size - 1 - j) / 2 * (size / 2) + i / 2) * 3;
+
+                lock (rows[(size - 1 - j) / 2])
+                {
+                    shares[y] += turf / 4;
+                    shares[y + 1] += broad / 4;
+                    shares[y + 2] += maples / 4;
+                }
             }
 
             System.Threading.Interlocked.Add(ref wood, trees);
         });
 
         Png(file, size, size, pixels);
+        Png(yearly, size / 2, size / 2, shares.Select(s => (byte)Math.Max(0, Math.Min(255, s * 255 + 0.5f))).ToArray());
+        double Mean(int of) => shares.Where((_, i) => i % 3 == of).Average(s => (double)s);
+        Console.WriteLine($"  what goes with the year: {yearly}, {new FileInfo(yearly).Length / 1024} KB, turf {Mean(0):0%}, broad trees {Mean(1):0%}, maples {Mean(2):0%}");
         Console.WriteLine($"  the mountain from afar: {file}, {new FileInfo(file).Length / 1024} KB, woods on {wood / 4.0 / size / size:0%}, {clock.Elapsed.TotalSeconds:0} s");
     }
 

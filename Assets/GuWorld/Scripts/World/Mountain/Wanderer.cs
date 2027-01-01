@@ -127,8 +127,8 @@ namespace GuWorld.World
         void Go(Vector2 asked, float dt)
         {
             var at = transform.position;
-            var wet = Ground.Plan != null && Ground.Plan.Waters.Wet(new Core.Gen.Vec2(at.x, at.z), out var level) ? level - at.y : 0;
-            wet = Mathf.Max(wet, LivingField.Deep(at.x, at.z));
+            var stands = LivingField.Stands(at.x, at.z);
+            var wet = Mathf.Max(float.IsNaN(stands) ? 0 : stands - at.y, LivingField.Deep(at.x, at.z));
             var swims = wet > 1.35f;
             var speed = swims ? 1.6f : (Led?.run ?? Keys.Shift ? Run : Walk) * Mathf.Lerp(1, 0.45f, Mathf.Clamp01(wet / 1.2f));
             var way = Quaternion.Euler(0, yaw, 0) * new Vector3(asked.x, 0, asked.y);

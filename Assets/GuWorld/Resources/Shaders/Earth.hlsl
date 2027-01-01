@@ -78,9 +78,17 @@ GuEarth GuEarthAt(int n, float3 at, float3 px, float3 py, half3 normal, half dam
 
     [branch] if (w.y > 0)
     {
-        half3 k = SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarthReliefs, sampler_GuEarths, at.xz, n, px.xz, py.xz).rgb;
-        c += SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarths, sampler_GuEarths, at.xz, n, px.xz, py.xz).rgb * w.y;
-        lie.xz += (k.xy * 2 - 1) * w.y;
+        // Sand lies in layers, and they are level: seen from above they run across the way a slope falls, not down it like the boards of a roof.
+        bool aside = n == 4 && abs(normal.x) > abs(normal.z) * (0.70 + 0.60 * frac(sin(dot(floor(at.xz * 5), float2(12.9898, 78.233))) * 43758.5453));
+        float2 on = aside ? at.zx : at.xz, dx = aside ? px.zx : px.xz, dy = aside ? py.zx : py.xz;
+        half3 k = SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarthReliefs, sampler_GuEarths, on, n, dx, dy).rgb;
+        half2 leans = (k.xy * 2 - 1) * w.y;
+        half3 top = SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarths, sampler_GuEarths, on, n, dx, dy).rgb;
+        // On the floor of a pit one layer lies open, not all of them side by side.
+        half level = n == 4 ? smoothstep(0.90, 0.98, abs(normal.y)) : 0;
+        [branch] if (level > 0.01) { top = lerp(top, GuSandLevel(on, dx, dy), level); }
+        c += top * w.y;
+        lie.xz += aside ? leans.yx : leans;
         high += k.z * w.y;
     }
 

@@ -63,6 +63,27 @@ static class ClimateChecks
         check("sleet between", Climate.FallsAt(Sky.Rain, 2) == Falls.Sleet && Climate.FallsAt(Sky.Rain, 4) == Falls.Rain && Climate.FallsAt(Sky.Clear, -9) == Falls.Nothing, "");
         check("the sky seen from the heights", Climate.SeenAt(Sky.Storm, -2) == Sky.Snow && Climate.SeenAt(Sky.Storm, 12) == Sky.Storm && Climate.SeenAt(Sky.Snow, 9) == Sky.Rain, "");
 
+        // Rime: from the foot up on a clear winter night, in spring and autumn from the middle of the mountain, never in summer, never by day.
+        float Cold(float d) => Climate.ColdFrom(Climate.Warmth(d, 3, Sky.Clear, 0));
+        check("rime of a cold clear night", Cold(35) < 0 && Cold(5) > 600 && Cold(5) < 1500 && Cold(15) > 2306 && Climate.Rime(3) == 1 && Climate.Rime(14) == 0 && Climate.Rime(9.5f) == 0, $"spring from {Cold(5):0} m, summer from {Cold(15):0} m");
+
+        // The snow's edge goes up and down by a hillside, and on the whole lies where the height says.
+        double sum = 0;
+        float lowest = 0, highest = 0, steepest = 0;
+        var of = 0;
+
+        for (var z = -16000; z <= 16000; z += 160)
+        {
+            for (var x = -16000; x <= 16000; x += 160)
+            {
+                var edge = Climate.Edge(x, z);
+                (lowest, highest, sum, of) = (Math.Min(lowest, edge), Math.Max(highest, edge), sum + edge, of + 1);
+                steepest = Math.Max(steepest, Math.Max(Math.Abs(Climate.Edge(x + 10, z) - edge), Math.Abs(Climate.Edge(x, z + 10) - edge)));
+            }
+        }
+
+        check("the snow's edge", lowest > -160 && lowest < -110 && highest < 160 && highest > 110 && Math.Abs(sum / of) < 4 && steepest < 20, $"{lowest:0}…{highest:0} m, mean {sum / of:0.0}, {steepest / 10:0.00} m in a metre");
+
         // The weather's chances over a hundred years.
         var seen = new int[4, 6];
 
@@ -178,11 +199,91 @@ static class ClimateChecks
         {
             foreach (Climate.Leafy kind in Enum.GetValues(typeof(Climate.Leafy)))
             {
-                full &= Mean(kind, d, 1200).leaves > 0.97f;
+                full &= kind == Climate.Leafy.Blossom ? Mean(kind, d, 1200).leaves == 0 : Mean(kind, d, 1200).leaves > 0.97f;
             }
         }
 
         check("all in leaf from the ninth day to the nineteenth", full, "");
+
+        // The plum: bare, then in blossom, then in leaf, and never for long with neither.
+        float BlossomOn(float d) => Mean(Climate.Leafy.Blossom, d, 500).leaves;
+        check("the plum flowers on bare wood in the last days of winter", BlossomOn(34) < 0.05f && BlossomOn(38.5f) > 0.9f && BlossomOn(0.5f) > 0.7f && BlossomOn(6) < 0.02f && Mean(Climate.Leafy.Plum, 38.5f, 500).leaves < 0.03f && Mean(Climate.Leafy.Plum, 7, 500).leaves > 0.95f,
+            $"{BlossomOn(34):0.00} {BlossomOn(38.5f):0.00} {BlossomOn(0.5f):0.00} {BlossomOn(2.6f):0.00} {BlossomOn(6):0.00}; leaves {Mean(Climate.Leafy.Plum, 2.6f, 500).leaves:0.00} {Mean(Climate.Leafy.Plum, 4, 500).leaves:0.00}");
+        check("its picture is changed while the blossom lasts", Climate.Blossoms(36) && Climate.Blossoms(1) && !Climate.Blossoms(5) && !Climate.Blossoms(20), "");
+
+        // What is called so goes so through the year.
+        bool Is(string name, Climate.Leafy kind) => Climate.LeafyOf(name) == (int)kind;
+        check("names and kinds", Is("qm_leaf_plum", Climate.Leafy.Plum) && Is("qm_bough_plum_flower", Climate.Leafy.Blossom) && Is("Maple_Old", Climate.Leafy.Maple) && Is("Giant_Old_A", Climate.Leafy.Fir) && Is("Azalea_Broken", Climate.Leafy.Azalea) && Is("Wild_Rose", Climate.Leafy.Rose)
+            && Is("Red_Berry", Climate.Leafy.Berry) && Is("Fern_Large", Climate.Leafy.Shrub) && Climate.LeafyOf("Dead_Adult") < 0 && Climate.LeafyOf("qm_rock") < 0, "");
+
+        // A tree's number is its own, by its size, and all numbers are about as many.
+        var tenths = new int[10];
+
+        for (var i = 0; i < 5000; i++)
+        {
+            tenths[Math.Min(9, (int)(Climate.NumberOf(0.7f + i * 0.0001337f) * 10))]++;
+        }
+
+        check("numbers by size are spread evenly", Array.TrueForAll(tenths, n => n > 330 && n < 670) && Climate.NumberOf(1.0734f) == Climate.NumberOf(1.0734f), string.Join(" ", tenths));
+
+        // The woods from afar: green in summer, red or gold in autumn, the twigs' grey in winter; no jump from one day's hour to the next.
+        (float r, float g, float b) Seen(Climate.Leafy kind, float d, float height)
+        {
+            var (own, turned) = Climate.Afar(kind, d, height);
+            // A summer crown there: its green, its brightness.
+            return (0.055f * own.r + 0.073f * turned.r, 0.087f * own.g + 0.073f * turned.g, 0.032f * own.b + 0.073f * turned.b);
+        }
+
+        var green = Seen(Climate.Leafy.Maple, 15, 700);
+        var scarlet = Seen(Climate.Leafy.Maple, 25, 700);
+        var bare = Seen(Climate.Leafy.Broad, 35, 700);
+        check("woods from afar", green.g > green.r * 1.3f && scarlet.r > scarlet.g * 2.5f && Math.Abs(bare.r - bare.g) < 0.04f && bare.r < 0.12f, $"summer {green.r:0.000} {green.g:0.000} {green.b:0.000}, autumn {scarlet.r:0.000} {scarlet.g:0.000} {scarlet.b:0.000}, winter {bare.r:0.000} {bare.g:0.000} {bare.b:0.000}");
+        var leap = 0f;
+        var leapAt = 0f;
+
+        for (var d = 0f; d < 40; d += 0.05f)
+        {
+            foreach (var kind in new[] { Climate.Leafy.Maple, Climate.Leafy.Broad })
+            {
+                var a = Seen(kind, d, 900);
+                var b = Seen(kind, (d + 0.05f) % 40, 900);
+                var by = Math.Max(Math.Abs(a.r - b.r), Math.Max(Math.Abs(a.g - b.g), Math.Abs(a.b - b.b)));
+                (leap, leapAt) = by > leap ? (by, d) : (leap, leapAt);
+            }
+        }
+
+        check("they change without a jump", leap < 0.02f, $"{leap:0.000} at day {leapAt:0.0}");
+
+        // Beasts by the season.
+        check("beasts keep to their season", Climate.Stirs(Beast.Cricket, 15, 24) > 0.9f && Climate.Stirs(Beast.Cricket, 35, 3) == 0 && Climate.Stirs(Beast.Butterfly, 15, 10) == 0 && Climate.Stirs(Beast.Dragonfly, 15, 27) > 0.9f && Climate.Stirs(Beast.Leaf, 27, 12) > 1.5f
+            && Climate.Stirs(Beast.Bee, 38, 13) > 0.25f && Climate.Stirs(Beast.Petal, 38, 5) == 1 && Climate.Stirs(Beast.Petal, 20, 25) == 0, "");
+
+        // Snow on the boughs: it comes with the fall and goes before the snow on the ground does.
+        var fell = new SnowCover();
+
+        for (var h = 0; h < 10; h++)
+        {
+            fell.Live(1, 35, h, Sky.Snow, -4);
+        }
+
+        int onTop = (int)(1300 / SnowCover.Every);
+        float laid = fell.Boughs[onTop], ground = fell.Depth[onTop];
+
+        for (var h = 10; h < 34; h++)
+        {
+            fell.Live(1, 35 + h / 24, h % 24, Sky.Clear, 2);
+        }
+
+        check("boughs are white after a fall and clear within a day, the ground is not", laid > 0.03f && fell.Boughs[onTop] < 0.01f && ground > 0.08f && fell.Depth[onTop] > 0.02f, $"{laid * 100:0.0} and {ground * 100:0} cm, then {fell.Boughs[onTop] * 100:0.0} and {fell.Depth[onTop] * 100:0} cm");
+        watch.Restart();
+        var whitest = SnowCover.Deepest(33, 39, 12);
+        check("the key finds a white day in the middle of winter", whitest >= 33 && whitest <= 39, $"day {whitest}, {watch.ElapsedMilliseconds} ms");
+
+        // The clock: at midnight the hour turns a frame before the day is counted.
+        var clock = new Elapsed();
+        clock.Next(3, 23.9f);
+        float still = clock.Next(3, 0.01f), midnight = clock.Next(4, 0.02f), on = clock.Next(4, 1.02f), back = clock.Next(1, 5);
+        check("midnight is no jump, and a day set back is known", still == 0 && Math.Abs(midnight - 0.12f) < 0.01f && Math.Abs(on - 1) < 0.01f && back < 0, $"{still:0.00} {midnight:0.00} {on:0.00} {back:0.0}");
 
         // From season to season by the key.
         var when = 14;

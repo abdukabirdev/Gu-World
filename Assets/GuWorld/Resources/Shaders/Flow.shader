@@ -112,6 +112,20 @@ Shader "GuWorld/Flow"
                 return slope + NoiseGrad(p).yz * 0.30;
             }
 
+            // Small leaves on its face: one in most cells of half a metre, each of its own size, turned its own way, brown or olive. Returns how much of one is there.
+            half Litter(float2 p, out half3 leaf)
+            {
+                float2 q = p * 2.1, cell = floor(q);
+                float one = Chance(cell + 41), two = Chance(cell + 73), turn = one * 6.2832 * 7;
+                float2 off = q - cell - (0.22 + 0.56 * float2(Chance(cell + 5), Chance(cell + 19)));
+                off = float2(off.x * cos(turn) + off.y * sin(turn), off.y * cos(turn) - off.x * sin(turn));
+                float half_ = lerp(0.030, 0.085, two * two);
+                float along = off.x / half_;
+                leaf = lerp(half3(0.16, 0.085, 0.030), half3(0.085, 0.090, 0.028), step(0.62, frac(one * 13.7))) * (0.6 + 0.9 * two) * (abs(off.y) < half_ * 0.06 ? 1.35 : 1);
+
+                return step(0.25, one) * smoothstep(0.02, -0.02, abs(off.y) / half_ - 0.42 * (1 - along * along));
+            }
+
             // The slope of the rings that the drops of rain leave, one drop at a time in each cell.
             float2 Rings(float2 p)
             {
@@ -185,22 +199,45 @@ Shader "GuWorld/Flow"
                     glitter = min(2.5, GuGlitter(at.xz, normal, view, sun.direction, 0.04 + 0.6 * rough, fine) * _Sun * 0.33) * open * saturate(deep * 40);
                 }
 
-                // White where it breaks: in flecks that go with the current, and a thin line of it along a bank it runs by.
-                float fleck = NoiseGrad(pa * 5.1).x * 0.5 + NoiseGrad(pa * 13).x * 0.5, other = NoiseGrad(pb * 5.1).x * 0.5 + NoiseGrad(pb * 13).x * 0.5;
-                float froth = 0.5 + ((fleck - 0.5) * share + (other - 0.5) * (1 - share)) / sqrt(max(0.3, share * share + (1 - share) * (1 - share)));
-                // A thin film over the grass has not enough in it to froth up, and froth is lace: full of holes.
+                // White where it breaks: lace that goes with the current, and a thin line of it along a bank it runs by.
+                // A thin film over the grass has not enough in it to froth up.
                 half white = max(input.water.y * (0.45 + 0.55 * saturate(deep * 28)), struck.z * 0.9);
-                half lace = smoothstep(0.22, 0.68, NoiseGrad(pa * 34).x * share + NoiseGrad(pb * 34).x * (1 - share));
-                half foam = smoothstep(0.78 - 0.50 * white, 0.96 - 0.40 * white, froth) * saturate(white * 2.2) * lerp(0.40, 1, lace);
-                foam = max(foam, smoothstep(0.035, 0.008, deep) * smoothstep(0.15, 0.5, fast) * smoothstep(0.42, 0.66, froth) * 0.5);
+                half foam = 0, light = 1;
+
+                [branch] if (white > 0.01)
+                {
+                    half la, lb;
+                    foam = GuFoam(pa, white, la) * share + GuFoam(pb, white, lb) * (1 - share);
+                    light = la * share + lb * (1 - share);
+                }
+
+                half edge = smoothstep(0.035, 0.008, deep) * smoothstep(0.15, 0.5, fast);
+
+                [branch] if (edge > 0.01)
+                {
+                    foam = max(foam, edge * smoothstep(0.42, 0.66, NoiseGrad(pa * 9).x * share + NoiseGrad(pb * 9).x * (1 - share)) * 0.5);
+                }
 
                 half alpha = saturate(hides * (1 - fresnel) + fresnel);
                 half3 colour = lerp(body * hides, sky, fresnel) / max(0.05, alpha) + sun.color * glitter;
                 alpha = saturate(alpha + glitter);
-                colour = lerp(colour, _Foam.rgb * lerp(1, 0.75 + 0.5 * own, mud) * (sun.color * (0.25 + 0.5 * open) + sky0) * 0.52, foam);
+
+                // On what stands still lie leaves and crumbs, two to six on a metre: without them a round pool is a disc of paint.
+                half still = saturate(1.3 - fast * 8) * saturate(deep * 30) * saturate(1.5 - fine * 110);
+
+                [branch] if (still > 0.02)
+                {
+                    half3 leaf;
+                    half lies = Litter(at.xz + 0.03 * sin(_Time.y * float2(0.31, 0.23) + at.zx * 0.7), leaf) * still;
+                    colour = lerp(colour, leaf * (sun.color * saturate(sun.direction.y) * lerp(0.25, 1, open) + sky0), lies);
+                    alpha = lerp(alpha, 1, lies);
+                }
+
+                colour = lerp(colour, _Foam.rgb * lerp(1, 0.75 + 0.5 * own, mud) * (sun.color * (0.25 + 0.5 * open) + sky0) * 0.52 * light, foam);
                 alpha = lerp(alpha, 0.88, foam);
                 // It ends in nothing, over the last centimetre.
-                alpha *= smoothstep(0, 0.012, deep) * saturate(input.water.w);
+                // Beside a river it is there in full by the middle of the step, and only then the river's own face goes from under it.
+                alpha *= smoothstep(0, 0.012, deep) * smoothstep(0, 0.5, input.water.w);
 
                 return half4(GuMisted(colour, input.fog), alpha);
             }

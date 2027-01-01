@@ -4,6 +4,7 @@ using GuWorld.Actors;
 using GuWorld.Core.Gen;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Climate = GuWorld.Core.Living.Climate;
 
 namespace GuWorld.World
 {
@@ -34,6 +35,11 @@ namespace GuWorld.World
             public Vector2 Centre;
             public float Far;
             public MeshRenderer Renderer;
+            /// <summary>How it stands by the time of the year: as the great river does (1), as a brook (0), between the two near a brook's mouth (of each corner its own); below nought: always the same.</summary>
+            public float Great = -1;
+            public float[] Nears;
+            public Mesh Mesh;
+            public Vector3[] At;
         }
 
         static MountainScene instance;
@@ -239,6 +245,9 @@ namespace GuWorld.World
             var land = Take("land");
             land.wrapMode = TextureWrapMode.Clamp;
             Shader.SetGlobalTexture("_GuLand", land);
+            var year = Take("land_year");
+            year.wrapMode = TextureWrapMode.Clamp;
+            Shader.SetGlobalTexture("_GuLandYear", year);
             var lies = new Texture2D(LieSize, LieSize, TextureFormat.RG16, true, true) { name = "The mountain's slopes", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 2 };
             lies.SetPixelData(work.Lies, 0);
             lies.Apply(true, true);
@@ -432,13 +441,19 @@ namespace GuWorld.World
 
             var root = new GameObject("Water").transform;
             root.SetParent(transform, false);
-            var clear = Of(shader, "Mountain water", new Color(0.02f, 0.10f, 0.11f), new Color(0.12f, 0.29f, 0.26f), 1.9f, 1.8f, 0.6f, 0.42f, 1.3f);
+            Shader.SetGlobalTexture("_GuFoamMap", Resources.Load<Texture2D>("Ground/foam"));
+            var clear = Of(shader, "Mountain water", new Color(0.02f, 0.10f, 0.11f), new Color(0.12f, 0.29f, 0.26f), 1.9f, 1.8f, 0.16f, 0.12f, 1.3f);
+            clear.SetFloat("_Sparks", 0.119f);
             // The river at the foot carries the yellow loess of its upper lands.
-            var muddy = Of(shader, "Muddy water", new Color(0.20f, 0.155f, 0.075f), new Color(0.33f, 0.27f, 0.15f), 0.5f, 1.1f, 0.45f, 0.88f, 0.5f);
-            var still = Of(shader, "The pool's water", new Color(0.015f, 0.075f, 0.085f), new Color(0.10f, 0.26f, 0.23f), 2.6f, 0.5f, 0.24f, 0.5f, 0);
+            var muddy = Of(shader, "Muddy water", new Color(0.20f, 0.138f, 0.050f), new Color(0.37f, 0.27f, 0.11f), 0.5f, 1.1f, 0.08f, 0.88f, 0.5f);
+            muddy.SetColor("_MirrorTint", new Color(0.94f, 0.86f, 0.70f));
+            muddy.SetFloat("_Muddy", 1);
+            var still = Of(shader, "The pool's water", new Color(0.015f, 0.075f, 0.085f), new Color(0.10f, 0.26f, 0.23f), 2.6f, 0.5f, 0.06f, 0.5f, 0);
+            still.SetFloat("_Sparks", 0.069f);
             var black = Of(shader, "Black water", new Color(0.0040f, 0.0040f, 0.0046f), new Color(0.0130f, 0.0112f, 0.0100f), 0.30f, 0.05f, 0.02f, 0.94f, 0);
             // Still and nearly black: no wind comes down between the reeds. Flat to the eye it is a mirror of the sky; a violet film lies on it here and there, duckweed along the peat.
             black.SetFloat("_Ripples", 0.05f);
+            black.SetFloat("_Sparks", 0.038f);
             black.SetFloat("_Mirror", 0.66f);
             black.SetColor("_MirrorTint", new Color(0.86f, 0.88f, 0.90f));
             black.SetColor("_Film", new Color(0.87f, 0.84f, 0.93f));
@@ -446,19 +461,39 @@ namespace GuWorld.World
             black.SetFloat("_Weed", 1);
             black.SetTexture("_WeedMap", Resources.Load<Texture2D>("Ground/duckweed"));
 
+            (loess, brooks) = (muddy, clear);
+
             foreach (var river in plan.Waters.Rivers)
             {
                 const int piece = 50;
-                var great = river.Def.Id == "Foot";
+                var great = river.Def.Id == Massif.Great;
+                var mouth = great ? null : Mouth(plan, river);
 
                 for (var from = 0; from < river.Points.Count - 1; from += piece)
                 {
-                    var data = Shapes.River(river.Points, river.Levels, river.Widths, from, Mathf.Min(from + piece + 1, river.Points.Count));
-                    var part = Models.Part(river.Def.Name, root, Meshes.From(data, river.Def.Id + " " + from), great ? muddy : clear, Vector3.zero, Vector3.one);
+                    var to = Mathf.Min(from + piece + 1, river.Points.Count);
+                    var data = Shapes.River(river.Points, river.Levels, river.Widths, from, to);
+                    var mesh3 = Meshes.From(data, river.Def.Id + " " + from);
+                    var part = Models.Part(river.Def.Name, root, mesh3, great ? muddy : clear, Vector3.zero, Vector3.one);
                     var renderer = part.GetComponent<MeshRenderer>();
                     Plain(renderer, great ? muddy : clear);
                     var middle = river.Points[Mathf.Min(from + piece / 2, river.Points.Count - 1)];
-                    waters.Add(new Reach { Centre = new Vector2(middle.X, middle.Z), Far = great ? 2600 : 620, Renderer = renderer });
+                    var reach = new Reach { Centre = new Vector2(middle.X, middle.Z), Far = great ? 2600 : 620, Renderer = renderer, Great = great ? 1 : 0 };
+
+                    if (mouth != null && mouth[to - 1] > 0)
+                    {
+                        reach.Mesh = mesh3;
+                        reach.At = mesh3.vertices;
+                        reach.Nears = new float[reach.At.Length];
+                        var across = reach.At.Length / (to - from);
+
+                        for (var v = 0; v < reach.Nears.Length; v++)
+                        {
+                            reach.Nears[v] = mouth[Mathf.Min(from + v / across, to - 1)];
+                        }
+                    }
+
+                    waters.Add(reach);
                 }
             }
 
@@ -466,6 +501,7 @@ namespace GuWorld.World
             {
                 var part = Models.Part("Pool", root, Meshes.From(Shapes.Pool(pool.Radius + 3, 64), "Pool"), still, new Vector3(pool.At.X, pool.Level, pool.At.Z), Vector3.one);
                 Plain(part.GetComponent<MeshRenderer>(), still);
+                pools.Add((part.transform, pool.Level));
                 Rim(still, pool, plan);
                 // The river that runs out of it takes over at its edge.
                 clear.SetTexture("_Rim", still.GetTexture("_Rim"));
@@ -498,11 +534,107 @@ namespace GuWorld.World
 
             for (var i = 0; i < tint.Length; i++)
             {
-                tint[i] = new Color(0.185f, 0.150f, 0.085f, 1);
+                tint[i] = new Color(0.190f, 0.140f, 0.066f, 1);
             }
 
             mesh.colors = tint;
             Plain(Models.Part("The river beyond", root, mesh, ringed, Vector3.up * 0.4f, Vector3.one).GetComponent<MeshRenderer>(), ringed);
+        }
+
+        Material loess, brooks, cascade;
+        readonly List<(Transform part, float level)> pools = new List<(Transform, float)>();
+        Vector4 stands = new Vector4(-9, 0, 0, 0);
+
+        /// <summary>Of a brook that runs out into the great river: by how much each of its points stands as that one does, 1 at the mouth and none ninety metres up from it.</summary>
+        static float[] Mouth(WorldPlan plan, Waters.River brook)
+        {
+            var end = brook.Points[brook.Points.Count - 1];
+
+            foreach (var river in plan.Waters.Rivers)
+            {
+                if (river.Def.Id != Massif.Great)
+                {
+                    continue;
+                }
+
+                for (var i = 0; i < river.Points.Count; i++)
+                {
+                    if (Vec2.Distance(river.Points[i], end) > river.Widths[i] * 0.5f + 12)
+                    {
+                        continue;
+                    }
+
+                    var of = new float[brook.Points.Count];
+                    var up = 0f;
+
+                    for (var p = brook.Points.Count - 1; p >= 0 && up < 90; p--)
+                    {
+                        of[p] = Mathf.SmoothStep(1, 0, up / 90);
+                        up += p > 0 ? Vec2.Distance(brook.Points[p], brook.Points[p - 1]) : 0;
+                    }
+
+                    return of;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>The waters by the time of the year (Climate.River, Brook, Waterfall): in spring high and thick with loess, clear in autumn, in winter low, with the pebbles bare along them and half the fall.</summary>
+        void Year()
+        {
+            var d = Seasons.D;
+            var now = new Vector4(Seasons.River, Seasons.Brook, Climate.Waterfall(d), 0);
+
+            if ((now - stands).sqrMagnitude < 0.0001f)
+            {
+                return;
+            }
+
+            stands = now;
+
+            foreach (var water in waters)
+            {
+                if (water.Great < 0 || water.Renderer == null)
+                {
+                    continue;
+                }
+
+                if (water.Nears == null)
+                {
+                    water.Renderer.transform.localPosition = Vector3.up * Mathf.Lerp(now.y, now.x, water.Great);
+                    continue;
+                }
+
+                var at = (Vector3[])water.At.Clone();
+
+                for (var v = 0; v < at.Length; v++)
+                {
+                    at[v].y += Mathf.Lerp(now.y, now.x, water.Nears[v]);
+                }
+
+                water.Mesh.vertices = at;
+                water.Mesh.RecalculateBounds();
+            }
+
+            foreach (var (part, level) in pools)
+            {
+                part.localPosition = new Vector3(part.localPosition.x, level + now.y, part.localPosition.z);
+            }
+
+            if (loess != null)
+            {
+                // Spring's river brings the soil down with it, autumn's is the clearest of the year.
+                loess.SetFloat("_Opacity", Climate.Turning(d, 0.95f, 0.88f, 0.78f, 0.82f));
+                loess.SetFloat("_Clarity", Climate.Turning(d, 0.38f, 0.5f, 0.75f, 0.65f));
+                loess.SetFloat("_FoamShore", Climate.Turning(d, 0.26f, 0.14f, 0.10f, 0.08f));
+                brooks.SetFloat("_FoamRapids", Climate.Turning(d, 1.6f, 1.3f, 1.15f, 1));
+            }
+
+            if (cascade != null)
+            {
+                cascade.SetFloat("_Much", now.z);
+            }
         }
 
         /// <summary>One level sheet over the marsh, within its rim: the water shows wherever the land is lower. Its edge goes down into the rim.</summary>
@@ -591,6 +723,7 @@ namespace GuWorld.World
             mesh.triangles = faces;
             mesh.RecalculateBounds();
             var material = new Material(Resources.Load<Shader>("Shaders/Cascade")) { name = "The great fall" };
+            cascade = material;
             Plain(Models.Part("The great fall", root, mesh, material, Vector3.zero, Vector3.one).GetComponent<MeshRenderer>(), material);
 
             // Where the water comes down now that it hangs clear of the wall.
@@ -738,6 +871,7 @@ namespace GuWorld.World
             wait = 0.25f;
             Fit(4);
             Light();
+            Year();
             var focus = Game.Rig != null ? Game.Rig.transform.position : Vector3.zero;
             var near = (new Vector2(focus.x - Massif.PoolAt.X, focus.z - Massif.PoolAt.Z)).sqrMagnitude < 320 * 320;
 

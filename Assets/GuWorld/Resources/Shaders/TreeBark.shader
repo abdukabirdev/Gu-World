@@ -195,13 +195,16 @@ Shader "GuWorld/TreeBark"
                     steps = lerp(own * _Bump, steps, smoothstep(11, 15, input.positionCS.w));
                 }
 
+                // Metres to a tile of the picture: on a thin bough it is small, and relief as deep as the trunk's stood on it in black and white stripes.
+                float tile = sqrt(length(cross(dpx, dpy)) / max(1e-9, abs(dx.x * dy.y - dx.y * dy.x)));
+                steps *= saturate(tile / 1.2);
                 float3 slope = sign(det) * (steps.x * r1 + steps.y * r2) / max(1e-9, abs(det));
                 // No steeper than bark is.
                 slope *= min(1, 1.3 / max(1e-4, length(slope)));
                 normal = normalize(normal - slope);
 
                 albedo = GuAshen(albedo, state, normal.y, input.own);
-                albedo = GuCovered(albedo, positionWS, normal.y, 0.35);
+                albedo = GuCoveredBough(albedo, positionWS, normal.y, 0.35);
                 float4 shadowCoord = TransformWorldToShadowCoord(positionWS);
                 Light main = GetMainLight(shadowCoord, positionWS, half4(1, 1, 1, 1));
                 half lambert = dot(normal, main.direction);

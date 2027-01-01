@@ -56,8 +56,9 @@ namespace GuWorld.World
             var way = LivingField.From(force.Dir);
             var self = Instance;
             var right = Vector3.Cross(Vector3.up, look).normalized;
-            // From the right hand, a little under the eye.
-            var hand = eye + look * 0.9f + right * 0.34f - Vector3.up * 0.42f;
+            // From the right hand, just under the picture's lower edge however wide it is: nearer the middle a jet began in the air with a stump.
+            var view = Camera.main;
+            var hand = eye + look * 0.5f + right * 0.30f - Vector3.Cross(look, right).normalized * Mathf.Max(0.48f, 0.55f * Mathf.Tan((view != null ? view.fieldOfView : 60) * 0.5f * Mathf.Deg2Rad));
             var from = force.From;
 
             if (from == Side.Above && force.Kind != ImpactKind.Fire && force.Kind != ImpactKind.Water && force.Kind != ImpactKind.Cold && force.Kind != ImpactKind.Blast)
