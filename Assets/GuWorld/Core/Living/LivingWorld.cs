@@ -52,17 +52,6 @@ namespace GuWorld.Core.Living
         public Impact By;
     }
 
-    /// <summary>Ice a cold skill laid on a stream or a pool: it bears a walker while it is thick enough.</summary>
-    public sealed class Floe
-    {
-        public V3 At;
-        public float Radius;
-        /// <summary>0–1; a third of it bears a man.</summary>
-        public float Thick;
-
-        public bool Holds(float kilograms) => Thick > 0.3f && kilograms < 1100 * Thick * Thick;
-    }
-
     /// <summary>
     /// The living world's one door: every force comes in by <see cref="Strike"/>, and the ground, the trees,
     /// the stones, the grass, the water and the fire each answer by their passports. One thing sets off the
@@ -72,11 +61,11 @@ namespace GuWorld.Core.Living
     public sealed class LivingWorld
     {
         public readonly Soil Soil;
+        public readonly Ice Ice;
         public readonly Fire Fire;
         public readonly Dictionary<long, TreeWounds> Trees = new Dictionary<long, TreeWounds>();
         public readonly Dictionary<long, StoneWounds> Stones = new Dictionary<long, StoneWounds>();
         public readonly List<Puddle> Puddles = new List<Puddle>();
-        public readonly List<Floe> Floes = new List<Floe>();
         /// <summary>The trees that burn now.</summary>
         public readonly List<long> Alight = new List<long>();
         /// <summary>Metres of ground where the growth is gone: the key of the metre and the day it is back.</summary>
@@ -97,6 +86,7 @@ namespace GuWorld.Core.Living
         {
             this.place = place;
             Soil = new Soil(-landHalf);
+            Ice = new Ice(-landHalf);
             Fire = new Fire(Growth);
             Fire.BurntOut += cell =>
             {
@@ -566,22 +556,32 @@ namespace GuWorld.Core.Living
                     case ImpactKind.Lightning:
                         Say(Happening.What.Steam, force.At, new V3(0, 1, 0), pool.Width, force.Power, force);
                         pool.Level = Math.Max(0, pool.Level - force.Power * 0.02f);
-                        pool.Ice = 0;
+                        Ice.Thin(force.At, Math.Max(force.Radius, pool.Width), force.Power * 0.08f);
 
                         return;
                     case ImpactKind.Cold:
-                        pool.Ice = Math.Min(1, pool.Ice + force.Power * 0.2f);
-                        Say(Happening.What.PuddleFroze, pool.At, new V3(0, 1, 0), pool.Width, pool.Ice, force);
+                        var thick = Ice.Freeze(force.At, Spread(force), Skin(force), 0.35f, Water);
+                        Say(Happening.What.PuddleFroze, pool.At, new V3(0, 1, 0), pool.Width, thick, force);
 
                         break;
-                    case ImpactKind.Weight when pool.Holds(force.Power * 100):
+                    case ImpactKind.Weight when Ice.Holds(force.At.X, force.At.Z, force.Power * 100):
                         return;
                     default:
                         Say(Happening.What.Splash, force.At, new V3(0, 1, 0), Math.Max(0.5f, force.Radius), force.Power, force);
-                        pool.Ice = 0;
+                        Ice.Thin(force.At, force.Radius, force.Power * 0.03f, 1);
 
                         break;
                 }
+            }
+            // From the bank the cold goes out over the water too, and fire thaws the ice that lies by it.
+            else if (force.Kind == ImpactKind.Cold && Shore(force.At, Spread(force)) is V3 shore)
+            {
+                Ice.Freeze(new V3(force.At.X, shore.Y, force.At.Z), Spread(force), Skin(force), 0.35f, Water);
+                Say(Happening.What.StreamFroze, shore, new V3(0, 1, 0), Spread(force) * 0.5f, Ice.At(shore.X, shore.Z), force);
+            }
+            else if (force.Kind == ImpactKind.Fire || force.Kind == ImpactKind.Lightning || force.Kind == ImpactKind.Blast)
+            {
+                Ice.Thin(force.At, force.Radius, 0.05f + force.Power * 0.02f, force.Kind == ImpactKind.Blast ? 1 : 0);
             }
 
             var hole = Soil.Strike(new Impact(force.Kind, force.Power * Math.Max(0.15f, 1 - Math.Max(0, high) / Math.Max(1.2f, force.Radius * 1.6f)), new V3(force.At.X, land, force.At.Z), force.Dir, force.Radius) { Edge = force.Edge }, (int)(force.At.X * 7 + force.At.Z * 13));
@@ -647,52 +647,30 @@ namespace GuWorld.Core.Living
             {
                 case ImpactKind.Cold:
                 {
-                    var floe = FloeAt(at.X, at.Z, 0.5f);
-
-                    if (floe == null)
-                    {
-                        floe = new Floe { At = at, Radius = Math.Max(0.8f, force.Radius * 0.8f) };
-                        Floes.Add(floe);
-
-                        if (Floes.Count > 40)
-                        {
-                            Floes.RemoveAt(0);
-                        }
-                    }
-
-                    floe.Thick = Math.Min(1, floe.Thick + 0.25f + force.Power * 0.12f);
-                    floe.Radius = Math.Min(9, Math.Max(floe.Radius, force.Radius) + force.Power * 0.06f);
-                    Say(Happening.What.StreamFroze, floe.At, new V3(0, 1, 0), floe.Radius, floe.Thick, force);
+                    var thick = Ice.Freeze(at, Spread(force), Skin(force), 0.35f, Water);
+                    Say(Happening.What.StreamFroze, at, new V3(0, 1, 0), Spread(force), thick, force);
 
                     break;
                 }
                 case ImpactKind.Fire:
                 case ImpactKind.Lightning:
                 {
-                    var floe = FloeAt(at.X, at.Z, force.Radius);
-
-                    if (floe != null)
-                    {
-                        floe.Thick -= 0.3f + force.Power * 0.1f;
-                    }
-
+                    Ice.Thin(at, force.Radius, 0.08f + force.Power * 0.03f);
                     Say(Happening.What.Steam, at, new V3(0, 1, 0), Math.Max(0.8f, force.Radius), force.Power, force);
 
                     break;
                 }
                 default:
                 {
-                    var floe = FloeAt(at.X, at.Z, force.Radius * 0.5f);
-
-                    if (floe != null && force.Kind != ImpactKind.Wind)
+                    if (force.Kind != ImpactKind.Wind && Ice.At(at.X, at.Z) > 0)
                     {
                         // Ice takes the first of it, and goes to pieces under the rest.
-                        if (force.Kind == ImpactKind.Weight && floe.Holds(force.Power * 100))
+                        if (force.Kind == ImpactKind.Weight && Ice.Holds(at.X, at.Z, force.Power * 100))
                         {
                             return;
                         }
 
-                        floe.Thick -= force.Power * 0.15f;
+                        Ice.Thin(at, force.Radius, force.Power * 0.03f, 1);
                     }
 
                     Say(Happening.What.Splash, at, new V3(0, 1, 0), Math.Max(0.5f, force.Radius), force.Power, force);
@@ -700,22 +678,49 @@ namespace GuWorld.Core.Living
                     break;
                 }
             }
-
-            Floes.RemoveAll(f => f.Thick < 0.05f);
         }
 
-        /// <summary>The ice on a stream at a point, or within reach of it.</summary>
-        public Floe FloeAt(float x, float z, float reach = 0)
+        /// <summary>The nearest open water within reach of a place on dry land, or null.</summary>
+        V3? Shore(V3 at, float reach)
         {
-            foreach (var f in Floes)
+            if (place.Stream(at.X, at.Z, reach) == null && !Puddles.Exists(p => p.Level > 0.03f && Math.Abs(p.At.X - at.X) < reach + p.Radius && Math.Abs(p.At.Z - at.Z) < reach + p.Radius))
             {
-                if ((f.At.X - x) * (f.At.X - x) + (f.At.Z - z) * (f.At.Z - z) < (f.Radius + reach) * (f.Radius + reach))
+                return null;
+            }
+
+            for (var far = 0.3f; far < reach; far += 0.3f)
+            {
+                for (var k = 0; k < 16; k++)
                 {
-                    return f;
+                    float x = at.X + far * (float)Math.Cos(k * 0.3927), z = at.Z + far * (float)Math.Sin(k * 0.3927);
+
+                    if (Water(x, z) is float level)
+                    {
+                        return new V3(x, level, z);
+                    }
                 }
             }
 
             return null;
+        }
+
+        /// <summary>How far a blow of cold spreads over water, and how thick a skin it makes in the middle.</summary>
+        static float Spread(Impact force) => Math.Min(9, force.Radius + force.Power * 0.06f);
+        static float Skin(Impact force) => 0.05f + force.Power * 0.010f;
+
+        /// <summary>The height of the water's face at a place: a stream's, or a puddle's; null where there is none (a hand's breadth into the bank there still is).</summary>
+        public float? Water(float x, float z)
+        {
+            var stream = place.Stream(x, z, 0.35f);
+
+            if (stream != null)
+            {
+                return stream;
+            }
+
+            var pool = PuddleAt(x, z);
+
+            return pool == null || pool.Level < 0.03f || Ground(x, z) > pool.At.Y + pool.Level + 0.15f ? (float?)null : pool.At.Y + pool.Level;
         }
 
         void Fires_(Impact force)
@@ -808,16 +813,22 @@ namespace GuWorld.Core.Living
 
                 var floor = place.Land(p.At.X, p.At.Z) - p.Depth;
                 p.At = new V3(p.At.X, floor, p.At.Z);
-                p.Live(slow, rain, frost, (place.Stream(p.At.X, p.At.Z, p.Radius + 1.5f) ?? floor - 1) - floor);
+                p.Live(slow, rain, (place.Stream(p.At.X, p.At.Z, p.Radius + 1.5f) ?? floor - 1) - floor);
             }
 
-            foreach (var floe in Floes)
+            if (frost > 0.05f)
             {
-                floe.Thick -= slow * (frost > 0.05f ? -0.2f * frost : 0.35f);
-                floe.Thick = Math.Min(1, floe.Thick);
+                // Standing water freezes over by itself.
+                foreach (var p in Puddles)
+                {
+                    if (p.Level > 0.03f && Ice.At(p.At.X, p.At.Z) <= 0)
+                    {
+                        Ice.Freeze(new V3(p.At.X, p.At.Y + p.Level, p.At.Z), p.Width * 1.2f, 0.012f, 0.1f, Water);
+                    }
+                }
             }
 
-            Floes.RemoveAll(f => f.Thick < 0.05f);
+            Ice.Live(slow, frost);
 
             foreach (var tree in Trees.Values)
             {
@@ -931,7 +942,7 @@ namespace GuWorld.Core.Living
 
             foreach (var p in Puddles)
             {
-                text.Append(string.Join(",", N(p.At.X), N(p.At.Y), N(p.At.Z), N(p.Radius), N(p.Depth), N(p.Level), N(p.Ice))).Append('|');
+                text.Append(string.Join(",", N(p.At.X), N(p.At.Y), N(p.At.Z), N(p.Radius), N(p.Depth), N(p.Level), "0")).Append('|');
             }
 
             return text.ToString();
@@ -944,7 +955,7 @@ namespace GuWorld.Core.Living
             Stones.Clear();
             Bare.Clear();
             Puddles.Clear();
-            Floes.Clear();
+            Ice.Clear();
             Alight.Clear();
             Fire.Clear();
             Happenings.Clear();
@@ -992,7 +1003,7 @@ namespace GuWorld.Core.Living
                 foreach (var one in lines[5].Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     var v = one.Split(',');
-                    Puddles.Add(new Puddle { At = new V3(F(v[0]), F(v[1]), F(v[2])), Radius = F(v[3]), Depth = F(v[4]), Level = F(v[5]), Ice = F(v[6]) });
+                    Puddles.Add(new Puddle { At = new V3(F(v[0]), F(v[1]), F(v[2])), Radius = F(v[3]), Depth = F(v[4]), Level = F(v[5]) });
                 }
             }
             catch (Exception)

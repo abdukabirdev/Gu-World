@@ -34,6 +34,7 @@ namespace GuWorld.World
         Felling felling;
         Splitting splitting;
         WaterMarks waters;
+        IceSheets ice;
         readonly GroundMap ground = new GroundMap();
         static readonly int RainId = Shader.PropertyToID("_GuRain");
         float lastTime = -1;
@@ -53,6 +54,7 @@ namespace GuWorld.World
             field.felling = new Felling(field, root.transform);
             field.splitting = new Splitting(field, root.transform);
             field.waters = new WaterMarks(field, root.transform);
+            field.ice = new IceSheets(field, root.transform);
             field.Life = Wildlife.Make(root.transform, plan);
             Instance = field;
 
@@ -395,6 +397,7 @@ namespace GuWorld.World
             felling.Update(hero, dt);
             splitting.Update(hero, dt);
             waters.Update(hero);
+            ice.Update(hero);
             Fx.Fire(Rules, hero, wind, RainNow, dt);
             Scorch(dt);
             Thunder(hero, dt);

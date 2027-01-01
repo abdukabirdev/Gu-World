@@ -29,6 +29,24 @@ namespace GuWorld.World
             }
         }
 
+        /// <summary>While something is being measured it keeps its hands off, the detail whole. Not saved.</summary>
+        public static bool Hold
+        {
+            get => hold;
+            set
+            {
+                hold = value;
+
+                if (value && Detail < 1)
+                {
+                    Detail = 1;
+                    instance?.Apply();
+                }
+            }
+        }
+
+        static bool hold;
+        static Governor instance;
         const float Slow = 1 / 27f;
         const float Fast = 1 / 50f;
         float sum;
@@ -41,13 +59,13 @@ namespace GuWorld.World
         {
             var go = new GameObject("Governor");
             go.transform.SetParent(parent, false);
-            go.AddComponent<Governor>();
+            instance = go.AddComponent<Governor>();
             Detail = 1;
         }
 
         void Update()
         {
-            if (!On || !Game.Playing || Game.Busy)
+            if (hold || !On || !Game.Playing || Game.Busy)
             {
                 return;
             }
@@ -96,6 +114,7 @@ namespace GuWorld.World
 
         void Apply()
         {
+            baseShadows = baseShadows < 0 ? QualitySettings.shadowDistance : baseShadows;
             QualitySettings.shadowDistance = baseShadows * Mathf.Lerp(0.5f, 1, (Detail - 0.4f) / 0.6f);
             // The pipeline goes by its own number.
             var urp = UnityEngine.Rendering.Universal.UniversalRenderPipeline.asset;

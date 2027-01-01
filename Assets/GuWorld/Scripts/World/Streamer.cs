@@ -30,6 +30,8 @@ namespace GuWorld.World
             public volatile bool Computed;
             public bool Applied;
             public bool Wanted;
+            /// <summary>When it was last before the eyes (<see cref="Gaze"/>).</summary>
+            public float Seen;
         }
 
         WorldPlan plan;
@@ -189,8 +191,9 @@ namespace GuWorld.World
             var focus = Game.Focus;
             wait -= Time.unscaledDeltaTime;
 
-            if (wait <= 0)
+            if (wait <= 0 || turned != Gaze.Turn)
             {
+                turned = Gaze.Turn;
                 wait = 0.25f;
                 Want(focus);
             }
@@ -205,7 +208,91 @@ namespace GuWorld.World
                 }
             }
 
-            Shader.SetGlobalVector(FarHoleId, new Vector4(focus.x, focus.z, FarHole(focus), 0));
+            if (Massif.On)
+            {
+                Cut(focus);
+            }
+            else
+            {
+                Shader.SetGlobalVector(FarHoleId, new Vector4(focus.x, focus.z, FarHole(focus), 0));
+            }
+        }
+
+        int turned = -1;
+
+        // ------------------------------------------------------------------ Where the far land is cut away
+
+        /// <summary>Dots of the sheet to a tile's side.</summary>
+        const int Dots = 8;
+        static readonly int UpId = Shader.PropertyToID("_GuTilesUp"), UpAtId = Shader.PropertyToID("_GuTilesAt");
+        Texture2D sheet;
+        byte[] dots;
+        bool[] up;
+        long sheetOf;
+
+        /// <summary>
+        /// Tells the far mountain which tiles are up, on a small sheet round the walker: it is cut away over them, all but a
+        /// strip along those whose neighbour is not there yet, so that the cut never opens onto the sky.
+        /// </summary>
+        void Cut(Vector3 focus)
+        {
+            var wide = radius * 2 + 3;
+            int x0 = Mathf.FloorToInt((focus.x + Half) / TileSize) - radius - 1, z0 = Mathf.FloorToInt((focus.z + Half) / TileSize) - radius - 1;
+            up = up ?? new bool[wide * wide];
+            var now = Key(x0, z0) * 31 + 7;
+
+            for (var i = 0; i < up.Length; i++)
+            {
+                up[i] = tiles.TryGetValue(Key(x0 + i % wide, z0 + i / wide), out var tile) && tile.Applied;
+                now = now * 1000003 + (up[i] ? i + 2 : 1);
+            }
+
+            if (now == sheetOf && sheet != null)
+            {
+                return;
+            }
+
+            sheetOf = now;
+            var size = wide * Dots;
+
+            if (sheet == null)
+            {
+                sheet = new Texture2D(size, size, TextureFormat.R8, false, true) { name = "Tiles that are up", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point };
+                dots = new byte[size * size];
+            }
+
+            bool Up(int i, int j) => i >= 0 && j >= 0 && i < wide && j < wide && up[j * wide + i];
+
+            for (var b = 0; b < size; b++)
+            {
+                for (var a = 0; a < size; a++)
+                {
+                    int i = a / Dots, j = b / Dots;
+                    int di = a % Dots == 0 ? -1 : a % Dots == Dots - 1 ? 1 : 0, dj = b % Dots == 0 ? -1 : b % Dots == Dots - 1 ? 1 : 0;
+                    dots[b * size + a] = (byte)(Up(i, j) && Up(i + di, j) && Up(i, j + dj) && Up(i + di, j + dj) ? 255 : 0);
+                }
+            }
+
+            sheet.SetPixelData(dots, 0);
+            sheet.Apply(false, false);
+            Shader.SetGlobalTexture(UpId, sheet);
+            Shader.SetGlobalVector(UpAtId, new Vector4(-Half + x0 * TileSize, -Half + z0 * TileSize, 1 / (wide * TileSize), 1));
+        }
+
+        /// <summary>How many tiles stand now.</summary>
+        public int Standing
+        {
+            get
+            {
+                var n = 0;
+
+                foreach (var tile in tiles.Values)
+                {
+                    n += tile.Applied ? 1 : 0;
+                }
+
+                return n;
+            }
         }
 
         static readonly int FarHoleId = Shader.PropertyToID("_GuFarHole");
@@ -254,8 +341,9 @@ namespace GuWorld.World
                 tile.Wanted = false;
             }
 
-            // Nearest first.
-            var order = new List<(int x, int z, float d)>();
+            // Nearest first; of what is not before the eyes only that which was a moment ago.
+            var order = new List<(int x, int z, float d, bool seen)>();
+            var now = Time.unscaledTime;
 
             for (var dz = -radius; dz <= radius; dz++)
             {
@@ -269,14 +357,21 @@ namespace GuWorld.World
                         continue;
                     }
 
+                    var seen = Gaze.Sees(-Half + x * TileSize, -Half + z * TileSize, TileSize, 90);
+
+                    if (!seen && (!tiles.TryGetValue(Key(x, z), out var known) || now - known.Seen > Gaze.Keep))
+                    {
+                        continue;
+                    }
+
                     var centre = new Vector2(-Half + (x + 0.5f) * TileSize, -Half + (z + 0.5f) * TileSize);
-                    order.Add((x, z, (centre - new Vector2(focus.x, focus.z)).sqrMagnitude));
+                    order.Add((x, z, (centre - new Vector2(focus.x, focus.z)).sqrMagnitude, seen));
                 }
             }
 
             order.Sort((a, b) => a.d.CompareTo(b.d));
 
-            foreach (var (x, z, _) in order)
+            foreach (var (x, z, _, seen) in order)
             {
                 if (!tiles.TryGetValue(Key(x, z), out var tile))
                 {
@@ -291,6 +386,7 @@ namespace GuWorld.World
                 }
 
                 tile.Wanted = true;
+                tile.Seen = seen ? now : tile.Seen;
             }
 
             // Tiles no longer wanted: down, their terrains kept for the next.
@@ -306,7 +402,16 @@ namespace GuWorld.World
                     {
                         tile.Terrain.gameObject.SetActive(false);
                         Changed?.Invoke(tile.Terrain);
-                        spare.Enqueue(tile.Terrain);
+
+                        // Two are kept for the next to come: each holds several megabytes.
+                        if (spare.Count < 2 || !Gaze.Only)
+                        {
+                            spare.Enqueue(tile.Terrain);
+                        }
+                        else
+                        {
+                            Drop(tile.Terrain);
+                        }
                     }
 
                     gone.Add(pair.Key);
@@ -321,6 +426,19 @@ namespace GuWorld.World
             if (gone.Count > 0)
             {
                 Neighbours();
+            }
+        }
+
+        static void Drop(Terrain terrain)
+        {
+            var data = terrain.terrainData;
+            var material = terrain.materialTemplate;
+            Destroy(terrain.gameObject);
+            Destroy(data);
+
+            if (Massif.On && material != null)
+            {
+                Destroy(material);
             }
         }
 

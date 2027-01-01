@@ -110,7 +110,7 @@ static partial class Program
         // The living world alone: soil, trees, stones, fire, water and their chains.
         if (Array.IndexOf(args, "living") >= 0)
         {
-            LivingRules();
+            LivingRules(Array.Find(args, a => a.StartsWith("part="))?.Substring(5));
 
             foreach (var line in notes)
             {

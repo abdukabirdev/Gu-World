@@ -40,8 +40,10 @@ namespace GuWorld.World
             public bool Falling;
             /// <summary>It was cut lower while this cut was still being made.</summary>
             public bool Again;
-            /// <summary>The state it is painted with.</summary>
-            public Vector4 State;
+            /// <summary>Cut out of the tree's plainer mesh: it was far off then.</summary>
+            public bool Plain;
+            /// <summary>The state and the fire it is painted with.</summary>
+            public Vector4 State, Fire;
             /// <summary>The trunk's own solid, given to it when it lies.</summary>
             public Mesh Solid;
         }
@@ -59,7 +61,7 @@ namespace GuWorld.World
             public GameObject Object;
             public MeshRenderer Renderer;
             public int Lod = -1;
-            public Vector4 State;
+            public Vector4 State, Fire;
         }
 
         readonly LivingField field;
@@ -71,7 +73,10 @@ namespace GuWorld.World
         readonly Dictionary<long, GameObject> notches = new Dictionary<long, GameObject>();
         readonly Dictionary<Matter, Material> faces = new Dictionary<Matter, Material>();
         readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
-        static readonly int StateId = Shader.PropertyToID("_State");
+        static readonly int StateId = Shader.PropertyToID("_State"), FireId = Shader.PropertyToID("_Fire");
+        /// <summary>How much each of the burnt ones still glows: 1 while it burns, dying down when the fire is out.</summary>
+        readonly Dictionary<long, float> hot = new Dictionary<long, float>();
+        readonly List<long> glowing = new List<long>();
         float look;
 
         public Felling(LivingField field, Transform parent)
@@ -102,6 +107,11 @@ namespace GuWorld.World
                     break;
 
                 case Happening.What.TreeNotched:
+                    if (h.By.Kind == ImpactKind.Lightning)
+                    {
+                        hot[h.Key] = 1;
+                    }
+
                     field.Fx.Chips(at, LivingField.From(h.Dir), 6 + (int)(h.Amount * 14), wood);
                     Sound.AudioDirector.Play("hit_wood", at, 1, 0.1f);
                     Notched(h.Key);
@@ -112,6 +122,11 @@ namespace GuWorld.World
                     break;
 
                 case Happening.What.TreeFell:
+                    if (h.By.Kind == ImpactKind.Lightning)
+                    {
+                        hot[h.Key] = 1;
+                    }
+
                     field.Fx.Chips(at, LivingField.From(h.Dir), 26, wood);
                     Sound.AudioDirector.Play(wounds != null && wounds.Torn ? "crack" : "hit_wood", at, 1, 0.1f);
                     Sound.AudioDirector.Play("creak", at, 1, 0.1f);
@@ -148,11 +163,35 @@ namespace GuWorld.World
             var one = new Felled { Key = key, Stand = stand, Wounds = wounds, Falling = falling, Cut = wounds.Stump };
             felled[key] = one;
 
-            // The finest mesh only on a strong machine and close by; a weak one cuts the next.
+            // The finest mesh close by only; from afar the next one, and the finest when the walker comes up to it (Finer).
             var camera = Game.Rig != null ? Game.Rig.transform.position : stand.At;
-            var lod = Quality.Level >= 1 && (camera - stand.At).sqrMagnitude < 45 * 45 ? 0 : 1;
+            one.Plain = (camera - stand.At).sqrMagnitude > Fine * Fine;
+            var lod = one.Plain ? 1 : 0;
             var tree = stand.Tree;
             Cut(one, tree.Lods[lod], tree.Solid, tree.Materials[lod]);
+        }
+
+        /// <summary>Nearer than this a tree is cut out of its finest mesh.</summary>
+        static float Fine => Quality.Level >= 1 ? 45 : 16;
+
+        /// <summary>A tree that lies and was cut out of its plainer mesh is cut again, the same way, out of the finest; until that is made the plain one lies there.</summary>
+        void Finer(Felled one)
+        {
+            one.Was = new GameObject("Plain pieces");
+            one.Was.transform.SetParent(root, false);
+            one.Stump.transform.SetParent(one.Was.transform, true);
+            one.Trunk.transform.SetParent(one.Was.transform, true);
+
+            if (one.Solid != null && one.Trunk.GetComponentInChildren<MeshCollider>() == null)
+            {
+                Object.Destroy(one.Solid);
+            }
+
+            one.Stump = one.Trunk = null;
+            one.Solid = null;
+            one.Plain = false;
+            var tree = one.Stand.Tree;
+            Cut(one, tree.Lods[0], tree.Solid, tree.Materials[0]);
         }
 
         /// <summary>What was left standing of a broken tree is cut once more, lower: its stump comes down as a log, and what fell before lies where it lay.</summary>
@@ -203,11 +242,22 @@ namespace GuWorld.World
         public static CutMesh Read(Mesh mesh)
         {
             var parts = mesh.subMeshCount;
-            var cut = new CutMesh(parts);
+            // The boughs painted on cards bring two more sets of numbers (see Forest.MeshOf): without them their corners fly apart.
+            var stemmed = mesh.HasVertexAttribute(VertexAttribute.TexCoord1) && mesh.HasVertexAttribute(VertexAttribute.TexCoord2);
+            var cut = new CutMesh(parts, stemmed);
             var at = mesh.vertices;
             var normals = mesh.normals;
             var uv = mesh.uv;
             var colours = mesh.colors32;
+            var stems = new List<Vector4>();
+            var ways = new List<Vector4>();
+            float[] stem = new float[4], way = new float[4];
+
+            if (stemmed)
+            {
+                mesh.GetUVs(1, stems);
+                mesh.GetUVs(2, ways);
+            }
 
             for (var i = 0; i < at.Length; i++)
             {
@@ -215,6 +265,17 @@ namespace GuWorld.World
                 var t = i < uv.Length ? uv[i] : Vector2.zero;
                 var c = i < colours.Length ? colours[i] : new Color32(255, 255, 255, 255);
                 cut.Add(LivingField.To(at[i]), LivingField.To(n), new Vec2(t.x, t.y), c.r / 255f, c.g / 255f, c.b / 255f, c.a / 255f);
+
+                if (stemmed && i < stems.Count && i < ways.Count)
+                {
+                    for (var k = 0; k < 4; k++)
+                    {
+                        stem[k] = stems[i][k];
+                        way[k] = ways[i][k];
+                    }
+
+                    cut.Stems(i, stem, way);
+                }
             }
 
             for (var p = 0; p < parts; p++)
@@ -246,6 +307,22 @@ namespace GuWorld.World
             mesh.normals = normals;
             mesh.uv = uv;
             mesh.colors32 = colours;
+
+            if (cut.Stemmed)
+            {
+                var stems = new Vector4[count];
+                var ways = new Vector4[count];
+
+                for (var i = 0; i < count; i++)
+                {
+                    stems[i] = new Vector4(cut.Stem[i * 4], cut.Stem[i * 4 + 1], cut.Stem[i * 4 + 2], cut.Stem[i * 4 + 3]);
+                    ways[i] = new Vector4(cut.Way[i * 4], cut.Way[i * 4 + 1], cut.Way[i * 4 + 2], cut.Way[i * 4 + 3]);
+                }
+
+                mesh.SetUVs(1, stems);
+                mesh.SetUVs(2, ways);
+            }
+
             mesh.subMeshCount = cut.Parts.Length;
 
             for (var p = 0; p < cut.Parts.Length; p++)
@@ -254,6 +331,14 @@ namespace GuWorld.World
             }
 
             mesh.RecalculateBounds();
+
+            if (cut.Stemmed)
+            {
+                // The cards turn to the eye: they reach out of the box of their corners.
+                var box = mesh.bounds;
+                box.Expand(2);
+                mesh.bounds = box;
+            }
 
             return mesh;
         }
@@ -389,14 +474,21 @@ namespace GuWorld.World
         /// <summary>Its stump and its trunk show what fire, water and frost have done to it.</summary>
         void Tint(Felled one)
         {
-            var state = new Vector4(one.Wounds.State.Burnt, one.Wounds.State.Wet, one.Wounds.State.Frozen, 1 - one.Wounds.Leaves);
+            if (one.Work != null)
+            {
+                return;
+            }
 
-            if (one.Work != null || (state - one.State).sqrMagnitude < 1e-5f && one.State != Vector4.zero)
+            var state = new Vector4(one.Wounds.State.Burnt, one.Wounds.State.Wet, one.Wounds.State.Frozen, 1 - one.Wounds.Leaves);
+            var fire = FireOf(one.Wounds, one.Stand);
+
+            if ((state - one.State).sqrMagnitude < 1e-5f && (fire - one.Fire).sqrMagnitude < 1e-5f && one.State != Vector4.zero)
             {
                 return;
             }
 
             one.State = state;
+            one.Fire = fire;
 
             foreach (var made in new[] { one.Stump, one.Trunk })
             {
@@ -409,7 +501,58 @@ namespace GuWorld.World
                 {
                     renderer.GetPropertyBlock(block);
                     block.SetVector(StateId, state);
+                    block.SetVector(FireId, fire);
                     renderer.SetPropertyBlock(block);
+                }
+            }
+        }
+
+        /// <summary>A tree's fire as its shaders take it: how it glows, then from what height to what height it has burnt (its own space; nothing told: all of it).</summary>
+        Vector4 FireOf(TreeWounds tree, in Forest.Stand stand) => new Vector4(hot.TryGetValue(tree.Key, out var glow) ? glow : 0, 0, 0, 0);
+
+        /// <summary>What burns glows, and what has burnt out dies down: in half a minute, in the rain at once.</summary>
+        void Glow(float dt)
+        {
+            foreach (var key in field.Rules.Alight)
+            {
+                if (!hot.ContainsKey(key))
+                {
+                    hot[key] = 0;
+                }
+            }
+
+            if (hot.Count == 0)
+            {
+                return;
+            }
+
+            glowing.Clear();
+            glowing.AddRange(hot.Keys);
+
+            foreach (var key in glowing)
+            {
+                var known = field.Rules.Trees.TryGetValue(key, out var tree);
+                var burns = known && tree.Alight > 0;
+                var now = Mathf.MoveTowards(hot[key], burns ? 1 : 0, dt * (burns ? 0.8f : 0.035f + LivingField.RainNow * 0.5f));
+                hot[key] = now;
+
+                if (now <= 0 && !burns)
+                {
+                    hot.Remove(key);
+                }
+
+                if (!known)
+                {
+                    continue;
+                }
+
+                if (dressed.TryGetValue(key, out var one))
+                {
+                    Paint(one, tree);
+                }
+                else if (felled.TryGetValue(key, out var broken))
+                {
+                    Tint(broken);
                 }
             }
         }
@@ -548,10 +691,10 @@ namespace GuWorld.World
                 }
             }
 
+            Glow(dt);
+
             if (look > 0)
             {
-                Burning();
-
                 return;
             }
 
@@ -563,6 +706,8 @@ namespace GuWorld.World
         /// <summary>The remains of what was felled before, made as the hero comes near and put away as they go.</summary>
         void Remains(Vector3 hero)
         {
+            var finer = false;
+
             foreach (var key in new List<long>(felled.Keys))
             {
                 var one = felled[key];
@@ -577,6 +722,13 @@ namespace GuWorld.World
                 else
                 {
                     Tint(one);
+
+                    // One at a time: the finest mesh of a great tree is large.
+                    if (one.Plain && !one.Falling && one.Work == null && one.Stump != null && one.Trunk != null && !finer && (one.Stand.At - hero).sqrMagnitude < Fine * Fine * 0.7f)
+                    {
+                        finer = true;
+                        Finer(one);
+                    }
                 }
             }
 
@@ -651,7 +803,7 @@ namespace GuWorld.World
 
         static Vector4 StateOf(TreeWounds tree) => new Vector4(tree.State.Burnt, tree.State.Wet * 0.6f, tree.State.Frozen, 1 - tree.Leaves);
 
-        static bool Shows(TreeWounds tree) => !tree.Down && (tree.Alight > 0 || tree.State.Burnt > 0.04f || tree.State.Frozen > 0.15f || tree.Leaves < 0.9f);
+        bool Shows(TreeWounds tree) => !tree.Down && (tree.Alight > 0 || hot.ContainsKey(tree.Key) || tree.State.Burnt > 0.04f || tree.State.Frozen > 0.15f || tree.Leaves < 0.9f);
 
         void Dress(Vector3 hero)
         {
@@ -714,32 +866,19 @@ namespace GuWorld.World
         void Paint(Dressed one, TreeWounds tree)
         {
             var state = StateOf(tree);
+            var fire = FireOf(tree, one.Stand);
 
-            if ((state - one.State).sqrMagnitude < 1e-5f)
+            if ((state - one.State).sqrMagnitude < 1e-5f && (fire - one.Fire).sqrMagnitude < 1e-5f)
             {
                 return;
             }
 
             one.State = state;
+            one.Fire = fire;
             block.Clear();
             block.SetVector(StateId, state);
+            block.SetVector(FireId, fire);
             one.Renderer.SetPropertyBlock(block);
-        }
-
-        /// <summary>What burns now changes every frame.</summary>
-        void Burning()
-        {
-            foreach (var key in field.Rules.Alight)
-            {
-                if (dressed.TryGetValue(key, out var one) && field.Rules.Trees.TryGetValue(key, out var tree))
-                {
-                    Paint(one, tree);
-                }
-                else if (felled.TryGetValue(key, out var broken))
-                {
-                    Tint(broken);
-                }
-            }
         }
 
         void Undress(long key)

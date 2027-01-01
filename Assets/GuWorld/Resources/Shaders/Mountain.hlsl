@@ -21,6 +21,8 @@ TEXTURE2D(_GuN3);
 // The whole mountain: its colours, its slopes (rise eastward and northward, 0.5 is level), the clouds' noise.
 TEXTURE2D(_GuLand); SAMPLER(sampler_GuLand);
 TEXTURE2D(_GuLandLie); SAMPLER(sampler_GuLandLie);
+// How it lies at large, without its ledges and bumps: how level it is (the cosine of its slope), how hollow (0.5: neither hollow nor crest).
+TEXTURE2D(_GuLandForm);
 TEXTURE2D(_GuClouds); SAMPLER(sampler_GuClouds);
 // The far land takes the layers' pictures without the first of them, whose own sampler is then not there: this one belongs to none.
 SAMPLER(gu_trilinear_repeat_sampler);
@@ -205,6 +207,46 @@ half GuSnow(float3 at, half up)
     float above = saturate((at.y - _GuCover.x + (n - 0.5) * 140) / (160 + 520 * far));
 
     return saturate((_GuCover.y * 1.5 * above - (1 - n) * 0.5) * 3) * smoothstep(0.30, 0.68, up);
+}
+
+// Snow on the land itself: whole on gentle slopes, in patches on steep ones, deep in the hollows and blown off the ribs. Told by how the land lies
+// at large: by its facets it lay only on the rock's ledges, and the peak was striped. `deep`: how much of the ground's own relief it hides.
+half GuSnowLand(float3 at, half up, out half deep)
+{
+    deep = 0;
+
+    if (_GuCover.y < 0.003)
+    {
+        return 0;
+    }
+
+    float d = distance(at, _WorldSpaceCameraPos);
+    float2 over = at.xz / (GU_HALF * 2) + 0.5;
+    half2 form = all(abs(over - 0.5) < 0.4995) ? SAMPLE_TEXTURE2D_LOD(_GuLandForm, gu_trilinear_repeat_sampler, over, 0).rg : half2(up, 0.5);
+    float n = GuPatch(at.xz * 0.021) * 0.42 + GuPatch(at.xz * 0.083) * 0.34 + lerp(GuPatch(at.xz * 0.47), 0.5, saturate(d / 900)) * 0.24;
+    float far = saturate((d - 1500) / 4000);
+    n = lerp(n, 0.5, far * 0.7);
+    // A wide edge far off: from there the ranges are not cut across by a white line.
+    float above = saturate((at.y - _GuCover.x + (n - 0.5) * 140) / (160 + 520 * far));
+    half much = _GuCover.y * 1.5 * above;
+    half holds = smoothstep(0.50, 0.84, form.x);
+    half lies = much * (lerp(0.10, 1.25, holds) + (form.y * 2 - 1) * 0.75);
+    half snow = saturate((lies - (1 - n) * 0.62) * 3.2);
+    // Its edge near by is torn, not smeared: it ends in tongues and crumbs among the stones.
+    half close = saturate((170 - d) / 120);
+
+    [branch] if (close > 0 && snow > 0.004 && snow < 0.996)
+    {
+        float2 side = at.xz + at.y * float2(0.53, -0.47);
+        half torn = GuPatch(side * 1.3) * 0.6 + GuPatch(side * 4.9) * 0.4;
+        snow = lerp(snow, smoothstep(0.40, 0.60, snow + (torn - 0.5) * 0.9), close);
+    }
+
+    // Near by, a facet that hangs over or stands upright is bare.
+    snow *= lerp(smoothstep(0.02, 0.30, up), 1, saturate((d - 120) / 400));
+    deep = snow * saturate(lies - 0.35);
+
+    return snow;
 }
 
 // What stands on the mountain under the same weather: darker when wet, white on top under the snow.
@@ -428,8 +470,44 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
     return face;
 }
 
-// Rain darkens the ground and stands in its hollows; then the snow over all.
-void GuWeather(float3 at, half3 normal, inout half3 albedo, inout half smooth)
+// Deep under the pool the bed is not seen through the water: nothing is painted there (1: none of it).
+half GuSunk(float3 at)
+{
+    return _GuPool.z > 0 && distance(at.xz, _GuPool.xy) < 62 ? smoothstep(3.4, 5.2, _GuPool.z - at.y) : 0;
+}
+
+// The unbroken face of the land at a place: near by its layers with their bumps, from some 200 m on the picture of the whole mountain. The terrain and
+// the squares cut out of it (Soil.shader) both ask here, so that no square is ever told from the land round it. `up`: how the ground lies here,
+// `turned`: the same with its bumps.
+GuFace GuLandFace(float3 at, float3 away, half3 up, TEXTURE2D(first), TEXTURE2D(second), SAMPLER(take), float2 over, out half3 turned)
+{
+    float afar = smoothstep(85, 230, length(away));
+    GuFace face = (GuFace)0;
+    face.gleam = 1;
+    turned = up;
+
+    [branch] if (afar < 0.995)
+    {
+        face = GuNear(at, away, up, SAMPLE_TEXTURE2D_LOD(first, take, over, 0), SAMPLE_TEXTURE2D_LOD(second, take, over, 0));
+        turned = normalize(half3(up.x + face.lie.x, up.y, up.z + face.lie.y));
+    }
+
+    [branch] if (afar > 0.005)
+    {
+        half3 lies;
+        half3 picture = GuAfar(at, lies);
+        face.albedo = lerp(face.albedo, picture, afar);
+        turned = normalize(lerp(turned, lies, afar));
+        face.smooth *= 1 - afar;
+        face.gleam = lerp(face.gleam, 1 - 0.7 * GuBog(at), afar);
+    }
+
+    return face;
+}
+
+// Rain darkens the ground and stands in its hollows; then the snow over all. `opened`: how much of the ground is dug up here (the snow that lay on it is
+// gone). Returns how deep the snow lies: how much of the relief under it is not seen.
+half GuWeather(float3 at, half3 normal, half opened, inout half3 albedo, inout half smooth)
 {
     [branch] if (_GuCover.z > 0.003)
     {
@@ -441,9 +519,12 @@ void GuWeather(float3 at, half3 normal, inout half3 albedo, inout half smooth)
     albedo *= 1 - 0.38 * spray;
     smooth = lerp(smooth, 0.56, 0.85 * spray * saturate(normal.y * 1.4 - 0.4));
 
-    half snow = GuSnow(at, normal.y);
-    albedo = lerp(albedo, half3(0.80, 0.85, 0.92), snow);
+    half deep;
+    half snow = GuSnowLand(at, normal.y, deep) * (1 - 0.85 * opened);
+    albedo = lerp(albedo, half3(0.80, 0.85, 0.92) * (0.94 + 0.06 * deep), snow);
     smooth = lerp(smooth, 0.25, snow);
+
+    return deep * (1 - opened);
 }
 
 #endif

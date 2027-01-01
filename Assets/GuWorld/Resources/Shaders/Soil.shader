@@ -69,6 +69,8 @@ Shader "GuWorld/Soil"
             #pragma multi_compile_fog
             // The shine is told outright (surface.specular), 0.04 as any ground has it.
             #define _SPECULAR_SETUP
+            // No sky stands behind the reflections: the engine gave the opened squares a steady gleam of its own, and by dusk they were seen as paler squares.
+            #define _ENVIRONMENTREFLECTIONS_OFF
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Mountain.hlsl"
 
@@ -181,12 +183,12 @@ Shader "GuWorld/Soil"
 
                 #if defined(GU_MOUNTAIN)
                 // The bare mountain's ground (MountainGround.shader), to the last dot.
-                float2 over = (flat / _Tile.z * (_Control0_TexelSize.zw - 1) + 0.5) * _Control0_TexelSize.xy;
-                GuFace own = GuNear(at, input.away, normal, SAMPLE_TEXTURE2D_LOD(_Control0, sampler_Control0, over, 0), SAMPLE_TEXTURE2D_LOD(_Control1, sampler_Control0, over, 0));
+                half sunk = GuSunk(at);
+                half3 risen;
+                GuFace own = GuLandFace(at, input.away, normal, _Control0, _Control1, sampler_Control0, (flat / _Tile.z * (_Control0_TexelSize.zw - 1) + 0.5) * _Control0_TexelSize.xy, risen);
                 half3 albedo = own.albedo;
                 half smooth = own.smooth;
                 half gleam = lerp(own.gleam, 1, saturate(_GuCover.z));
-                half3 risen = normalize(half3(normal.x + own.lie.x, normal.y, normal.z + own.lie.y));
                 #else
                 half4 face = Face(flat, ddx(input.away.xz), ddy(input.away.xz));
                 half3 albedo = face.rgb;
@@ -198,7 +200,8 @@ Shader "GuWorld/Soil"
                 // The layers' edges wander, and roots hang into the soil from the turf.
                 float rough = GuNoise(at * 3.3) * 0.6 + GuNoise(at * 11) * 0.4;
                 float deep = input.state.x;
-                float opened = max(deep, -deep * 0.8);
+                // Between the rim and the pit the ground passes the height it had before: it is told for opened by how steep it was made too, or a ring of grass stayed there.
+                float opened = max(max(deep, -deep * 0.8), 0.14 * smoothstep(0.16, 0.50, input.more.y));
                 float bare = smoothstep(0.03, 0.10, opened + (rough - 0.5) * 0.07);
 
                 if (bare > 0.004)
@@ -243,7 +246,8 @@ Shader "GuWorld/Soil"
                 normal = normalize(lerp(risen, normal, bare));
 
                 #if defined(GU_MOUNTAIN)
-                GuWeather(at, facing, albedo, smooth);
+                half snow = GuWeather(at, facing, bare, albedo, smooth);
+                normal = normalize(lerp(normal, facing, 0.85 * snow));
                 #endif
 
                 InputData inputData = (InputData)0;
@@ -266,6 +270,7 @@ Shader "GuWorld/Soil"
                 #if defined(GU_MOUNTAIN)
                 half3 sky = inputData.bakedGI * albedo;
                 colour.rgb = GuAir(lerp(min(sky, colour.rgb), colour.rgb, GuSunAt(at)), at);
+                colour.rgb = lerp(colour.rgb, half3(0.006, 0.020, 0.021), sunk);
                 #else
                 colour.rgb = MixFog(colour.rgb, input.fog);
                 #endif

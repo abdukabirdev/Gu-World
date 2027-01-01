@@ -42,18 +42,22 @@ static partial class Program
 
     static Impact Moon(V3 at, V3 dir, float power = 2) => new Impact(ImpactKind.Cut, power, at, dir, 0.6f);
 
-    static void LivingRules()
+    /// <summary>All of it, or one part by its name (`part=soil`): the parts do not depend on each other, so they may run side by side.</summary>
+    static void LivingRules(string part = null)
     {
-        Forces();
-        SoilRules();
-        TimberRules();
-        FallRules();
-        CutRules();
-        StoneRules();
-        FireRules();
-        ChainRules();
-        AuthoredChecks.Run(Check, notes);
-        BeastChecks.Run(Check, notes);
+        void Part(string name, params Action[] checks)
+        {
+            if (part == null || part == name)
+            {
+                Array.ForEach(checks, check => check());
+            }
+        }
+
+        Part("soil", Forces, SoilRules);
+        Part("wood", TimberRules, FallRules, CutRules);
+        Part("chain", StoneRules, FireRules, ChainRules);
+        Part("authored", () => AuthoredChecks.Run(Check, notes));
+        Part("beasts", () => BeastChecks.Run(Check, notes));
     }
 
     static void Forces()
@@ -537,9 +541,10 @@ static partial class Program
 
         Check(pool != null && pool.Level > 0.3f, $"chain: the brook runs into it ({pool?.Level:0.00} m of {pool?.Depth:0.00})");
         world.Strike(new Impact(ImpactKind.Cold, 4, new V3(50, pool.At.Y + pool.Level, 37.5f), Down, 3));
-        Check(pool.Ice > 0.5f && pool.Holds(80) && !pool.Holds(900), $"chain: cold skins it with ice ({pool.Ice:0.0}): it bears a man, not a bear");
+        var skin = world.Ice.At(50, 37.5f);
+        Check(skin > 0.05f && world.Ice.Holds(50, 37.5f, 80) && !world.Ice.Holds(50, 37.5f, 900), $"chain: cold skins it with ice ({skin * 100:0} cm): it bears a man, not a bear");
         world.Strike(new Impact(ImpactKind.Fire, 4, new V3(50, pool.At.Y + pool.Level, 37.5f), Down, 3));
-        Check(pool.Ice == 0 && world.Happenings.Any(h => h.Kind == Happening.What.Steam), "chain: fire melts it in steam");
+        Check(world.Ice.At(50, 37.5f) == 0 && world.Happenings.Any(h => h.Kind == Happening.What.Steam), "chain: fire melts it in steam");
         world.Strike(new Impact(ImpactKind.Blast, 12, new V3(150, 100, 150), Down, 4));
         var dry = world.PuddleAt(150, 150);
 
@@ -584,10 +589,19 @@ static partial class Program
         // Cold on the brook makes ice that bears a man; fire breaks it; the bed is never dug.
         world.Happenings.Clear();
         world.Strike(new Impact(ImpactKind.Cold, 5, new V3(800, 100, 40), Down, 3));
-        var floe = world.FloeAt(800, 40);
-        Check(floe != null && floe.Holds(80) && !floe.Holds(1500), $"chain: cold lays ice on the brook ({floe?.Thick:0.00}): it bears a man, not a cart");
+        var floe = world.Ice.At(800, 40);
+        var edge = world.Ice.At(802.6f, 40);
+        Check(world.Ice.Holds(800, 40, 80) && !world.Ice.Holds(800, 40, 1500) && edge < floe * 0.6f, $"chain: cold lays ice on the brook ({floe * 100:0} cm in the middle, {edge * 100:0} near the edge): it bears a man, not a cart");
+        world.Strike(new Impact(ImpactKind.Cold, 5, new V3(804, 100, 40), Down, 3));
+        Check(world.Ice.At(802, 40) > edge && world.Ice.At(804, 40) > 0.05f, "chain: two blows of cold side by side make one field of ice");
         world.Strike(new Impact(ImpactKind.Fire, 9, new V3(800, 100, 40), Down, 3));
-        Check(world.FloeAt(800, 40) == null && world.Happenings.Any(h => h.Kind == Happening.What.Steam), "chain: fire melts it");
+        Check(world.Ice.At(800, 40) == 0 && world.Happenings.Any(h => h.Kind == Happening.What.Steam), "chain: fire melts it");
+        // From the bank the cold reaches the water by it, and lays no ice where there is none.
+        world.Strike(new Impact(ImpactKind.Cold, 12, new V3(700, 100, 43), Down, 4));
+        Check(world.Ice.At(700, 40.5f) > 0.03f && world.Ice.At(700, 43.5f) == 0, $"chain: cold on the bank skins the brook beside it ({world.Ice.At(700, 40.5f) * 100:0} cm), not the ground");
+        var sheets = world.Ice.Sheets.Count;
+        world.Strike(new Impact(ImpactKind.Cold, 12, new V3(700, 100, 300), Down, 4));
+        Check(world.Ice.At(700, 300) == 0 && world.Ice.Sheets.Count == sheets, "chain: far from any water cold makes no ice");
         world.Strike(new Impact(ImpactKind.Blast, 20, new V3(800, 100, 40), Down, 4));
         Check(world.Soil.Height(800, 40) == 0 && world.Happenings.Any(h => h.Kind == Happening.What.Splash), "chain: a blast on the brook throws water, not its bed");
 

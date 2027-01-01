@@ -223,7 +223,7 @@ Shader "GuWorld/Rock"
                 LIGHT_LOOP_END
                 #endif
 
-                half3 colour = albedo * (light + ambient) + GuEmbers(_State, input.own);
+                half3 colour = albedo * (light + ambient);
                 colour = GuMisted(colour, input.fog.x);
 
                 return half4(colour, 1);

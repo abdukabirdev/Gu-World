@@ -49,6 +49,8 @@ namespace GuWorld.World
         {
             public float[][] Heights;
             public byte[] Lies, Clouds;
+            /// <summary>How the land lies at large: how level, how hollow (<see cref="MountainScene.Form"/>).</summary>
+            public byte[] Form;
             /// <summary>The heights its own shadow is thrown by (MountainShade).</summary>
             public float[] Tall;
         }
@@ -100,6 +102,7 @@ namespace GuWorld.World
             });
 
             work.Tall = MountainShade.Heights(few);
+            work.Form = Form(work.Tall, few);
 
             // Clouds: soft noise in five sizes that joins itself at the edges, stretched to fill 0–1.
             var values = new float[CloudSize * CloudSize];
@@ -129,6 +132,34 @@ namespace GuWorld.World
             }
 
             return work;
+        }
+
+        /// <summary>
+        /// How the land lies at large, by the heights of the smooth mountain: how level it is (the cosine of its slope), how hollow (a half: neither a
+        /// hollow nor a rib; against the ground some fifty metres round). The snow lies by it (GuSnowLand).
+        /// </summary>
+        static byte[] Form(float[] tall, ParallelOptions few)
+        {
+            var size = Mathf.RoundToInt(Mathf.Sqrt(tall.Length));
+            var cell = Massif.Half * 2 / size;
+            var made = new byte[size * size * 2];
+
+            Parallel.For(0, size, few, j =>
+            {
+                for (var i = 0; i < size; i++)
+                {
+                    float At(int di, int dj) => tall[Mathf.Clamp(j + dj, 0, size - 1) * size + Mathf.Clamp(i + di, 0, size - 1)];
+
+                    float east = (At(1, 0) - At(-1, 0)) / (2 * cell), north = (At(0, 1) - At(0, -1)) / (2 * cell);
+                    var here = At(0, 0);
+                    var round = (At(3, 0) + At(-3, 0) + At(0, 3) + At(0, -3) + At(2, 2) + At(-2, 2) + At(2, -2) + At(-2, -2)) / 8;
+                    var k = (j * size + i) * 2;
+                    made[k] = (byte)(255 / Mathf.Sqrt(1 + east * east + north * north));
+                    made[k + 1] = (byte)Mathf.Clamp(128 + (round - here) * 9, 0, 255);
+                }
+            });
+
+            return made;
         }
 
         /// <summary>A slope as a byte: fine near level, coarse on the walls (Mountain.hlsl unpacks it).</summary>
@@ -212,6 +243,11 @@ namespace GuWorld.World
             lies.SetPixelData(work.Lies, 0);
             lies.Apply(true, true);
             Shader.SetGlobalTexture("_GuLandLie", lies);
+            var wide = Mathf.RoundToInt(Mathf.Sqrt(work.Form.Length / 2));
+            var form = new Texture2D(wide, wide, TextureFormat.RG16, false, true) { name = "How the land lies at large", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            form.SetPixelData(work.Form, 0);
+            form.Apply(false, true);
+            Shader.SetGlobalTexture("_GuLandForm", form);
             var clouds = new Texture2D(CloudSize, CloudSize, TextureFormat.R8, true, true) { name = "Clouds", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear };
             clouds.SetPixelData(work.Clouds, 0);
             clouds.Apply(true, true);

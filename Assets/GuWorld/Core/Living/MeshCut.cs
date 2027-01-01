@@ -12,10 +12,19 @@ namespace GuWorld.Core.Living
         public readonly List<Vec2> Uv = new List<Vec2>();
         /// <summary>Four numbers a vertex.</summary>
         public readonly List<float> Colour = new List<float>();
+        /// <summary>
+        /// Two more sets of four numbers a vertex, for boughs painted on cards: where the middle of its stem is, and the way
+        /// along it. The leaves' shader sets the corners of such a card by them, so a piece that lost them has its boughs
+        /// pulled out into long shards. Empty when the mesh has none (<see cref="Stemmed"/>).
+        /// </summary>
+        public readonly List<float> Stem = new List<float>(), Way = new List<float>();
+        /// <summary>Whether it has those two sets.</summary>
+        public readonly bool Stemmed;
         public List<int>[] Parts;
 
-        public CutMesh(int parts)
+        public CutMesh(int parts, bool stemmed = false)
         {
+            Stemmed = stemmed;
             Parts = new List<int>[parts];
 
             for (var i = 0; i < parts; i++)
@@ -34,10 +43,40 @@ namespace GuWorld.Core.Living
             Colour.Add(b);
             Colour.Add(a);
 
+            if (Stemmed)
+            {
+                for (var k = 0; k < 4; k++)
+                {
+                    Stem.Add(0);
+                    Way.Add(0);
+                }
+            }
+
             return At.Count - 1;
         }
 
-        public int Copy(CutMesh from, int v) => Add(from.At[v], from.Normal[v], from.Uv[v], from.Colour[v * 4], from.Colour[v * 4 + 1], from.Colour[v * 4 + 2], from.Colour[v * 4 + 3]);
+        /// <summary>The stem and the way of a vertex: four numbers each.</summary>
+        public void Stems(int v, float[] stem, float[] way)
+        {
+            for (var k = 0; k < 4 && Stemmed; k++)
+            {
+                Stem[v * 4 + k] = stem[k];
+                Way[v * 4 + k] = way[k];
+            }
+        }
+
+        public int Copy(CutMesh from, int v)
+        {
+            var made = Add(from.At[v], from.Normal[v], from.Uv[v], from.Colour[v * 4], from.Colour[v * 4 + 1], from.Colour[v * 4 + 2], from.Colour[v * 4 + 3]);
+
+            for (var k = 0; k < 4 && Stemmed && from.Stemmed; k++)
+            {
+                Stem[made * 4 + k] = from.Stem[v * 4 + k];
+                Way[made * 4 + k] = from.Way[v * 4 + k];
+            }
+
+            return made;
+        }
 
         /// <summary>
         /// The vertex where the edge between two others meets the plane, by their distances from it. The edge is
@@ -58,8 +97,16 @@ namespace GuWorld.Core.Living
             var n = V3.Lerp(from.Normal[a], from.Normal[b], t);
             float C(int k) => from.Colour[a * 4 + k] + (from.Colour[b * 4 + k] - from.Colour[a * 4 + k]) * t;
 
-            return Add(V3.Lerp(from.At[a], from.At[b], t), n.Length > 1e-5f ? n.Normalized : from.Normal[a],
+            var made = Add(V3.Lerp(from.At[a], from.At[b], t), n.Length > 1e-5f ? n.Normalized : from.Normal[a],
                 new Vec2(from.Uv[a].X + (from.Uv[b].X - from.Uv[a].X) * t, from.Uv[a].Z + (from.Uv[b].Z - from.Uv[a].Z) * t), C(0), C(1), C(2), C(3));
+
+            for (var k = 0; k < 4 && Stemmed && from.Stemmed; k++)
+            {
+                Stem[made * 4 + k] = from.Stem[a * 4 + k] + (from.Stem[b * 4 + k] - from.Stem[a * 4 + k]) * t;
+                Way[made * 4 + k] = from.Way[a * 4 + k] + (from.Way[b * 4 + k] - from.Way[a * 4 + k]) * t;
+            }
+
+            return made;
         }
 
         public int Triangles
@@ -113,8 +160,8 @@ namespace GuWorld.Core.Living
         {
             normal = normal.Normalized;
             var parts = mesh.Parts.Length;
-            var below = new CutMesh(parts + 1);
-            var above = new CutMesh(parts + 1);
+            var below = new CutMesh(parts + 1, mesh.Stemmed);
+            var above = new CutMesh(parts + 1, mesh.Stemmed);
             var side = new float[mesh.At.Count];
             var toBelow = new int[mesh.At.Count];
             var toAbove = new int[mesh.At.Count];

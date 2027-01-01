@@ -51,6 +51,9 @@ namespace GuWorld.World
             /// <summary>How many of its things were hidden when it was put together.</summary>
             public int Hidden;
             public long[] Leave;
+            /// <summary>How many trees are in it; when it was last before the eyes (<see cref="Gaze"/>).</summary>
+            public int Trees;
+            public float Seen;
         }
 
         static FarWoods instance;
@@ -70,6 +73,26 @@ namespace GuWorld.World
         static long Key(int x, int z) => ((long)x << 32) ^ (uint)z;
 
         public static float Far => Quality.Level >= 2 ? 2100 : Quality.Level == 1 ? 1600 : 900;
+
+        /// <summary>How many squares stand, and how many trees in them.</summary>
+        public static (int squares, int trees) Standing
+        {
+            get
+            {
+                int squares = 0, trees = 0;
+
+                if (instance != null)
+                {
+                    foreach (var tile in instance.tiles.Values)
+                    {
+                        squares += tile.Made ? 1 : 0;
+                        trees += tile.Made ? tile.Trees : 0;
+                    }
+                }
+
+                return (squares, trees);
+            }
+        }
 
         /// <summary>How many squares are still to be put together.</summary>
         public static int Waiting
@@ -196,6 +219,7 @@ namespace GuWorld.World
             var faces = new List<int>(6000);
             var low = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
             var high = -low;
+            tile.Trees = 0;
 
             for (var c = 0; c < Forest.TileCells * Forest.TileCells; c++)
             {
@@ -213,6 +237,7 @@ namespace GuWorld.World
                         continue;
                     }
 
+                    tile.Trees++;
                     var (yaw, scale) = library.Place(tree, card.Height);
                     var turn = yaw * Mathf.Deg2Rad;
                     float sin = Mathf.Sin(turn), cos = Mathf.Cos(turn);
@@ -279,15 +304,18 @@ namespace GuWorld.World
             wait -= Time.unscaledDeltaTime;
             var focus = new Vector2(Game.Focus.x, Game.Focus.z);
 
-            if (wait > 0 && (focus - last).sqrMagnitude < 15 * 15)
+            if (wait > 0 && (focus - last).sqrMagnitude < 15 * 15 && turned == Gaze.Turn)
             {
                 return;
             }
 
+            turned = Gaze.Turn;
             wait = 0.5f;
             last = focus;
             Look(focus);
         }
+
+        int turned = -1;
 
         /// <summary>In a thick fog nothing is seen of them: they are not drawn at all.</summary>
         bool lost;
@@ -298,9 +326,28 @@ namespace GuWorld.World
             var reach = Mathf.CeilToInt(far / Side);
             int cx = Mathf.FloorToInt(focus.x / Side), cz = Mathf.FloorToInt(focus.y / Side);
 
+            var now = Time.unscaledTime;
+
             foreach (var tile in tiles.Values)
             {
                 tile.Distance = (tile.Centre - focus).magnitude;
+                tile.Seen = Gaze.Sees(tile.X * Side, tile.Z * Side, Side, 0) ? now : tile.Seen;
+            }
+
+            if (Gaze.Only)
+            {
+                // What one has turned away from before it was even begun is not made.
+                lock (work)
+                {
+                    for (var i = work.Count - 1; i >= 0; i--)
+                    {
+                        if (now - work[i].Seen > 0.5f && !work[i].Made)
+                        {
+                            tiles.Remove(Key(work[i].X, work[i].Z));
+                            work.RemoveAt(i);
+                        }
+                    }
+                }
             }
 
             for (var dz = -reach; dz <= reach; dz++)
@@ -311,12 +358,12 @@ namespace GuWorld.World
                     var centre = new Vector2((x + 0.5f) * Side, (z + 0.5f) * Side);
                     var distance = (centre - focus).magnitude;
 
-                    if (distance > far || Mathf.Max(Mathf.Abs(centre.x), Mathf.Abs(centre.y)) > Massif.Half || tiles.ContainsKey(Key(x, z)))
+                    if (distance > far || Mathf.Max(Mathf.Abs(centre.x), Mathf.Abs(centre.y)) > Massif.Half || tiles.ContainsKey(Key(x, z)) || !Gaze.Sees(x * Side, z * Side, Side, 0))
                     {
                         continue;
                     }
 
-                    var tile = new Tile { X = x, Z = z, Centre = centre, Distance = distance, Origin = new Vector3(centre.x, Massif.Smooth(centre.x, centre.y), centre.y) };
+                    var tile = new Tile { X = x, Z = z, Centre = centre, Distance = distance, Seen = now, Origin = new Vector3(centre.x, Massif.Smooth(centre.x, centre.y), centre.y) };
                     tiles[Key(x, z)] = tile;
                     Ask(tile);
                 }
@@ -328,7 +375,7 @@ namespace GuWorld.World
             {
                 var tile = pair.Value;
 
-                if (tile.Distance > far + 300 && tile.Made)
+                if ((tile.Distance > far + 300 || now - tile.Seen > Gaze.Keep) && tile.Made && !tile.Asked)
                 {
                     (gone ?? (gone = new List<long>())).Add(pair.Key);
                 }

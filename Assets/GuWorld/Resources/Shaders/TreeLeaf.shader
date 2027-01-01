@@ -15,6 +15,7 @@ Shader "GuWorld/TreeLeaf"
         _Through("Light through the leaves", Range(0, 1)) = 0.35
         _Sway("Sway in the wind (m)", Range(0, 1)) = 0.18
         _State("Burnt, wet, frozen, leaves gone (the living world)", Vector) = (0, 0, 0, 0)
+        _Fire("How it glows; from what height to what height it has burnt; how many of the leaves are gone there", Vector) = (0, 0, 0, 0)
         _Boughs("Its cards are whole boughs and turn to the eye", Float) = 0
         _Turn("The share of the trees turned by the autumn (maples)", Range(0, 1)) = 0
         _TurnBy("Told by: the tree's size (0), the size where the corner's alpha is 1 (1), the alpha itself (2)", Float) = 0
@@ -37,6 +38,7 @@ Shader "GuWorld/TreeLeaf"
             half _Through;
             half _Sway;
             half4 _State;
+            float4 _Fire;
             half _Boughs;
             half _Turn;
             half _TurnBy;
@@ -201,10 +203,15 @@ Shader "GuWorld/TreeLeaf"
                     clip(texel.a - _Cutoff - saturate(0.30 - face) * 2.2);
                 }
 
-                // Leaves blown off, burnt off, frozen off: whole sprays go, each by its own number.
-                if (_State.w > 0.01)
+                // Leaves blown off, burnt off, frozen off: whole sprays go, each by its own number. Where the fire climbs, they go as it comes to them.
+                half4 state = GuClimbed(_State, _Fire, input.own);
+                half gone = max(_State.w, _Fire.w * saturate((_Fire.z - input.own.y) * 0.5) * saturate((input.own.y - _Fire.y) * 0.5));
+                half left = 1;
+
+                [branch] if (gone > 0.01)
                 {
-                    clip(GuHash(floor(input.own * 1.7) + 0.37) - _State.w);
+                    left = GuHash(floor(input.own * 1.7) + 0.37) - gone;
+                    clip(left);
                 }
 
                 [branch] if (input.colour.a > 0.004)
@@ -212,7 +219,7 @@ Shader "GuWorld/TreeLeaf"
                     texel.rgb = GuTurned(texel.rgb, input.colour.a);
                 }
 
-                half3 albedo = GuTouched(texel.rgb * _BaseColor.rgb * input.colour.rgb, _State, input.own);
+                half3 albedo = GuTouched(texel.rgb * _BaseColor.rgb * input.colour.rgb, state, input.own);
                 half3 normal = normalize(input.normalWS);
 
                 [branch] if (spray)
@@ -260,7 +267,15 @@ Shader "GuWorld/TreeLeaf"
                     ambient *= lerp(1, 0.86 + 0.18 * normal.y, beyond) * last;
                 }
 
-                half3 colour = albedo * (light + ambient) + GuEmbers(_State, input.own);
+                half3 colour = albedo * (light + ambient);
+
+                // Only the sprays the fire is at now glow, and those along their edges, as paper does; from afar nothing of it is seen.
+                [branch] if (_Fire.x > 0.01)
+                {
+                    half rim = saturate(1 - (texel.a - _Cutoff) * 4) * saturate(1 - left * 9) * saturate(1.3 - far / 30);
+                    colour = lerp(colour, colour * 0.25, saturate(1 - left * 5)) + GuEmbers(half4(1, 0, 0, 0), _Fire, input.own, rim);
+                }
+
                 colour = GuMisted(colour, input.fog.x);
 
                 return half4(colour, 1);

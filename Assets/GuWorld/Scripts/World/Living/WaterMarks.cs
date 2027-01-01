@@ -8,9 +8,8 @@ using UnityEngine;
 namespace GuWorld.World
 {
     /// <summary>
-    /// Water in the hollows and ice on the streams: a flat face for each puddle at the height the rules say (rain
-    /// fills it, it soaks away), a slab of ice for each floe and frozen puddle, solid while it is thick enough
-    /// to bear.
+    /// Water in the hollows: a flat face for each puddle at the height the rules say (rain fills it, it soaks away).
+    /// The ice on it is drawn by <see cref="IceSheets"/>.
     /// </summary>
     public sealed class WaterMarks
     {
@@ -20,7 +19,6 @@ namespace GuWorld.World
         {
             public GameObject Object;
             public MeshRenderer Renderer;
-            public MeshCollider Solid;
             public bool Used;
         }
 
@@ -28,16 +26,14 @@ namespace GuWorld.World
         readonly Transform root;
         readonly Dictionary<object, Mark> marks = new Dictionary<object, Mark>();
         readonly Stack<Mark> spare = new Stack<Mark>();
-        readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
-        static readonly int ColourId = Shader.PropertyToID("_BaseColor");
-        Material water, ice;
+        Material water;
         Mesh slab;
         float look;
 
         public WaterMarks(LivingField field, Transform parent)
         {
             this.field = field;
-            root = new GameObject("Puddles and ice").transform;
+            root = new GameObject("Puddles").transform;
             root.SetParent(parent, false);
         }
 
@@ -45,7 +41,7 @@ namespace GuWorld.World
         {
             look -= Time.deltaTime;
 
-            if (look > 0 || (marks.Count == 0 && field.Rules.Puddles.Count == 0 && field.Rules.Floes.Count == 0))
+            if (look > 0 || (marks.Count == 0 && field.Rules.Puddles.Count == 0))
             {
                 return;
             }
@@ -66,24 +62,9 @@ namespace GuWorld.World
 
                 var floor = field.Rules.Ground(pool.At.X, pool.At.Z);
                 var mark = MarkOf(pool);
-                var frozen = pool.Ice > 0.12f;
                 mark.Object.transform.position = new Vector3(pool.At.X, floor + pool.Level, pool.At.Z);
                 // The rim is where the hollow's own wall meets this height; a little wider, the ground hides the rest.
-                mark.Object.transform.localScale = new Vector3(pool.Width * 1.12f, frozen ? 1 : 0.02f, pool.Width * 1.12f);
-                Look(mark, frozen, pool.Ice, pool.Holds(80));
-            }
-
-            foreach (var floe in field.Rules.Floes)
-            {
-                if (!Close(floe.At, hero))
-                {
-                    continue;
-                }
-
-                var mark = MarkOf(floe);
-                mark.Object.transform.position = new Vector3(floe.At.X, floe.At.Y + 0.03f, floe.At.Z);
-                mark.Object.transform.localScale = new Vector3(floe.Radius, 1, floe.Radius);
-                Look(mark, true, floe.Thick, floe.Holds(80));
+                mark.Object.transform.localScale = new Vector3(pool.Width * 1.12f, 0.02f, pool.Width * 1.12f);
             }
 
             foreach (var key in new List<object>(marks.Keys))
@@ -112,8 +93,8 @@ namespace GuWorld.World
                     var made = new GameObject("Water mark");
                     made.transform.SetParent(root, false);
                     made.AddComponent<MeshFilter>().sharedMesh = Slab();
-                    mark = new Mark { Object = made, Renderer = made.AddComponent<MeshRenderer>(), Solid = made.AddComponent<MeshCollider>() };
-                    mark.Solid.sharedMesh = Slab();
+                    mark = new Mark { Object = made, Renderer = made.AddComponent<MeshRenderer>() };
+                    mark.Renderer.sharedMaterial = water = water != null ? water : Still();
                     mark.Renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 }
 
@@ -124,28 +105,6 @@ namespace GuWorld.World
             mark.Used = true;
 
             return mark;
-        }
-
-        void Look(Mark mark, bool frozen, float thick, bool holds)
-        {
-            water = water != null ? water : Still();
-            ice = ice != null ? ice : Models.Lit(new Color(0.66f, 0.78f, 0.86f), 0.82f);
-            mark.Renderer.sharedMaterial = frozen ? ice : water;
-
-            if (frozen)
-            {
-                block.SetColor(ColourId, Color.Lerp(new Color(0.42f, 0.55f, 0.62f), new Color(0.80f, 0.89f, 0.95f), thick));
-                mark.Renderer.SetPropertyBlock(block);
-            }
-            else
-            {
-                mark.Renderer.SetPropertyBlock(null);
-            }
-
-            if (mark.Solid.enabled != (frozen && holds))
-            {
-                mark.Solid.enabled = frozen && holds;
-            }
         }
 
         static Material Still()

@@ -51,6 +51,8 @@ Shader "GuWorld/MountainGround"
             #pragma multi_compile_fog
             // The shine is told outright (surface.specular), 0.04 as any ground has it.
             #define _SPECULAR_SETUP
+            // No sky stands behind the reflections: the engine gave the opened squares a steady gleam of its own, and by dusk they were seen as paler squares.
+            #define _ENVIRONMENTREFLECTIONS_OFF
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Mountain.hlsl"
 
@@ -86,8 +88,7 @@ Shader "GuWorld/MountainGround"
             {
                 Holes(input.uv);
                 float3 at = input.away + _WorldSpaceCameraPos;
-                // Deep under the pool the bed is not seen through the water: nothing is painted there.
-                half sunk = _GuPool.z > 0 && distance(at.xz, _GuPool.xy) < 62 ? smoothstep(3.4, 5.2, _GuPool.z - at.y) : 0;
+                half sunk = GuSunk(at);
                 const half4 dark = half4(0.006, 0.020, 0.021, 1);
 
                 [branch] if (sunk > 0.995)
@@ -96,36 +97,10 @@ Shader "GuWorld/MountainGround"
                 }
 
                 half3 up = normalize(input.normalWS);
-                float d = length(input.away);
-                float afar = smoothstep(85, 230, d);
-                half3 albedo = 0;
-                half3 normal = up;
-                half smooth = 0;
-                half gleam = 1;
-
-                [branch] if (afar < 0.995)
-                {
-                    float2 over = (input.uv * (_Weights0_TexelSize.zw - 1) + 0.5) * _Weights0_TexelSize.xy;
-                    half4 a = SAMPLE_TEXTURE2D_LOD(_Weights0, sampler_Weights0, over, 0);
-                    half4 b = SAMPLE_TEXTURE2D_LOD(_Weights1, sampler_Weights0, over, 0);
-                    GuFace face = GuNear(at, input.away, up, a, b);
-                    albedo = face.albedo;
-                    smooth = face.smooth;
-                    gleam = face.gleam;
-                    normal = normalize(half3(up.x + face.lie.x, up.y, up.z + face.lie.y));
-                }
-
-                [branch] if (afar > 0.005)
-                {
-                    half3 lies;
-                    half3 picture = GuAfar(at, lies);
-                    albedo = lerp(albedo, picture, afar);
-                    normal = normalize(lerp(normal, lies, afar));
-                    smooth *= 1 - afar;
-                    gleam = lerp(gleam, 1 - 0.7 * GuBog(at), afar);
-                }
-
-                GuWeather(at, up, albedo, smooth);
+                half3 normal;
+                GuFace face = GuLandFace(at, input.away, up, _Weights0, _Weights1, sampler_Weights0, (input.uv * (_Weights0_TexelSize.zw - 1) + 0.5) * _Weights0_TexelSize.xy, normal);
+                half deep = GuWeather(at, up, 0, face.albedo, face.smooth);
+                normal = normalize(lerp(normal, up, 0.85 * deep));
                 InputData inputData = (InputData)0;
                 inputData.positionWS = at;
                 inputData.positionCS = input.positionCS;
@@ -138,14 +113,14 @@ Shader "GuWorld/MountainGround"
                 SurfaceData surface = (SurfaceData)0;
                 // The clouds' and the mountain's own shadow take the sun away, not the sky.
                 half sun = GuSunAt(at);
-                surface.albedo = albedo;
-                surface.smoothness = smooth;
+                surface.albedo = face.albedo;
+                surface.smoothness = face.smooth;
                 // Rain makes all of it shine.
-                surface.specular = 0.04 * lerp(gleam, 1, saturate(_GuCover.z));
+                surface.specular = 0.04 * lerp(face.gleam, 1, saturate(_GuCover.z));
                 surface.occlusion = 1;
                 surface.alpha = 1;
                 half4 colour = UniversalFragmentPBR(inputData, surface);
-                half3 sky = inputData.bakedGI * albedo;
+                half3 sky = inputData.bakedGI * face.albedo;
                 colour.rgb = lerp(min(sky, colour.rgb), colour.rgb, sun);
 
                 return lerp(half4(GuAir(colour.rgb, at), 1), dark, sunk);

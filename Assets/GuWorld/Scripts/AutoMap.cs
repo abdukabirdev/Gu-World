@@ -15,8 +15,9 @@ namespace GuWorld
     /// <summary>
     /// The self-driving look over the empty map: <c>GuWorld.exe -autotest [-quality N] [-map lines.txt]</c>. It goes by a list
     /// of lines — a view, a flight, a strike — takes pictures into Logs/autotest/map and writes how fast each place runs.
-    /// A line: <c>view name x z turn up [h=1.7] [sky=Rain] [hour=9.5] [wait=1.5] [fps=2]</c>, <c>fly name x z turn up speed=40 secs=8</c>,
+    /// A line: <c>view name x z turn up [h=1.7] [sky=Rain] [hour=9.5] [wait=1.5] [fps=2]</c>, <c>fly name x z turn up speed=40 secs=8</c>, <c>route name only=1 path=…</c>,
     /// <c>strike name x z kind=Cut power=14 radius=1 at=0.4,1.5,4</c> (at the tree or the stone nearest the place),
+    /// <c>shot name x z kind=Lightning of=tree far=55 aim=0.3 times=1 at=0.4,3 then=7</c> (the player's own button from so far: at the tree, bush or stone nearest the place, or at the ground there; `then`: one more picture from so near),
     /// <c>beast name x z kind=Kite off=6 side=60 rise=1 n=0</c> (the n-th nearest of them close up, wherever it is then; `side`: degrees round from the way it looks),
     /// <c>walk name x z turn secs=10 run=1 leap=3</c> (on foot as the player goes, leaping every so many seconds), <c>menu name</c>.
     /// </summary>
@@ -145,8 +146,14 @@ namespace GuWorld
                     case "view": yield return View(line); break;
                     case "fly": yield return Fly(line); break;
                     case "strike": yield return Strike(line); break;
+                    case "shot": yield return Shot(line); break;
                     case "beast": yield return Animal(line); break;
                     case "walk": yield return Walk(line); break;
+                    case "route": yield return Route(line); break;
+                    // How the land is loaded from here on, with the counters in the corner: `eyes name only=1`.
+                    case "eyes":
+                        EmptyMap.Instance.Watch(line.Number("only", 1) > 0, line.Number("numbers", 1) > 0);
+                        break;
                     case "menu":
                         CameraRig.Photo = null;
                         EmptyMap.Instance.Hide(false);
@@ -248,7 +255,7 @@ namespace GuWorld
             }
         }
 
-        static long Memory() => UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() / (1024 * 1024);
+        static long Memory() => Counters.Memory();
 
         static void Set(Line line)
         {
@@ -317,6 +324,108 @@ namespace GuWorld
             gpu.Sort();
             Note(string.Format(CultureInfo.InvariantCulture, "{0}: {1:0.0} fps (median {2:0.0}, worst frame {3:0} ms, slowest of twenty {4:0} ms) main {5:0.0} ms, gpu {6:0.0} ms, detail {7:0.00}, {8} things, {9} MB", name, times.Count / (last - start), 1 / times[times.Count / 2],
                 times[times.Count - 1] * 1000, times[Mathf.Max(0, times.Count - 1 - times.Count / 20)] * 1000, cpu.Count > 0 ? cpu[cpu.Count / 2] : -1, gpu.Count > 0 ? gpu[gpu.Count / 2] : -1, Governor.Detail, Forest.Drawn, Memory()));
+        }
+
+        /// <summary>
+        /// The same way through the land by the one or the other way of loading (<see cref="Gaze"/>), nothing holding the frames back:
+        /// <c>route name only=1 path=x:z:turn:up:h:secs,…</c>; the eye goes from each of the places to the next in so many seconds.
+        /// What of the land was still on its way is counted too: the price of loading little.
+        /// </summary>
+        static IEnumerator Route(Line line)
+        {
+            Set(line);
+            EmptyMap.Instance.Hide(true);
+            var stops = new List<float[]>();
+
+            foreach (var one in line.Text("path", "").Split(','))
+            {
+                stops.Add(Array.ConvertAll(one.Split(':'), v => float.Parse(v, CultureInfo.InvariantCulture)));
+            }
+
+            Vector3 Place(float[] stop) => new Vector3(stop[0], Ground.Plan.Land.Height(stop[0], stop[1]) + stop[4], stop[1]);
+            Gaze.Set(line.Number("only", 0) > 0);
+            CameraRig.Photo = (Place(stops[0]), Quaternion.Euler(-stops[0][3], stops[0][2], 0));
+            yield return Ready(line.Name, 6);
+            yield return Resources.UnloadUnusedAssets();
+            GC.Collect();
+            yield return new WaitForSecondsRealtime(1);
+            Application.targetFrameRate = -1;
+            Governor.Hold = true;
+            List<float> times = new List<float>(), cpu = new List<float>(), gpu = new List<float>();
+            double near = 0, far = 0, tiles = 0, woods = 0, farther = 0, grass = 0, memory = 0;
+            long most = 0;
+            int late = 0, looks = 0;
+            var timing = new FrameTiming[1];
+            float last = Time.realtimeSinceStartup, began = last, next = last;
+
+            for (var s = 1; s < stops.Count; s++)
+            {
+                float[] from = stops[s - 1], to = stops[s];
+                var start = Time.realtimeSinceStartup;
+
+                while (true)
+                {
+                    var t = Mathf.Clamp01((Time.realtimeSinceStartup - start) / Mathf.Max(0.01f, to[5]));
+                    var smooth = t * t * (3 - 2 * t);
+                    var at = new Vector3(Mathf.Lerp(from[0], to[0], t), 0, Mathf.Lerp(from[1], to[1], t));
+                    at.y = Mathf.Max(Ground.Plan.Land.Height(at.x, at.z), Ground.SampleHeight(at)) + Mathf.Lerp(from[4], to[4], smooth);
+                    CameraRig.Photo = (at, Quaternion.Euler(-Mathf.Lerp(from[3], to[3], smooth), Mathf.LerpAngle(from[2], to[2], smooth), 0));
+                    yield return null;
+                    var now = Time.realtimeSinceStartup;
+                    times.Add(now - last);
+                    last = now;
+                    FrameTimingManager.CaptureFrameTimings();
+
+                    if (FrameTimingManager.GetLatestTimings(1, timing) > 0)
+                    {
+                        cpu.Add((float)timing[0].cpuMainThreadFrameTime);
+                        gpu.Add((float)timing[0].gpuFrameTime);
+                    }
+
+                    late += Streamer.Instance.Missing > 0 || FarWoods.Waiting > 0 ? 1 : 0;
+
+                    if (now > next)
+                    {
+                        next = now + 0.25f;
+                        looks++;
+                        var standing = FarWoods.Standing;
+                        near += Forest.TreesDrawn;
+                        far += standing.trees;
+                        tiles += Streamer.Instance.Standing;
+                        woods += Forest.Squares;
+                        farther += standing.squares;
+                        grass += GrassField.Squares;
+                        var held = Memory();
+                        memory += held;
+                        most = Math.Max(most, held);
+                    }
+
+                    if (t >= 1)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            var all = last - began;
+            times.Sort();
+            cpu.Sort();
+            gpu.Sort();
+            float Middle(List<float> of) => of.Count > 0 ? of[of.Count / 2] : 0;
+            // The slowest hundredth of the frames, together.
+            var slow = 0f;
+            var few = Mathf.Max(1, times.Count / 100);
+
+            for (var i = 0; i < few; i++)
+            {
+                slow += times[times.Count - 1 - i];
+            }
+
+            Note(string.Format(CultureInfo.InvariantCulture, "route {0} | {1} | {2:0.0} fps | 1% low {3:0.0} fps | worst {4:0} ms | cpu {5:0.0} ms | gpu {6:0.0} ms | memory {7:0} MB, most {8} | trees near {9:0}, far {10:0} | squares land {11:0.0}, woods {12:0.0}, far woods {13:0}, grass {14:0} | still loading {15:0}% of the time",
+                line.Name, Gaze.Only ? "eyes" : "circle", times.Count / all, few / slow, times[times.Count - 1] * 1000, Middle(cpu), Middle(gpu), memory / looks, most, near / looks, far / looks, tiles / looks, woods / looks, farther / looks, grass / looks, late * 100f / times.Count));
+            Application.targetFrameRate = 60;
+            Governor.Hold = false;
+            yield return Shoot(line.Name);
         }
 
         static Vector3 Eye(Line line) => new Vector3(line.X, Ground.Plan.Land.Height(line.X, line.Z) + line.Number("h", 1.7f), line.Z);
@@ -452,6 +561,160 @@ namespace GuWorld
             yield return null;
         }
 
+        /// <summary>Where one stands so far from a place and sees it best: nothing in the way, and rather from a little above than from below.</summary>
+        static Vector3 Vantage(Vector3 foot, Vector3 middle, float from, float thick, float tall)
+        {
+            var eye = foot + Vector3.back * from + Vector3.up * tall;
+            var free = -100f;
+
+            for (var i = 0; i < 24; i++)
+            {
+                var way = Quaternion.Euler(0, i * 15, 0) * Vector3.forward;
+                var at = foot - way * from;
+                at.y = Ground.SampleHeight(at) + tall;
+                var to = middle - at;
+                var seen = Physics.SphereCast(at, 0.35f, to.normalized, out var hit, Mathf.Max(0.1f, to.magnitude - thick - 0.6f)) ? hit.distance / to.magnitude : 1;
+                seen -= Mathf.Abs(at.y - tall - foot.y) * 0.05f * Mathf.Min(1, 9 / from);
+
+                if (seen > free + 0.01f)
+                {
+                    free = seen;
+                    eye = at;
+                }
+            }
+
+            return eye;
+        }
+
+        /// <summary>The thing nearest a place that is so large: where its foot is, how tall and thick it is.</summary>
+        static bool Nearest(Line line, string of, Vector3 place, out Vector3 foot, out float tall, out float thick)
+        {
+            (foot, tall, thick) = (new Vector3(place.x, Ground.SampleHeight(place), place.z), 0, 0);
+
+            if (of == "ground")
+            {
+                return true;
+            }
+
+            var reach = line.Number("reach", 45);
+            var best = float.MaxValue;
+
+            if (of == "bush")
+            {
+                const float side = Scatter.CellSize;
+
+                for (var cz = Mathf.FloorToInt((place.z - reach) / side); cz <= Mathf.FloorToInt((place.z + reach) / side); cz++)
+                {
+                    for (var cx = Mathf.FloorToInt((place.x - reach) / side); cx <= Mathf.FloorToInt((place.x + reach) / side); cx++)
+                    {
+                        foreach (var thing in Ground.Plan.Scatter.Cell(cx, cz))
+                        {
+                            var far = Vec2.Distance(thing.At, new Vec2(place.x, place.z));
+
+                            if (thing.Kind == Strewn.Shrub && thing.Scale >= line.Number("least", 1) && thing.Scale <= line.Number("most", 9) && far < best)
+                            {
+                                best = far;
+                                foot = new Vector3(thing.At.X, Ground.HeightAt(thing.At.X, thing.At.Z), thing.At.Z);
+                                (tall, thick) = (thing.Scale, thing.Scale * 0.5f);
+                            }
+                        }
+                    }
+                }
+
+                return best < float.MaxValue;
+            }
+
+            var near = new List<Forest.Stand>();
+            Forest.Near(place, reach, of == "tree", near);
+
+            foreach (var one in near)
+            {
+                var far = new Vector2(one.At.x - place.x, one.At.z - place.z).magnitude;
+                var size = of == "tree" ? one.Height : one.Radius;
+
+                if (size >= line.Number("least", of == "tree" ? 9 : 0.55f) && size <= line.Number("most", of == "tree" ? 99 : 4) && far < best)
+                {
+                    best = far;
+                    (foot, tall, thick) = (one.At, one.Height, one.Radius);
+                }
+            }
+
+            return best < float.MaxValue;
+        }
+
+        /// <summary>The player's own button, pressed from so far: the camera stands there and looks at what is struck.</summary>
+        static IEnumerator Shot(Line line)
+        {
+            Set(line);
+            EmptyMap.Instance.Hide(true);
+            var kind = (ImpactKind)Enum.Parse(typeof(ImpactKind), line.Text("kind", "Lightning"));
+            var place = Eye(line);
+            CameraRig.Photo = (place, Quaternion.identity);
+            yield return Ready(line.Name, 1.5f);
+            var of = line.Text("of", "ground");
+
+            if (!Nearest(line, of, place, out var foot, out var tall, out var thick))
+            {
+                Note($"{line.Name}: no {of} there");
+                yield break;
+            }
+
+            var aim = foot + Vector3.up * (tall * line.Number("aim", of == "tree" ? 0.2f : 0.5f));
+            var far = line.Number("far", of == "tree" ? 55 : 12);
+            var high = line.Number("h", 1.7f);
+            var eye = line.Turn != 0 ? foot - Quaternion.Euler(0, line.Turn, 0) * Vector3.forward * far : Vantage(foot, aim, far, thick, high);
+            eye.y = Ground.SampleHeight(eye) + high;
+            CameraRig.Photo = (eye, Quaternion.LookRotation(aim - eye));
+            yield return Ready(line.Name, 1.5f);
+            yield return Shoot(line.Name + "_0");
+            var times = (int)line.Number("times", 1);
+            var step = line.Number("step", 0);
+            var aside = Vector3.Cross(Vector3.up, aim - eye).normalized;
+            var deeper = Vector3.ProjectOnPlane(aim - eye, Vector3.up).normalized;
+            var struck = 0;
+
+            for (var i = 0; i < times; i++)
+            {
+                // One beside another, then a second row behind.
+                var row = (int)line.Number("row", 99);
+                var at = aim + aside * (step * (i % row - (Mathf.Min(times, row) - 1) * 0.5f)) + deeper * (step * (i / row));
+                at.y = of == "ground" ? Ground.SampleHeight(at) : at.y;
+                struck += EmptyMap.Instance.Shoot(kind, eye, (at - eye).normalized) ? 1 : 0;
+
+                if (i < times - 1)
+                {
+                    yield return new WaitForSeconds(line.Number("every", 0.5f));
+                }
+            }
+
+            Note($"{line.Name}: {kind} at a {of} {foot.x:0.0} {foot.z:0.0} ({foot.y:0} m up), thick {thick:0.00}, tall {tall:0.0}, from {far:0} m: {struck} of {times} met something");
+            var since = Time.time;
+
+            foreach (var word in line.Text("at", "0.4,3").Split(','))
+            {
+                var t = float.Parse(word, CultureInfo.InvariantCulture);
+
+                while (Time.time - since < t)
+                {
+                    yield return null;
+                }
+
+                yield return Shoot(line.Name + "_" + word);
+            }
+
+            if (line.Number("then", 0) > 0)
+            {
+                var near = line.Number("then", 7);
+                aim = foot + Vector3.up * Mathf.Min(tall * 0.5f, line.Number("thenaim", 1.2f));
+                eye = Vantage(foot, aim, near, thick, high);
+                CameraRig.Photo = (eye, Quaternion.LookRotation(aim - eye));
+                yield return Ready(line.Name, 1.2f);
+                yield return Shoot(line.Name + "_near");
+            }
+
+            yield return Pace(line.Name, 1);
+        }
+
         /// <summary>The tree or the stone nearest a place, seen from where nothing hides it, and what a force does to it.</summary>
         static IEnumerator Strike(Line line)
         {
@@ -494,26 +757,7 @@ namespace GuWorld
             }
 
             var from = line.Number("far", tree ? 9 : kind == ImpactKind.Blow ? 4.5f : 7.5f);
-            var eye = foot + Vector3.back * from + Vector3.up * 1.7f;
-            var free = -1f;
-            var middle = foot + Vector3.up * (tree ? 1.5f : 0.5f);
-
-            for (var i = 0; i < 24; i++)
-            {
-                var way = Quaternion.Euler(0, i * 15, 0) * Vector3.forward;
-                var at = foot - way * from;
-                at.y = Ground.SampleHeight(at) + 1.7f;
-                var to = middle - at;
-                var seen = Physics.SphereCast(at, 0.35f, to.normalized, out var hit, Mathf.Max(0.1f, to.magnitude - thick - 0.6f)) ? hit.distance / to.magnitude : 1;
-                // From a little above rather than from below.
-                seen -= Mathf.Abs(at.y - 1.7f - foot.y) * 0.05f;
-
-                if (seen > free + 0.01f)
-                {
-                    free = seen;
-                    eye = at;
-                }
-            }
+            var eye = Vantage(foot, foot + Vector3.up * (tree ? 1.5f : 0.5f), from, thick, 1.7f);
 
             var look = (foot + Vector3.up * (tree ? Mathf.Min(2.4f, tall * 0.25f) : 0.3f)) - eye;
             CameraRig.Photo = (eye, Quaternion.LookRotation(look));

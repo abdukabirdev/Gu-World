@@ -61,6 +61,8 @@ namespace GuWorld.World
         float wait;
         Canvas canvas;
         Text where, help, said;
+        Graphic veil;
+        Counters counters;
         float saidFor;
         Image dot;
         /// <summary>Everything stands and one may walk.</summary>
@@ -225,10 +227,11 @@ namespace GuWorld.World
         {
             canvas = UiKit.Canvas("Empty map", 5);
             canvas.transform.SetParent(transform, false);
+            veil = Veil(canvas.transform, 0, 700, 232);
             where = UiKit.Label("", canvas.transform, 26, UiKit.GoldText).Shadowed();
             where.rectTransform.TopLeft(36, 30, 900, 36);
             help = UiKit.Label("", canvas.transform, 19, UiKit.Text2, TextAnchor.UpperLeft).Shadowed();
-            help.rectTransform.TopLeft(36, 72, 760, 220);
+            help.rectTransform.TopLeft(36, 72, 760, 250);
             help.lineSpacing = 1.15f;
             said = UiKit.Label("", canvas.transform, 24, UiKit.Text, TextAnchor.LowerCenter).Shadowed();
             said.rectTransform.anchorMin = said.rectTransform.anchorMax = new Vector2(0.5f, 0);
@@ -238,7 +241,19 @@ namespace GuWorld.World
             dot = UiKit.Image("Dot", canvas.transform, new Color(1, 1, 1, 0.75f), UiKit.Plain);
             dot.rectTransform.At(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(4, 4));
             dot.raycastTarget = false;
+            counters = Counters.Make(canvas.transform);
             Tell();
+        }
+
+        /// <summary>A dark glass in the upper corner (0 left, 1 right): pale letters are then read over bright clouds and snow too.</summary>
+        public static Graphic Veil(Transform parent, int side, float width, float height)
+        {
+            var veil = UiKit.Image("Veil", parent, new Color(0.03f, 0.04f, 0.07f, 0.42f), UiKit.Rounded);
+            veil.rectTransform.anchorMin = veil.rectTransform.anchorMax = veil.rectTransform.pivot = new Vector2(side, 1);
+            veil.rectTransform.anchoredPosition = new Vector2(side == 0 ? 18 : -18, -18);
+            veil.rectTransform.sizeDelta = new Vector2(width, height);
+
+            return veil;
         }
 
         /// <summary>A line at the foot of the screen for a few seconds.</summary>
@@ -260,7 +275,15 @@ namespace GuWorld.World
                         "1–6 — погода: ясно, облачно, дождь, гроза, туман, снег · 0 — сама\n" +
                         "T — на час вперёд · N — другое место\n" +
                         $"Левая кнопка — сила: {forces[force].Name} · Q, E — другая\n" +
+                        $"V — что грузить: {(Gaze.Only ? "перед глазами" : "круг")} · C — счётчики\n" +
                         "H — убрать подсказки · Esc — меню";
+        }
+
+        /// <summary>Loads only what is before the eyes, or all round; the two ways are compared by their numbers, so these are shown.</summary>
+        public void Watch(bool only, bool numbers)
+        {
+            Gaze.Set(only);
+            counters.Show(numbers);
         }
 
         public void Hide(bool all)
@@ -330,7 +353,19 @@ namespace GuWorld.World
             if (Keys.Down(Key.H))
             {
                 shown = !shown;
-                where.enabled = help.enabled = shown;
+                where.enabled = help.enabled = veil.enabled = shown;
+            }
+
+            if (Keys.Down(Key.V))
+            {
+                Watch(!Gaze.Only, true);
+                Game.Say(Gaze.Only ? "Грузится только то, что перед глазами, и круг под ногами" : "Грузится весь круг вокруг тебя");
+                wait = 0;
+            }
+
+            if (Keys.Down(Key.C))
+            {
+                counters.Show(!counters.Shown);
             }
 
             if (Keys.Down(Key.Q) || Keys.Down(Key.E))
@@ -349,7 +384,7 @@ namespace GuWorld.World
 
             if (Keys.LeftDown && !Wanderer.Instance.Held)
             {
-                Strike(forces[force]);
+                Strike(forces[force], Game.Rig.transform.position, Game.Rig.transform.forward);
             }
         }
 
@@ -399,14 +434,25 @@ namespace GuWorld.World
             }
         }
 
-        void Strike(in Force with)
+        /// <summary>The left button's own strike with the force of a kind, from any eye (the autotest strikes as the player does). False: it met nothing.</summary>
+        public bool Shoot(ImpactKind kind, Vector3 eye, Vector3 way)
         {
-            var eye = Game.Rig.transform.position;
-            var way = Game.Rig.transform.forward;
+            foreach (var one in forces)
+            {
+                if (one.Kind == kind)
+                {
+                    return Strike(one, eye, way);
+                }
+            }
 
+            return false;
+        }
+
+        bool Strike(in Force with, Vector3 eye, Vector3 way)
+        {
             if (!Physics.Raycast(eye + way * 0.4f, way, out var hit, 70, ~0, QueryTriggerInteraction.Ignore))
             {
-                return;
+                return false;
             }
 
             var at = hit.point;
@@ -421,6 +467,8 @@ namespace GuWorld.World
 
             LivingField.Strike(new Impact(with.Kind, with.Power, LivingField.To(at), LivingField.To(goes), with.Radius), ground || !with.Along);
             Game.Shake(with.Kind == ImpactKind.Blast ? 0.4f : 0.1f);
+
+            return true;
         }
     }
 }

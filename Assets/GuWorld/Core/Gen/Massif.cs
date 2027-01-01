@@ -236,19 +236,36 @@ namespace GuWorld.Core.Gen
             return h;
         }
 
+        /// <summary>
+        /// One set of the rock's layers as ledges. No two are alike: each is as thick as it happens to be, stands out by its own
+        /// strength, and runs only so far along the wall before it dies out; over wide stretches of a wall there are none at all.
+        /// (Every layer alike all round the mountain made a staircase of the peak, and under snow it was striped.)
+        /// </summary>
         static float Ledge(float layers, float thick, float share, float x, float z, int seed)
         {
-            var keep = Noise.Clamp01(0.35f + 1.7f * Field(x, z, 42, seed, 2));
+            var keep = Noise.Clamp01(0.15f + 2.2f * Field(x, z, 150, seed + 3, 2));
 
             if (keep <= 0)
             {
                 return 0;
             }
 
-            var f = layers / thick;
-            f -= (float)Math.Floor(f);
+            // Here the layers lie close, there far apart.
+            var f = (layers + 0.75f * thick * field.Fbm(layers / (thick * 2.7f), seed * 9.13f, 2)) / thick;
+            var number = (int)Math.Floor(f);
+            f -= number;
+            var own = Noise.Hash01(number, seed, 4111);
+            var runs = Noise.Clamp01((Field(x + number * 53.7f, z - number * 31.9f, 46, seed, 2) - 0.02f + 0.16f * own) * 4);
 
-            return keep * thick * share * (Noise.Clamp01((f - 0.6f) / 0.4f) - f + 0.3f);
+            if (runs <= 0)
+            {
+                return 0;
+            }
+
+            // Nothing at both edges of the layer: one ledge ends where the next begins, whatever the strength of each.
+            var edge = 0.42f + 0.38f * Noise.Hash01(number, seed, 4112);
+
+            return keep * runs * thick * share * (0.55f + 0.45f * own) * (Noise.Clamp01((f - edge) / (1 - edge)) - f);
         }
 
         // ------------------------------------------------------------------ The rivers

@@ -12,6 +12,7 @@ Shader "GuWorld/WoodCut"
         _Hollow("Hollow share of the radius", Range(0, 0.95)) = 0
         _Torn("Torn, not cut", Range(0, 1)) = 0
         _State("Burnt, wet, frozen", Vector) = (0, 0, 0, 0)
+        _Fire("How it glows; from what height to what height it has burnt", Vector) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -26,6 +27,7 @@ Shader "GuWorld/WoodCut"
             half4 _Heart;
             half4 _Bark;
             half4 _State;
+            float4 _Fire;
             half _Years;
             half _Hollow;
             half _Torn;
@@ -101,14 +103,15 @@ Shader "GuWorld/WoodCut"
                 albedo = lerp(albedo, albedo * (0.55 + 0.75 * fibres), 0.25 + 0.75 * _Torn);
                 albedo = lerp(albedo, _Bark.rgb, smoothstep(0.93, 0.97, r));
                 albedo = lerp(half3(0.02, 0.016, 0.012), albedo, saturate(inside));
-                albedo = GuTouched(albedo, _State, input.own);
+                half4 state = GuClimbed(_State, _Fire, input.own);
+                albedo = GuTouched(albedo, state, input.own);
 
                 half3 normal = normalize(input.normalWS);
                 normal = dot(normal, GetWorldSpaceNormalizeViewDir(input.positionWS)) < 0 ? -normal : normal;
                 Light main = GetMainLight(TransformWorldToShadowCoord(input.positionWS), input.positionWS, half4(1, 1, 1, 1));
                 half lambert = saturate((dot(normal, main.direction) + 0.3) / 1.3);
                 half3 light = main.color * lambert * lerp(0.3, 1, main.shadowAttenuation) + max(half3(0, 0, 0), SampleSH(normal)) * 0.9;
-                half3 colour = GuMisted(albedo * light + GuEmbers(_State, input.own), input.fog);
+                half3 colour = GuMisted(albedo * light + GuEmbers(state, _Fire, input.own, saturate(crack + smoothstep(0.86, 0.97, r) * 0.8)), input.fog);
 
                 return half4(colour, 1);
             }

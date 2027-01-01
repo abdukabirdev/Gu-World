@@ -55,14 +55,65 @@ namespace GuWorld.World
             // Two of the wood's cells a frame get their solids: no step is held up by a whole wood of them.
             Settle(focus, 2);
 
-            if (wait > 0 && (focus - lastFocus).sqrMagnitude < 5 * 5)
+            since += Time.unscaledDeltaTime;
+
+            if (wait > 0 && (focus - lastFocus).sqrMagnitude < 5 * 5 && (turned == Gaze.Turn || since < 0.12f))
             {
                 return;
             }
 
+            turned = Gaze.Turn;
+            since = 0;
             wait = unready > 0 ? 0.25f : 1;
             lastFocus = focus;
             Look(focus);
+            Forget(focus);
+        }
+
+        int turned = -1;
+        float since, forgets;
+        /// <summary>When each cell was last drawn.</summary>
+        readonly Dictionary<long, float> drawnAt = new Dictionary<long, float>();
+
+        /// <summary>How many trees are drawn one by one, and in how many squares.</summary>
+        public static int TreesDrawn { get; private set; }
+        public static int Squares => instance == null ? 0 : instance.whole.Count;
+
+        /// <summary>Cells left far behind (or, when only what is before the eyes is loaded, out of sight for a while) are forgotten: one day's walk would else keep the whole mountain.</summary>
+        void Forget(Vector3 focus)
+        {
+            if (Time.unscaledTime < forgets)
+            {
+                return;
+            }
+
+            forgets = Time.unscaledTime + 3;
+            wantNear1.Clear();
+
+            foreach (var key in stood.Keys)
+            {
+                var away = Away((int)(key >> 32), (int)(uint)key, focus);
+                var idle = Time.unscaledTime - (drawnAt.TryGetValue(key, out var when) ? when : 0);
+
+                if (away > Close + 250 || (Gaze.Only && idle > Gaze.Keep * 2 && away > near + Scatter.CellSize * 2))
+                {
+                    wantNear1.Add(key);
+                }
+            }
+
+            foreach (var key in wantNear1)
+            {
+                stood.Remove(key);
+                sources.Remove(key);
+                grounds.Remove(key);
+                drawnAt.Remove(key);
+                asked.Remove(key);
+
+                lock (cells)
+                {
+                    cells.Remove(key);
+                }
+            }
         }
 
         void Look(Vector3 focus)
@@ -74,7 +125,8 @@ namespace GuWorld.World
 
             whole.Clear();
             unready = 0;
-            var drawn = 0;
+            int drawn = 0, trees = 0;
+            var now = Time.unscaledTime;
             var reach = Mathf.CeilToInt(Close / TileSide) + 1;
             int cx = Mathf.FloorToInt(focus.x / TileSide), cz = Mathf.FloorToInt(focus.z / TileSide);
             var detail = Mathf.Lerp(0.6f, 1f, Governor.Detail);
@@ -90,7 +142,8 @@ namespace GuWorld.World
                     int tx = cx + dx, tz = cz + dz;
                     float mx = (tx + 0.5f) * TileSide - focus.x, mz = (tz + 0.5f) * TileSide - focus.z;
 
-                    if (mx * mx + mz * mz > Close * Close)
+                    // Behind one's back only what has to stand in the way, or throws its shadow before one.
+                    if (mx * mx + mz * mz > Close * Close || !Gaze.Sees(tx * TileSide, tz * TileSide, TileSide, 45))
                     {
                         continue;
                     }
@@ -99,6 +152,7 @@ namespace GuWorld.World
 
                     for (var c = 0; c < TileCells * TileCells; c++)
                     {
+                        drawnAt[Key(tx * TileCells + c % TileCells, tz * TileCells + c / TileCells)] = now;
                         var things = StoodAt(tx * TileCells + c % TileCells, tz * TileCells + c / TileCells);
 
                         if (things == null)
@@ -140,6 +194,8 @@ namespace GuWorld.World
                                 continue;
                             }
 
+                            trees++;
+
                             if (d > shadowed * 0.6f)
                             {
                                 Shade(thing);
@@ -168,6 +224,7 @@ namespace GuWorld.World
             }
 
             Drawn = drawn;
+            TreesDrawn = trees;
         }
 
         /// <summary>A cell's things as they stand, or null while the worker has not come to it.</summary>
@@ -517,6 +574,16 @@ namespace GuWorld.World
                         lock (cells)
                         {
                             cells.TryGetValue(key, out list);
+                        }
+
+                        // Nothing else asks for a cell behind one's back.
+                        if (list == null && asked.Add(key))
+                        {
+                            lock (toWork)
+                            {
+                                toWork.Enqueue((cx + dx, cz + dz));
+                                System.Threading.Monitor.Pulse(toWork);
+                            }
                         }
 
                         if (list == null || many <= 0)

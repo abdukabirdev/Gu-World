@@ -41,6 +41,8 @@ namespace GuWorld.World
             public Vector3 From;
             public bool Ready, Stale;
             public Bounds Bounds;
+            /// <summary>When it was last before the eyes (<see cref="Gaze"/>).</summary>
+            public float Seen;
         }
 
         WorldPlan plan;
@@ -405,9 +407,11 @@ namespace GuWorld.World
                 }
             }
 
-            if (here != lastCell)
+            if (here != lastCell || turned != Gaze.Turn || (Gaze.Only && Time.unscaledTime > looks2))
             {
                 lastCell = here;
+                turned = Gaze.Turn;
+                looks2 = Time.unscaledTime + 1;
                 Refresh(p);
             }
         }
@@ -472,8 +476,15 @@ namespace GuWorld.World
             cell.Ready = high >= low;
         }
 
+        int turned = -1;
+        float looks2;
+
+        /// <summary>How many squares of it stand.</summary>
+        public static int Squares => fields.Count == 0 ? 0 : fields[0].cells.Count;
+
         void Refresh(Vector3 focus)
         {
+            var moment = Time.unscaledTime;
             var reach = Mathf.CeilToInt(radius / CellSize);
             var keep = new HashSet<long>();
 
@@ -491,14 +502,27 @@ namespace GuWorld.World
                     }
 
                     var key = Key(cx, cz);
-                    keep.Add(key);
+                    var seen = Gaze.Sees(cx * CellSize, cz * CellSize, CellSize, 8);
 
-                    if (cells.ContainsKey(key))
+                    if (cells.TryGetValue(key, out var known))
+                    {
+                        known.Seen = seen ? moment : known.Seen;
+
+                        if (moment - known.Seen <= Gaze.Keep)
+                        {
+                            keep.Add(key);
+                        }
+
+                        continue;
+                    }
+
+                    if (!seen)
                     {
                         continue;
                     }
 
-                    cells[key] = new Cell();
+                    keep.Add(key);
+                    cells[key] = new Cell { Seen = moment };
                     var world = plan;
                     var thick = density;
                     var x0 = cx * CellSize;

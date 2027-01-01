@@ -88,19 +88,37 @@ half3 GuTouched(half3 albedo, half4 state, float3 at)
     return albedo;
 }
 
-// Embers in the cracks of what burns now (state.x between nothing and all).
-half3 GuEmbers(half4 state, float3 at)
+// How far up a tree the fire has been (fire.y to fire.z, metres of the tree's own space; nothing told: all of it).
+// Beyond it the tree is whole; the edge between them is ragged, in tongues that run up the bark.
+half4 GuClimbed(half4 state, float4 fire, float3 at)
 {
-    half hot = saturate(state.x * 4) * saturate((0.95 - state.x) * 6);
+    [branch] if (state.x > 0.001 && fire.z > fire.y)
+    {
+        float y = at.y + (GuNoise(at * float3(4.3, 0.8, 4.3)) - 0.5) * 1.8;
+        state.x *= saturate((y - fire.y) * 1.4) * saturate((fire.z - y) * 1.4);
+    }
 
-    if (hot < 0.01)
+    return state;
+}
+
+// Embers. fire.x: how much it glows (1 while it burns, dying down when it is out; what is only charred is black and
+// dead). `crack`: 1 at the bottom of a crack and along a broken rim, 0 on the face of the thing. They live in the
+// cracks of what is charred and along the line the fire eats forward by; never in patches over the whole.
+half3 GuEmbers(half4 state, float4 fire, float3 at, half crack)
+{
+    [branch] if (fire.x < 0.01 || state.x < 0.005)
     {
         return 0;
     }
 
-    float n = GuNoise(at * 5 + float3(0, _Time.y * 0.35, 0));
+    float n = GuNoise(at * 2.7) * 0.6 + GuNoise(at * 9.1) * 0.4;
+    half burnt = saturate((state.x * 1.5 - n * 0.6) * 2);
+    half line_ = saturate(1 - abs(burnt - 0.28) * 7) * saturate(GuNoise(at * 31) * 2.4 - 0.9);
+    // They breathe: one brightens as another dims.
+    half breath = 0.35 + 0.65 * smoothstep(0.25, 0.75, GuNoise(at * 4.7 + float3(0, _Time.y * 0.45, 0)));
+    half hot = saturate(crack * burnt + line_ * 0.8) * breath * fire.x;
 
-    return half3(2.6, 0.62, 0.10) * hot * saturate((n - 0.62) * 6) * (0.7 + 0.3 * sin(_Time.y * 7 + at.y * 9));
+    return lerp(half3(0.75, 0.07, 0.008), half3(2.5, 0.62, 0.10), hot) * hot;
 }
 
 #endif

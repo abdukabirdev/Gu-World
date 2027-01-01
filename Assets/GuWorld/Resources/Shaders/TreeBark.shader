@@ -19,6 +19,7 @@ Shader "GuWorld/TreeBark"
         _Wrap("Light wrap (half-Lambert share)", Range(0, 1)) = 0.3
         _Ambient("Ambient share", Range(0, 2)) = 0.9
         _State("Burnt, wet, frozen (the living world)", Vector) = (0, 0, 0, 0)
+        _Fire("How it glows; from what height to what height it has burnt", Vector) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -38,6 +39,7 @@ Shader "GuWorld/TreeBark"
             half _MossTile;
             half _Bump;
             half4 _State;
+            float4 _Fire;
         CBUFFER_END
 
         #include "Living.hlsl"
@@ -132,7 +134,8 @@ Shader "GuWorld/TreeBark"
 
                 // Moss where the vertices call for it, creeping up out of the bark's hollows first.
                 half cover = saturate((input.colour.r * 2 - 1 + (mossHeight - 0.5) * 0.9 + (0.5 - barkHeight) * 0.5) * 3 + 0.5);
-                half3 albedo = GuTouched(lerp(bark, moss, cover * saturate(1 - _State.x * 2)) * input.colour.g, _State, input.own);
+                half4 state = GuClimbed(_State, _Fire, input.own);
+                half3 albedo = GuTouched(lerp(bark, moss, cover * saturate(1 - state.x * 2)) * input.colour.g, state, input.own);
                 // The relief is read a step coarser than the picture: between two dots its finest grain is only noise, and the sun made black specks of it.
                 half barkLies = SAMPLE_TEXTURE2D_BIAS(_HeightMap, sampler_BaseMap, uv, 1.6).r;
                 half mossLies = SAMPLE_TEXTURE2D_BIAS(_MossHeight, sampler_BaseMap, mossUV, 1.6).r;
@@ -209,7 +212,7 @@ Shader "GuWorld/TreeBark"
                 LIGHT_LOOP_END
                 #endif
 
-                half3 colour = albedo * (light + ambient) + GuEmbers(_State, input.own);
+                half3 colour = albedo * (light + ambient) + GuEmbers(state, _Fire, input.own, smoothstep(0.40, 0.14, barkHeight));
                 colour = GuMisted(colour, input.fog.x);
 
                 return half4(colour, 1);

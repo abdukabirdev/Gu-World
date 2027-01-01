@@ -176,7 +176,8 @@ Shader "GuWorld/Grass"
                 colour *= 1 - 0.25 * ground.g;
                 colour = lerp(colour, half3(0.60, 0.69, 0.78), saturate(ground.b * 1.3) * (0.3 + 0.55 * input.colour.a));
                 colour *= 1 - 0.22 * _GuCover.z;
-                output.colour = lerp(colour, half3(0.74, 0.79, 0.86), GuSnow(foot, 1) * (0.35 + 0.6 * input.colour.a));
+                half buried;
+                output.colour = lerp(colour, half3(0.74, 0.79, 0.86), GuSnowLand(foot, 1, buried) * (0.35 + 0.6 * input.colour.a));
 
                 return output;
             }

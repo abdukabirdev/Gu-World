@@ -1,6 +1,6 @@
 // The bare mountain beyond the terrain's tiles, and the land and ranges round its square (MountainScene): the picture of
 // the whole mountain with the light of its 8 m heights (Mountain.hlsl), or the ring's own colours by its corners
-// (GU_RING). GU_HOLE: cut away round the walker where the tiles are up (_GuFarHole, by the Streamer).
+// (GU_RING). GU_HOLE: cut away where the ground's own tiles are up (_GuTilesUp, by the Streamer).
 Shader "GuWorld/MountainFar"
 {
     Properties
@@ -21,12 +21,17 @@ Shader "GuWorld/MountainFar"
             float _Hole;
         CBUFFER_END
 
-        float4 _GuFarHole;
+        // Which of the ground's tiles are up (the Streamer's sheet), the sheet's corner (x, z) and one over its side.
+        TEXTURE2D(_GuTilesUp);
+        SAMPLER(gu_hole_point_clamp_sampler);
+        float4 _GuTilesAt;
 
         void FarHole(float3 positionWS)
         {
             #ifdef GU_HOLE
-            clip(distance(positionWS.xz, _GuFarHole.xy) - _GuFarHole.z);
+            float2 over = (positionWS.xz - _GuTilesAt.xy) * _GuTilesAt.z;
+            float up = all(abs(over - 0.5) < 0.5) ? SAMPLE_TEXTURE2D_LOD(_GuTilesUp, gu_hole_point_clamp_sampler, over, 0).r : 0;
+            clip(0.5 - up * _GuTilesAt.w);
             #endif
         }
         ENDHLSL
@@ -95,7 +100,8 @@ Shader "GuWorld/MountainFar"
                 albedo = GuAfar(at, normal);
                 #endif
 
-                GuWeather(at, normal, albedo, smooth);
+                // Under deep snow the far rock has no ribs.
+                normal = normalize(lerp(normal, half3(0, 1, 0), 0.35 * GuWeather(at, normal, 0, albedo, smooth)));
                 Light sun = GetMainLight();
                 half lit = saturate(dot(normal, sun.direction)) * GuSunAt(at);
                 half3 colour = albedo * (sun.color * lit + max(0, SampleSH(normal)));
