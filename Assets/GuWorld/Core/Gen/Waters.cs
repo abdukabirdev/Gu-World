@@ -310,6 +310,32 @@ namespace GuWorld.Core.Gen
             return true;
         }
 
+        /// <summary>Which way the river nearest a point runs there, and how steeply it falls, metres for each metre (0, 0: none is within reach).</summary>
+        public Vec2 Way(Vec2 p, out float falls)
+        {
+            falls = 0;
+
+            if (!index.Nearest(p, out _, out var segment, out _))
+            {
+                return new Vec2(0, 0);
+            }
+
+            var r = Rivers[segment.Line];
+            int a = Math.Max(0, segment.Index - 1), b = Math.Min(r.Points.Count - 1, segment.Index + 2);
+            float dx = r.Points[b].X - r.Points[a].X, dz = r.Points[b].Z - r.Points[a].Z, far = (float)Math.Sqrt(dx * dx + dz * dz);
+
+            if (far < 0.01f)
+            {
+                return new Vec2(0, 0);
+            }
+
+            var down = r.Levels[a] - r.Levels[b];
+            falls = Math.Abs(down) / far;
+
+            // From the source on, unless its heights say otherwise.
+            return down < -0.01f ? new Vec2(-dx / far, -dz / far) : new Vec2(dx / far, dz / far);
+        }
+
         public float LevelAt(Vec2 p, out float distance) => Nearest(p, out distance, out var level, out _, out _) ? level : float.NaN;
 
         /// <summary>True if a point is under water (in a river's bed or a pool), with the water's level.</summary>
@@ -331,10 +357,7 @@ namespace GuWorld.Core.Gen
 
             if (Massif.On)
             {
-                var dx = (p.X - Massif.MarshAt.X) / (Massif.MarshHalfX * 1.3f);
-                var dz = (p.Z - Massif.MarshAt.Z) / (Massif.MarshHalfZ * 1.3f);
-
-                if (dx * dx + dz * dz < 1 && Massif.Relief(p.X, p.Z) < Massif.MarshLevel)
+                if (Massif.InMarsh(p.X, p.Z) && Massif.Relief(p.X, p.Z) < Massif.MarshLevel)
                 {
                     level = Massif.MarshLevel;
 

@@ -151,7 +151,7 @@ namespace GuWorld.World
                 return "step_frost";
             }
 
-            if (rules.PuddleAt(at.x, at.z) is Core.Living.Puddle pool && pool.At.Y + pool.Level > at.y + 0.02f)
+            if (rules.Flow.DeepAt(at.x, at.z) > 0.02f)
             {
                 return "step_water";
             }

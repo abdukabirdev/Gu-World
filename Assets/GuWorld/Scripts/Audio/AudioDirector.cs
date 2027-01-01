@@ -419,6 +419,14 @@ namespace GuWorld.Sound
                     wanted["river"] = Mathf.Clamp01(1 - river / 60);
                 }
 
+                // What was let out of its bed is heard too, only quieter: a ditch is no river.
+                var led = World.LivingField.Murmur(at);
+
+                if (led > 0.02f)
+                {
+                    wanted["river"] = Mathf.Max(wanted.TryGetValue("river", out var loud) ? loud : 0, led);
+                }
+
                 var fall = World.Ground.FallDistance(at.x, at.z);
 
                 if (fall < 120)

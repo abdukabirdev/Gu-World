@@ -133,6 +133,7 @@ namespace GuWorld.Core.Living
                     else
                     {
                         Rive(tree, near, works * force.Power * share, Across(tree.Key), ref answer);
+                        tree.Seared = tree.Split > 0;
                     }
 
                     answer.Shaken = Math.Max(answer.Shaken, 0.5f);
@@ -430,7 +431,9 @@ namespace GuWorld.Core.Living
                         continue;
                     }
 
-                    Strike(tree, force.With(left), height, there, near.Lean, ref answer);
+                    // Not through the swell over its roots: what came off there was a pancake twice as broad as the trunk. One that leans has a long foot.
+                    var high = tree.Down ? height : Math.Max(height, Math.Min(1.4f, near.Radius * (3 + Math.Min(3, near.Lean.Length * 6))));
+                    Strike(tree, force.With(left), high, high > height ? near.ThickAt(high) : there, near.Lean, ref answer);
                     left = answer.Left;
                 }
                 else if (Has(tree, near, limb))

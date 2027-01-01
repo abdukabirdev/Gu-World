@@ -201,8 +201,9 @@ namespace GuWorld.Core.Living
         /// <param name="limbs">Of a tree: the side each of its limbs goes to whole (above 0: with the upper piece), instead of being cut by the plane; 0: it is cut.</param>
         /// <param name="into">The part the faces of this cut go into, whatever part the others have; -1: with the others.</param>
         /// <param name="foliage">The side all the foliage goes to, wherever it is (above 0: with the upper piece); 0: each card by its own place.</param>
+        /// <param name="wave">How far the cut strays from the plane at a place: wood that splits follows its grain. Null: a straight cut.</param>
         /// <returns>The piece the normal points away from (the stump), the piece it points into, and how thick the biggest cut is. Each has one more part than the mesh (unless that has been cut before): the cut itself, last.</returns>
-        public static (CutMesh below, CutMesh above, float radius) Cut(CutMesh mesh, V3 at, V3 normal, bool[] card = null, bool every = false, float[] limbs = null, int into = -1, float foliage = 0)
+        public static (CutMesh below, CutMesh above, float radius) Cut(CutMesh mesh, V3 at, V3 normal, bool[] card = null, bool every = false, float[] limbs = null, int into = -1, float foliage = 0, Func<V3, float> wave = null)
         {
             normal = normal.Normalized;
             var parts = mesh.Parts.Length;
@@ -216,7 +217,7 @@ namespace GuWorld.Core.Living
 
             for (var i = 0; i < side.Length; i++)
             {
-                side[i] = limbs != null && mesh.Owner != null && mesh.Owner[i] >= 0 && mesh.Owner[i] < limbs.Length && limbs[mesh.Owner[i]] != 0 ? limbs[mesh.Owner[i]] : V3.Dot(mesh.At[i] - at, normal);
+                side[i] = limbs != null && mesh.Owner != null && mesh.Owner[i] >= 0 && mesh.Owner[i] < limbs.Length && limbs[mesh.Owner[i]] != 0 ? limbs[mesh.Owner[i]] : V3.Dot(mesh.At[i] - at, normal) + (wave != null ? wave(mesh.At[i]) : 0);
 
                 // A point on the plane itself is moved off it, so that no triangle is cut into slivers.
                 if (Math.Abs(side[i]) < 1e-5f)

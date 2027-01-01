@@ -429,6 +429,9 @@ namespace GuWorld
             yield return Shoot(line.Name);
         }
 
+        /// <summary>The eyes of one who swims are so high over the water (see Wanderer): no picture is taken from under it.</summary>
+        const float Floats = 0.32f;
+
         static Vector3 Eye(Line line) => new Vector3(line.X, Ground.Plan.Land.Height(line.X, line.Z) + line.Number("h", 1.7f), line.Z);
 
         static IEnumerator View(Line line)
@@ -440,6 +443,7 @@ namespace GuWorld
             // The very ground, once its tile stands.
             var eye = Eye(line);
             eye.y = Mathf.Max(eye.y, Ground.SampleHeight(eye) + Mathf.Min(1.7f, line.Number("h", 1.7f)));
+            eye.y = Mathf.Max(eye.y, LivingField.Top(eye.x, eye.z) + Floats);
             CameraRig.Photo = (eye, Quaternion.Euler(-line.Up, line.Turn, 0));
             yield return null;
             yield return Shoot(line.Name);
@@ -697,7 +701,8 @@ namespace GuWorld
             var far = line.Number("far", of == "tree" ? 55 : 12);
             var high = line.Number("h", 1.7f);
             var eye = line.Turn != 0 ? foot - Quaternion.Euler(0, line.Turn, 0) * Vector3.forward * far : Vantage(foot, aim, far, thick, high);
-            eye.y = Ground.SampleHeight(eye) + high;
+            eye.y = Mathf.Max(Ground.SampleHeight(eye) + high, LivingField.Top(eye.x, eye.z) + Floats);
+            aim.y = of == "ground" ? LivingField.Top(aim.x, aim.z) : aim.y;
             CameraRig.Photo = (eye, Quaternion.LookRotation(aim - eye));
             yield return Ready(line.Name, 1.5f);
             yield return Shoot(line.Name + "_0");
@@ -715,7 +720,7 @@ namespace GuWorld
                 // One beside another, then a second row behind.
                 var row = (int)line.Number("row", 99);
                 var at = aim + aside * (step * (i % row - (Mathf.Min(times, row) - 1) * 0.5f)) + deeper * (step * (i / row));
-                at.y = of == "ground" ? Ground.SampleHeight(at) : at.y;
+                at.y = of == "ground" ? LivingField.Top(at.x, at.z) : at.y;
                 struck += EmptyMap.Instance.Shoot(kind, eye, (at - eye).normalized, from) ? 1 : 0;
 
                 if (i < times - 1)

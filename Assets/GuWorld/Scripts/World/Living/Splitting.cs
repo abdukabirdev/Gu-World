@@ -80,7 +80,7 @@ namespace GuWorld.World
             {
                 if (one.Object != null && one.Size >= Crumb && (Middle(one) - at).sqrMagnitude < (radius + one.Size) * (radius + one.Size))
                 {
-                    into.Add(new StoneNear { Key = one.Key, At = LivingField.To(Middle(one)), Size = one.Size });
+                    into.Add(new StoneNear { Key = one.Key, At = LivingField.To(Middle(one)), Size = one.Size, Low = one.Object.GetComponent<MeshRenderer>().bounds.min.y });
                 }
             }
         }
@@ -189,6 +189,8 @@ namespace GuWorld.World
                 one.Body = one.Object.AddComponent<Rigidbody>();
                 one.Body.mass = Mathf.Max(0.5f, Stones.Weight(one.Size));
                 one.Body.angularDamping = 0.6f;
+                // It was sunk in the ground a little: out of it softly, not with a leap.
+                one.Body.maxDepenetrationVelocity = 1.2f;
                 one.Body.maxAngularVelocity = 14;
                 one.Body.collisionDetectionMode = one.Size < 0.5f ? CollisionDetectionMode.ContinuousSpeculative : CollisionDetectionMode.Discrete;
                 var falls = one.Object.GetComponent<LooseStone>();

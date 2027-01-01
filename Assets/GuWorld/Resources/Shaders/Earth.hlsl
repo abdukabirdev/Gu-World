@@ -7,9 +7,12 @@
 #define GU_EARTHS 13
 #define GU_BEDS 16
 
+#ifndef GU_EARTHS_TOLD
+#define GU_EARTHS_TOLD
 TEXTURE2D_ARRAY(_GuEarths); SAMPLER(sampler_GuEarths);
 // Their relief: how it leans along the picture and up it, how high it stands.
 TEXTURE2D_ARRAY(_GuEarthReliefs);
+#endif
 // Marks, two metres of them: at what strength of a fire a spot burns (even from 0 to 1, in chunks), where ash lies, how light it is there, cracks.
 TEXTURE2D(_GuMarks);
 

@@ -210,7 +210,9 @@ Shader "GuWorld/TreeLeaf"
 
                 [branch] if (gone > 0.01)
                 {
-                    left = GuHash(floor(input.own * 1.7) + 0.37) - gone;
+                    // By sprays with torn edges, the palest leaves of each last: by its number alone each went along the sides of a cube.
+                    float torn = GuNoise(input.own * 9);
+                    left = 0.5 * GuHash(floor(input.own * 1.7 + (torn - 0.5) * 0.9) + 0.37) + 0.5 * torn + (texel.g - 0.3) * 0.4 - lerp(-0.12, 1.30, gone);
                     clip(left);
                 }
 

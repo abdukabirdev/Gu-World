@@ -464,6 +464,8 @@ namespace GuWorld.World
             var far = 70f;
             var solid = Physics.Raycast(eye + way * 0.4f, way, out var hit, far, ~0, QueryTriggerInteraction.Ignore);
             far = solid ? hit.distance + 0.4f : far;
+            // Water has none either: what is thrown into a river strikes its face, not its bed.
+            var wet = LivingField.WaterOn(eye, way, ref far);
             // Bushes have no solids: the look is held against their shapes.
             var bush = Forest.ShrubOn(eye, way, ref far, out var shrub);
             // So have the thin boughs and their leaves.
@@ -475,16 +477,24 @@ namespace GuWorld.World
             limb |= trunk;
             bush &= !trunk;
 
-            if (!solid && !bush && !limb)
+            wet &= !bush && !limb;
+
+            if (!solid && !bush && !limb && !wet)
             {
                 return false;
             }
 
-            var at = limb ? on : bush ? eye + way * far : hit.point;
+            var at = limb ? on : bush || wet ? eye + way * far : hit.point;
             var under = Ground.SampleHeight(at);
             var level = Vector3.ProjectOnPlane(way, Vector3.up);
             level = level.sqrMagnitude > 0.01f ? level.normalized : Vector3.forward;
             var goes = with.Along ? (with.Kind == ImpactKind.Cut ? new Vector3(way.x, way.y * 0.3f, way.z) : way).normalized : Vector3.down;
+
+            if (with.Kind == ImpactKind.Water)
+            {
+                // A jet comes as it was thrown, and runs on that way.
+                goes = (level + Vector3.down * Mathf.Clamp(-way.y / Mathf.Max(0.3f, new Vector2(way.x, way.z).magnitude), 0.35f, 3)).normalized;
+            }
 
             if (with.Kind == ImpactKind.Blast && from == Side.Level && at.y > under + 0.6f)
             {
@@ -535,7 +545,7 @@ namespace GuWorld.World
                 blow.Edge = LivingField.To(level);
             }
 
-            var low = at.y < under + 0.6f || !with.Along;
+            var low = at.y < under + 0.6f || !with.Along || wet;
             var shake = with.Kind == ImpactKind.Blast ? 0.4f : 0.1f;
             // One sees what one strikes with; it does its work when it is there.
             Shots.Send(blow, eye, way, () =>

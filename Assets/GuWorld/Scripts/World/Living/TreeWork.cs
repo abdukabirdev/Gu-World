@@ -31,6 +31,9 @@ namespace GuWorld.World
             /// <summary>Riven from the top down to this height (0: it is not), the halves parted this way.</summary>
             public float SplitFrom;
             public V3 SplitWay;
+            /// <summary>Riven by lightning, its middle charred; the number its fibres are laid by.</summary>
+            public bool Seared;
+            public int Seed;
             /// <summary>The cuts that did not go through, and how wide one may gape at the bark.</summary>
             public Wedge[] Notches = System.Array.Empty<Wedge>();
             public float Gape = 0.5f;
@@ -93,7 +96,7 @@ namespace GuWorld.World
                 done.Grain.Add(beaten);
             }
 
-            var (stands, falls, other) = Parted(order, whole, order.Cards, out done.Radius, out var grain);
+            var (stands, falls, other) = Parted(order, whole, order.Cards, true, out done.Radius, out var grain);
 
             if (grain >= 0)
             {
@@ -112,7 +115,7 @@ namespace GuWorld.World
                 var none = new bool[order.Solid.Parts.Length];
                 Own(order.Solid, none, shape);
                 var solid = order.Gone.Length > 0 ? TreeCut.Prune(order.Solid, none, shape, order.Gone, int.MaxValue).rest : order.Solid;
-                (stands, falls, other) = Parted(order, solid, none, out _, out _);
+                (stands, falls, other) = Parted(order, solid, none, false, out _, out _);
                 done.StandsSolid = stands != null && stands.Triangles > 3 ? Pack(stands) : null;
                 done.FallsSolid = falls != null && falls.Triangles > 3 ? Pack(falls) : null;
                 done.OtherSolid = other != null && other.Triangles > 3 ? Pack(other) : null;
@@ -121,7 +124,7 @@ namespace GuWorld.World
             return done;
         }
 
-        static (CutMesh stands, CutMesh falls, CutMesh other) Parted(Order order, CutMesh whole, bool[] cards, out float radius, out int grain)
+        static (CutMesh stands, CutMesh falls, CutMesh other) Parted(Order order, CutMesh whole, bool[] cards, bool fine, out float radius, out int grain)
         {
             var shape = order.Shape;
             radius = 0;
@@ -130,7 +133,7 @@ namespace GuWorld.World
             if (order.SplitFrom > 0 && !order.Halves)
             {
                 // Its top stands open: the two sides lean apart from where the split ends.
-                var (below, back, front) = TreeCut.Split(whole, cards, shape, order.SplitFrom, order.SplitWay, out grain);
+                var (below, back, front) = TreeCut.Split(whole, cards, shape, order.SplitFrom, order.SplitWay, out grain, fine, order.Seared, order.Seed);
                 var foot = TreeCut.Foot(shape, order.SplitFrom);
                 var over = Mathf.Max(0.4f, (shape.Trunk.Tip.Y - order.SplitFrom) * 0.35f);
                 TreeCut.Bend(front, foot, order.SplitWay, 0.24f, over);
@@ -157,7 +160,7 @@ namespace GuWorld.World
 
             if (order.Halves)
             {
-                var (below, back, front) = TreeCut.Split(whole, cards, shape, order.Cut, order.SplitWay, out grain);
+                var (below, back, front) = TreeCut.Split(whole, cards, shape, order.Cut, order.SplitWay, out grain, fine, order.Seared, order.Seed);
                 radius = shape.Trunk.ThickOn(Mathf.Clamp01(order.Cut / Mathf.Max(0.1f, shape.Trunk.Tip.Y)));
 
                 return (below, front, back);

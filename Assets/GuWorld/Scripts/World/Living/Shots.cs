@@ -100,6 +100,11 @@ namespace GuWorld.World
                 case ImpactKind.Cold:
                     self.Frost(hand, at, force.Radius + force.Power * 0.06f, strike);
                     break;
+                case ImpactKind.Lightning when Over(at) is float face:
+                    strike?.Invoke();
+                    self.Branches(new Vector3(at.x, face + 0.03f, at.z));
+                    self.Lamp(at + Vector3.up, new Color(0.81f, 0.88f, 1), 14, 30);
+                    break;
                 case ImpactKind.Lightning:
                     strike?.Invoke();
                     self.Sparks(at, 46, 9, new Color(0.80f, 0.88f, 1));
@@ -109,6 +114,38 @@ namespace GuWorld.World
                 default:
                     strike?.Invoke();
                     break;
+            }
+        }
+
+        /// <summary>The height of open water under a place that lies in it or close over it; null on dry land.</summary>
+        static float? Over(Vector3 at)
+        {
+            var rules = LivingField.Instance != null ? LivingField.Instance.Rules : null;
+
+            return rules != null && rules.Water(at.x, at.z) is float face && at.y < face + 1.2f && face - rules.Ground(at.x, at.z) > 0.08f ? face : (float?)null;
+        }
+
+        /// <summary>Lightning upon water runs out over its face in bright branches, three or four metres.</summary>
+        void Branches(Vector3 at)
+        {
+            var n = Mathf.RoundToInt(Random.Range(6, 9));
+
+            for (var i = 0; i < n; i++)
+            {
+                const int points = 9;
+                var line = Line(transform, points, Random.Range(0.05f, 0.10f), true, true);
+                var way = Quaternion.Euler(0, (i + Random.value * 0.7f) * 360f / n, 0) * Vector3.forward;
+                var p = at;
+                var step = Random.Range(2.4f, 4.2f) / (points - 1);
+
+                for (var k = 0; k < points; k++)
+                {
+                    line.SetPosition(k, p);
+                    way = Quaternion.Euler(0, Random.Range(-38f, 38), 0) * way;
+                    p += way * step;
+                }
+
+                Play(0.30f, (age, dt) => line.startColor = line.endColor = new Color(0.80f, 0.88f, 1, (1 - age / 0.30f) * (Random.value < 0.25f ? 0.35f : 1)), () => Destroy(line.gameObject));
             }
         }
 
@@ -143,8 +180,9 @@ namespace GuWorld.World
             sparks = System_("Sparks", true, 200, 0.9f, 1, 0.3f, null);
             var thin = sparks.GetComponent<ParticleSystemRenderer>();
             thin.renderMode = ParticleSystemRenderMode.Stretch;
-            thin.velocityScale = 0.03f;
-            thin.lengthScale = 1.4f;
+            // As long as a finger or a hand: longer, they were strokes of a pen.
+            thin.velocityScale = 0.010f;
+            thin.lengthScale = 1.3f;
             drops = System_("Drops", false, 420, 1.1f, 1, 0.8f, null);
             var drop = drops.GetComponent<ParticleSystemRenderer>();
             drop.renderMode = ParticleSystemRenderMode.Stretch;
@@ -555,7 +593,7 @@ namespace GuWorld.World
 
             var ground = rules.Ground(at.x, at.z);
 
-            if (at.y > ground + 1.3f || rules.Soil.StateAt(at.x, at.z, out _).Wet > 0.5f)
+            if (at.y > ground + 1.3f || rules.Soil.StateAt(at.x, at.z, out _).Wet > 0.5f || Over(at) != null)
             {
                 return;
             }
@@ -611,16 +649,27 @@ namespace GuWorld.World
             One(ball, at + Vector3.up * 0.15f, Vector3.zero, 0.7f, 0.3f, Color.white);
             Play(0.08f, null, () =>
             {
+                var water = Over(at) != null;
                 strike?.Invoke();
-                Lamp(at + Vector3.up * 1.2f, new Color(1, 0.85f, 0.63f), 14, 22);
-                One(ball, at + Vector3.up * 0.4f, Vector3.zero, radius * 1.1f, 0.34f, Color.white);
+
+                if (water)
+                {
+                    // In the water it is the water that is seen (LivingFx.Spout), and the flash through it.
+                    Lamp(at + Vector3.up * 1.2f, new Color(0.95f, 0.93f, 0.86f), 6, 14);
+
+                    return;
+                }
+
+                // A seventh of a second of it lies on the grass for a dozen metres round, by day too: there it has the sun to outshine.
+                Lamp(at + Vector3.up * 1.4f, new Color(1, 0.85f, 0.63f), Mathf.Lerp(26, 120, LivingFx.Day), 24);
+                One(ball, at + Vector3.up * 0.4f, Vector3.zero, radius * 1.1f, 0.18f, Color.white);
 
                 for (var i = 0; i < 110 * Much; i++)
                 {
-                    // A ball that is torn: most of it goes up and out, its slow part is the heart; within half a second it is soot.
+                    // A ball that is torn: most of it goes up and out, its slow part is the heart; in a fifth of a second the earth it threw up is seen in its place.
                     var out_ = Random.onUnitSphere;
                     out_.y = Mathf.Abs(out_.y) * 1.2f;
-                    One(ball, at + out_ * 0.35f + Vector3.up * 0.3f, out_ * Random.Range(1.2f, 7), Random.Range(0.8f, 1.9f), Random.Range(0.32f, 0.75f), Color.white);
+                    One(ball, at + out_ * 0.35f + Vector3.up * 0.3f, out_ * Random.Range(1.2f, 7), Random.Range(0.8f, 1.9f), Random.Range(0.13f, 0.34f), Color.white);
                 }
 
                 Sparks(at + Vector3.up * 0.3f, 34, 11, new Color(1, 0.72f, 0.36f));
@@ -979,13 +1028,13 @@ namespace GuWorld.World
         /// <summary>Needles of ice stand up where it struck, and melt again in half a minute.</summary>
         void Needles(Vector3 at, float radius)
         {
-            for (var i = Random.Range(7, 12); i > 0; i--)
+            for (var i = Random.Range(4, 7); i > 0; i--)
             {
                 var p = at + Flat(Random.insideUnitCircle) * radius * 0.62f;
                 p.y = Floor(p) - 0.01f;
                 var out_ = Vector3.ProjectOnPlane(p - at, Vector3.up);
                 var turn = Quaternion.FromToRotation(Vector3.up, (Vector3.up * 2.4f + out_.normalized + Random.insideUnitSphere * 0.3f).normalized) * Quaternion.Euler(0, Random.Range(0, 360), 0);
-                needles.Add((Matrix4x4.TRS(p, turn, Vector3.one), "Frost_Needle_" + Random.Range(1, 4), Time.time + (p - at).magnitude / Mathf.Max(0.5f, radius) * 0.45f, Random.Range(0.9f, 1.9f)));
+                needles.Add((Matrix4x4.TRS(p, turn, Vector3.one), "Frost_Needle_" + Random.Range(1, 4), Time.time + (p - at).magnitude / Mathf.Max(0.5f, radius) * 0.45f, Random.Range(0.5f, 0.9f)));
             }
 
             while (needles.Count > 60)
@@ -1040,6 +1089,11 @@ namespace GuWorld.World
             var beyond = Mathf.Min(9, radius);
             After(fly, strike);
 
+            if (Over(at) != null && LivingField.Instance.Fx != null)
+            {
+                After(fly * 0.8f, () => LivingField.Instance.Fx.Gust(at - goes * 2, goes, beyond + 2, 1.6f));
+            }
+
             for (var s = 0; s < count; s++)
             {
                 var line = Line(transform, 14, Random.Range(0.10f, 0.26f), false, true);
@@ -1078,6 +1132,14 @@ namespace GuWorld.World
                 var colour = leaf ? Color.Lerp(new Color(0.34f, 0.42f, 0.16f), new Color(0.55f, 0.42f, 0.18f), Random.value) : new Color(0.55f, 0.50f, 0.42f, 0.35f);
                 var wait = t * fly;
                 var size = leaf ? Random.Range(0.05f, 0.10f) : Random.Range(0.25f, 0.5f);
+
+                if (Over(new Vector3(p.x, p.y - 1, p.z)) is float face)
+                {
+                    // Over water it tears drops off the crests.
+                    After(wait, () => One(drops, new Vector3(p.x, face + 0.05f, p.z), goes * Random.Range(3, 7f) + Vector3.up * Random.Range(0.6f, 2), Random.Range(0.04f, 0.10f), Random.Range(0.3f, 0.6f), Water));
+                    continue;
+                }
+
                 After(wait, () => One(leaf ? bits : mist, p, goes * Random.Range(6, 15f) + Vector3.up * Random.Range(0.5f, 2.5f), size, Random.Range(0.8f, 2), colour));
             }
 

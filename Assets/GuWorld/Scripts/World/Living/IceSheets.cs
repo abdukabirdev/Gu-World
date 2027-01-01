@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using GuWorld.Actors;
 using GuWorld.Core.Living;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -31,9 +32,30 @@ namespace GuWorld.World
         readonly List<long> gone = new List<long>();
         readonly Vector3[] at = new Vector3[Side * Side];
         readonly List<Vector4> ice = new List<Vector4>();
+        readonly List<(int, Vector4)> under = new List<(int, Vector4)>();
         readonly List<int> faces = new List<int>(), solid = new List<int>();
-        static Material material;
+        static Material material, solid_;
         static Texture2D grain;
+
+        /// <summary>What a piece of ice is made of: a floe, a shard, a needle of frost.</summary>
+        public static Material Solid
+        {
+            get
+            {
+                if (solid_ == null)
+                {
+                    var shader = Resources.Load<Shader>("Shaders/Floe");
+                    solid_ = shader != null ? new Material(shader) { name = "Ice, in pieces", enableInstancing = true } : new Material(Models.VertexLit(new Color(0.7f, 0.85f, 0.92f), 0));
+
+                    if (grain != null)
+                    {
+                        solid_.SetTexture("_Grain", grain);
+                    }
+                }
+
+                return solid_;
+            }
+        }
         static Task<byte[]> drawing;
 
         public IceSheets(LivingField field, Transform parent)
@@ -48,9 +70,65 @@ namespace GuWorld.World
             }
         }
 
+        readonly Dictionary<string, List<Matrix4x4>> floes = new Dictionary<string, List<Matrix4x4>>();
+
+        /// <summary>The pieces that float: as wide as the rules say and as thick as the ice was, rocking a little.</summary>
+        void Floes(Ice rules, Vector3 eye)
+        {
+            if (rules.Floes.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var list in floes.Values)
+            {
+                list.Clear();
+            }
+
+            foreach (var floe in rules.Floes)
+            {
+                var at = LivingField.From(floe.At);
+
+                if ((at - eye).sqrMagnitude > 110 * 110)
+                {
+                    continue;
+                }
+
+                var name = "Ice_Floe_" + (floe.Shape + 1);
+
+                if (!(Remains.Get(name) is Remains.Shape shape))
+                {
+                    continue;
+                }
+
+                // Just broken out it rocks hard; then only as the water does.
+                var rocks = 1.2f + 9 * Mathf.Exp(-floe.Age * 1.1f);
+                var wave = Time.time * 1.7f + floe.Shape * 2.1f + floe.At.X;
+                var wide = floe.Size / Mathf.Max(0.2f, shape.Width);
+                at.y += floe.Thick / 12 + Mathf.Sin(wave * 1.3f) * 0.006f * rocks * 0.5f;
+                var turn = Quaternion.Euler(Mathf.Sin(wave) * rocks, floe.Turn, Mathf.Cos(wave * 0.83f) * rocks);
+
+                if (!floes.TryGetValue(name, out var into))
+                {
+                    floes[name] = into = new List<Matrix4x4>();
+                }
+
+                into.Add(Matrix4x4.TRS(at, turn, new Vector3(wide, Mathf.Max(0.02f, floe.Thick), wide)));
+            }
+
+            foreach (var pair in floes)
+            {
+                if (pair.Value.Count > 0 && Remains.Get(pair.Key) is Remains.Shape shape)
+                {
+                    Graphics.RenderMeshInstanced(new RenderParams(Solid) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = true }, shape.Lods[0], 0, pair.Value);
+                }
+            }
+        }
+
         public void Update(Vector3 hero)
         {
             var rules = field.Rules.Ice;
+            Floes(rules, hero);
 
             if (rules.Sheets.Count == 0 && marks.Count == 0)
             {
@@ -140,6 +218,8 @@ namespace GuWorld.World
             drawing = null;
             material = new Material(Resources.Load<Shader>("Shaders/Ice")) { name = "Ice" };
             material.SetTexture("_Grain", grain);
+            material.SetTexture("_Rime", Resources.Load<Texture2D>("Ground/rime"));
+            Solid.SetTexture("_Grain", grain);
 
             return true;
         }
@@ -204,11 +284,52 @@ namespace GuWorld.World
                 }
             }
 
+            // At the bank it goes on under the ground: it ends where the land comes out of it, not a step before, in a saw's teeth.
+            under.Clear();
+
+            for (var v = 0; v < ice.Count; v++)
+            {
+                if (ice[v].x > 0)
+                {
+                    continue;
+                }
+
+                int i = v % Side, j = v / Side, n = 0;
+                var sum = Vector4.zero;
+
+                for (var k = 0; k < 8; k++)
+                {
+                    int x = i + (k < 3 ? -1 : k < 5 ? 0 : 1), z = j + (k < 3 ? k - 1 : k == 3 ? -1 : k == 4 ? 1 : k - 6);
+
+                    if (x >= 0 && z >= 0 && x < Side && z < Side && ice[z * Side + x].x > 0)
+                    {
+                        sum += ice[z * Side + x];
+                        n++;
+                    }
+                }
+
+                if (n > 0 && field.Rules.Water(corner.x + i * Ice.Step, corner.z + j * Ice.Step) == null)
+                {
+                    under.Add((v, sum / n));
+                }
+            }
+
+            foreach (var (v, own) in under)
+            {
+                ice[v] = own;
+            }
+
             var middle = at[at.Length / 2].y;
 
             for (var v = 0; v < at.Length; v++)
             {
                 at[v].y += 0.012f + ice[v].x * 0.09f - middle;
+            }
+
+            // It is frozen to the bank: there it bends down into the ground. It stands a finger out of the water, and on a flat shore its last nodes hung over the sand in teeth.
+            foreach (var (v, _) in under)
+            {
+                at[v].y = Mathf.Min(at[v].y, field.Rules.Ground(corner.x + at[v].x, corner.z + at[v].z) - 0.01f - middle);
             }
 
             faces.Clear();
@@ -230,7 +351,10 @@ namespace GuWorld.World
                     faces.Add(a); faces.Add(c); faces.Add(d);
                     faces.Add(a); faces.Add(d); faces.Add(b);
 
-                    if (least >= bears)
+                    // Cracked through it bears less: whoever steps there is in the water.
+                    var cracked = Mathf.Max(Mathf.Max(ice[a].z, ice[b].z), Mathf.Max(ice[c].z, ice[d].z));
+
+                    if (least >= bears / Mathf.Sqrt(1 - 0.7f * cracked))
                     {
                         solid.Add(a); solid.Add(c); solid.Add(d);
                         solid.Add(a); solid.Add(d); solid.Add(b);

@@ -109,7 +109,8 @@ half3 GuTouched(half3 albedo, half4 state, float3 at)
         float n = GuNoise(at * 2.7) * 0.6 + GuNoise(at * 9.1) * 0.4;
         half burnt = saturate((state.x * 1.5 - n * 0.6) * 2);
         half frost = saturate((state.z * 1.4 - n * 0.7) * 1.6);
-        albedo = lerp(albedo, half3(0.016, 0.014, 0.013) + albedo * 0.10, burnt);
+        // Coal is as black of a bleached snag as of a fir: only the grain of what it was shows, not how light that was.
+        albedo = lerp(albedo, half3(0.0155, 0.0135, 0.0122) + albedo * 0.10 / (1 + 8 * dot(albedo, half3(0.3, 0.59, 0.11))), burnt);
 
         // Rime: a crust of crystals with the thing itself between them, never one white sheet.
         [branch] if (frost > 0.004)

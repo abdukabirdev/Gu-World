@@ -131,7 +131,7 @@ static class TreeChecks
 
     static void Cuts()
     {
-        var slowest = 0.0;
+        double slowest = 0.0, splits = 0;
 
         foreach (var (name, _) in grown)
         {
@@ -229,10 +229,43 @@ static class TreeChecks
                 var (foot, one, two) = TreeCut.Split(mesh, card, shape, shape.Trunk.Tip.Y * 0.5f, new V3(1, 0, 0.4f), out var grain);
                 check(one.Parts[grain].Count > 8 && two.Parts[grain].Count > 8 && foot.Parts.Length == one.Parts.Length, $"trees: {name} at level {level}: the split shows its grain ({one.Parts[grain].Count / 3} faces)");
                 check(one.Triangles > 20 && two.Triangles > 20 && foot.Triangles > 20 && Math.Abs(Area(foot, faces) + Area(one, faces) + Area(two, faces) - area) < area * 0.004f, $"trees: {name} at level {level}: split in two halves ({foot.Triangles}, {one.Triangles}, {two.Triangles} triangles)");
+
+                // By lightning, its fibres standing out and a charred stripe down the middle: no wood is lost, both halves fit one another still.
+                var clock = Stopwatch.StartNew();
+                var (foot2, left2, right2) = TreeCut.Split(mesh, card, shape, shape.Trunk.Tip.Y * 0.5f, new V3(1, 0, 0.4f), out var fibres, true, true, 5);
+                splits = Math.Max(splits, clock.Elapsed.TotalMilliseconds);
+                // (The limbs' roots are pressed deeper under the fibres: a little of their bark is folded.)
+                var after2 = Area(foot2, faces) + Area(left2, faces) + Area(right2, faces);
+                check(Math.Abs(after2 - area) < area * 0.02f, $"trees: {name} at level {level}: split by lightning, the bark is all there ({area:0.00} and {after2:0.00} m²)");
+                float Open(CutMesh half)
+                {
+                    var t = half.Parts[fibres];
+                    var sum = 0f;
+
+                    for (var i = 0; i < t.Count; i += 3)
+                    {
+                        sum += V3.Cross(half.At[t[i + 1]] - half.At[t[i]], half.At[t[i + 2]] - half.At[t[i]]).Length * 0.5f;
+                    }
+
+                    return sum;
+                }
+
+                float plain = 0, torn = Open(left2);
+
+                for (var i = 0; i < one.Parts[grain].Count; i += 3)
+                {
+                    var t = one.Parts[grain];
+                    plain += V3.Cross(one.At[t[i + 1]] - one.At[t[i]], one.At[t[i + 2]] - one.At[t[i]]).Length * 0.5f;
+                }
+
+                // Three parts in the middle of a trunk are slopes of its fibres; of a stem no thicker than a wrist, little.
+                check(torn > plain * 0.98f && torn < plain * 2.2f && Math.Abs(torn - Open(right2)) < torn * 0.12f, $"trees: {name} at level {level}: its fibres stand out ({plain:0.00} m² of flat wood, {torn:0.00} and {Open(right2):0.00} opened, {left2.Parts[fibres].Count / 3} faces)");
+                check(left2.Parts[fibres].Min(v => left2.Colour[v * 4 + 1]) < 0.3f && left2.Parts[fibres].Max(v => left2.Colour[v * 4 + 1]) > 0.9f, $"trees: {name} at level {level}: charred down the middle, pale beside it");
+                check(left2.At.Concat(right2.At).All(p => !float.IsNaN(p.X + p.Y + p.Z)), $"trees: {name} at level {level}: every place of it is a number");
             }
         }
 
-        notes.Add($"trees: telling the limbs apart and pruning takes {slowest:0} ms at worst");
+        notes.Add($"trees: telling the limbs apart and pruning takes {slowest:0} ms at worst, splitting along the fibres {splits:0}");
     }
 
     /// <summary>Cuts that did not go through: a wedge is out of the trunk, as deep as they say, and nothing else is touched. GU_PICTURES: a folder for a picture of them.</summary>
@@ -588,6 +621,7 @@ static class TreeChecks
         public float Land(float x, float z) => 100;
         public Fuel Growth(float x, float z) => Burns;
         public float? Stream(float x, float z, float reach) => null;
+        public (float east, float north, float chill) Current(float x, float z) => (0, 0, 1);
         public int Bed(float x, float z) => Beds.Forest;
         public void TreesNear(V3 at, float radius, List<TreeNear> into) => into.AddRange(Grove.Where(t => new V3(t.Foot.X - at.X, 0, t.Foot.Z - at.Z).Length < radius + 1.5f));
         public void StonesNear(V3 at, float radius, List<StoneNear> into) { }

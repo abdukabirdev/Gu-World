@@ -436,14 +436,15 @@ namespace GuWorld.World
             // The river at the foot carries the yellow loess of its upper lands.
             var muddy = Of(shader, "Muddy water", new Color(0.20f, 0.155f, 0.075f), new Color(0.33f, 0.27f, 0.15f), 0.5f, 1.1f, 0.45f, 0.88f, 0.5f);
             var still = Of(shader, "The pool's water", new Color(0.015f, 0.075f, 0.085f), new Color(0.10f, 0.26f, 0.23f), 2.6f, 0.5f, 0.24f, 0.5f, 0);
-            var black = Of(shader, "Black water", new Color(0.0036f, 0.0026f, 0.0052f), new Color(0.0105f, 0.0078f, 0.0120f), 0.30f, 0.05f, 0.02f, 0.94f, 0);
-            // Still and black: no wind comes down between the reeds, and they, not the sky, stand in it. A violet film lies on it, duckweed along the peat.
+            var black = Of(shader, "Black water", new Color(0.0040f, 0.0040f, 0.0046f), new Color(0.0130f, 0.0112f, 0.0100f), 0.30f, 0.05f, 0.02f, 0.94f, 0);
+            // Still and nearly black: no wind comes down between the reeds. Flat to the eye it is a mirror of the sky; a violet film lies on it here and there, duckweed along the peat.
             black.SetFloat("_Ripples", 0.05f);
-            black.SetFloat("_Mirror", 0.54f);
-            black.SetColor("_MirrorTint", new Color(0.60f, 0.50f, 0.62f));
-            black.SetColor("_Film", new Color(0.023f, 0.011f, 0.040f));
+            black.SetFloat("_Mirror", 0.66f);
+            black.SetColor("_MirrorTint", new Color(0.86f, 0.88f, 0.90f));
+            black.SetColor("_Film", new Color(0.87f, 0.84f, 0.93f));
             black.SetColor("_WeedTint", new Color(0.070f, 0.105f, 0.022f));
             black.SetFloat("_Weed", 1);
+            black.SetTexture("_WeedMap", Resources.Load<Texture2D>("Ground/duckweed"));
 
             foreach (var river in plan.Waters.Rivers)
             {
@@ -504,22 +505,27 @@ namespace GuWorld.World
             Plain(Models.Part("The river beyond", root, mesh, ringed, Vector3.up * 0.4f, Vector3.one).GetComponent<MeshRenderer>(), ringed);
         }
 
-        /// <summary>One level sheet over the marsh: the water shows wherever the land is lower.</summary>
+        /// <summary>One level sheet over the marsh, within its rim: the water shows wherever the land is lower. Its edge goes down into the rim.</summary>
         void Marsh(Transform root, Material material)
         {
-            const float cell = 14;
-            const float halfX = Massif.MarshHalfX * 1.3f, halfZ = Massif.MarshHalfZ * 1.3f;
-            int nx = Mathf.CeilToInt(2 * halfX / cell), nz = Mathf.CeilToInt(2 * halfZ / cell);
+            const float cell = 7;
+            var n = Mathf.CeilToInt(2 * Massif.MarshReach / cell);
+            var half = n * cell / 2;
             var data = new MeshData();
 
-            for (var j = 0; j < nz; j++)
+            for (var j = 0; j < n; j++)
             {
-                for (var i = 0; i < nx; i++)
+                for (var i = 0; i < n; i++)
                 {
-                    float x = -halfX + i * cell, z = -halfZ + j * cell;
-                    float mx = (x + cell / 2) / halfX, mz = (z + cell / 2) / halfZ;
+                    float x = -half + i * cell, z = -half + j * cell;
+                    var within = false;
 
-                    if (mx * mx + mz * mz > 1.02f)
+                    for (var k = 0; k < 4; k++)
+                    {
+                        within |= Massif.InMarsh(Massif.MarshAt.X + x + k % 2 * cell, Massif.MarshAt.Z + z + k / 2 * cell);
+                    }
+
+                    if (!within)
                     {
                         continue;
                     }
@@ -541,7 +547,7 @@ namespace GuWorld.World
                     for (var k = 0; k < 4; k++)
                     {
                         float px = x + (k == 1 || k == 2 ? cell : 0), pz = z + (k >= 2 ? cell : 0);
-                        data.Vertex(px, 0, pz, 0.5f, pz * 0.05f, 1, 1, 1);
+                        data.Vertex(px, Massif.InMarsh(Massif.MarshAt.X + px, Massif.MarshAt.Z + pz) ? 0 : -3, pz, 0.5f, pz * 0.05f, 1, 1, 1);
                         data.SetNormal(a + k, 0, 1, 0);
                     }
 

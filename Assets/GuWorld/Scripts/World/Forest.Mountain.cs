@@ -476,7 +476,7 @@ namespace GuWorld.World
 
             var tree = thing.Kind == Strewn.Tree;
             // The roots spread some three times wider than the trunk is thick.
-            var across = tree ? 0.06f + thing.Height * (thing.Height > 20 ? 0.075f : 0.045f) : thing.Scale * 0.28f;
+            var across = tree ? 0.08f + thing.Height * (thing.Height > 20 ? 0.085f : 0.062f) * (1 + Mathf.Min(0.8f, thing.Lean * 0.02f)) : thing.Scale * 0.28f;
             var step = Mathf.Max(0.5f, across);
             var east = Ground.HeightAt(thing.At.X + step, thing.At.Z) - here;
             var north = Ground.HeightAt(thing.At.X, thing.At.Z + step) - here;

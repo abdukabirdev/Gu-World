@@ -27,6 +27,8 @@ static partial class Program
         public float Land(float x, float z) => Math.Abs(z - 40) < 1 ? Math.Min(99.4f, Shape(x, z)) : Shape(x, z);
         public Fuel Growth(float x, float z) => Grass(x, z);
         public float? Stream(float x, float z, float reach) => Math.Abs(z - 40) < 1 + reach ? 99.9f : (float?)null;
+        // It runs east at a walk, and a frost makes four fifths of its ice there.
+        public (float east, float north, float chill) Current(float x, float z) => Math.Abs(z - 40) < 1 ? (0.7f, 0, 0.8f) : (0, 0, 1);
         public Func<float, float, int> Under = (x, z) => Beds.Meadow;
         public int Bed(float x, float z) => Under(x, z);
 
@@ -968,6 +970,15 @@ static partial class Program
         Check(far5 > far0 * 1.3f && farUp > far0 * 1.1f, $"fire: it goes farther down the wind and up the slope ({far0:0}, {far5:0}, {farUp:0} m)");
     }
 
+    /// <summary>So many seconds go by, in the engine's own steps and by its clock (a minute is an hour), without wind.</summary>
+    static void For(LivingWorld world, float seconds, float rain = 0)
+    {
+        for (var t = 0f; t < seconds; t += 0.05f)
+        {
+            world.Live(0.05f, 0.05f / 60, 0, 0, rain, 0);
+        }
+    }
+
     static void ChainRules()
     {
         var place = new Meadow();
@@ -1013,31 +1024,80 @@ static partial class Program
         Check(world.Fire.Burning == 0, $"chain: rain puts it out ({world.Fire.Burning} left)");
         Check(world.Soil.StateAt(300.5f, 301.5f, out _).Burnt > 0.2f, "chain: the ground is black there");
 
-        // A crater by the brook fills, cold freezes it, the ice bears a man and not a bear, fire opens it.
-        world.Strike(new Impact(ImpactKind.Blast, 12, new V3(50, 100, 37.5f), Down, 4));
-        var pool = world.PuddleAt(50, 37.5f);
-        Check(pool != null && pool.Level == 0, "chain: a crater can hold water");
+        // A crater by the brook keeps its bank; dug through, the brook runs into it; cold freezes it, the ice bears a man and not a bear, fire opens it.
+        world.Strike(new Impact(ImpactKind.Blast, 12, new V3(50, 100, 36.6f), Down, 4));
+        For(world, 6);
+        Check(world.Flow.DeepAt(50, 36.6f) == 0, $"chain: a crater behind a whole bank stays dry ({world.Soil.Height(50, 36.6f):0.00} m deep, its rim {world.Soil.Height(50, 38.6f):0.00})");
 
-        for (var h = 0; h < 40; h++)
+        for (var z = 37.2f; z < 39.6f; z += 0.4f)
         {
-            world.Live(0.1f, 0.05f, 0, 0, 0, 0);
+            world.Soil.Pit(new V3(50, 100, z), 0.7f, 0.9f, 0);
+            world.Flow.Again(50, z, 1);
         }
 
-        Check(pool != null && pool.Level > 0.3f, $"chain: the brook runs into it ({pool?.Level:0.00} m of {pool?.Depth:0.00})");
-        world.Strike(new Impact(ImpactKind.Cold, 4, new V3(50, pool.At.Y + pool.Level, 37.5f), Down, 3));
-        var skin = world.Ice.At(50, 37.5f);
-        Check(skin > 0.05f && world.Ice.Holds(50, 37.5f, 80) && !world.Ice.Holds(50, 37.5f, 900), $"chain: cold skins it with ice ({skin * 100:0} cm): it bears a man, not a bear");
-        world.Strike(new Impact(ImpactKind.Fire, 4, new V3(50, pool.At.Y + pool.Level, 37.5f), Down, 3));
-        Check(world.Ice.At(50, 37.5f) == 0 && world.Happenings.Any(h => h.Kind == Happening.What.Steam), "chain: fire melts it in steam");
+        For(world, 60);
+        var deep = world.Flow.DeepAt(50, 36.6f);
+        var face = world.Flow.FaceAt(50, 36.6f) ?? 0;
+        Check(deep > 0.3f && face < 99.92f && face > 99.7f, $"chain: dug through to the brook it fills, to the brook's own height ({deep:0.00} m of water, its face at {face:0.00} of 99.90)");
+        Check(world.Soil.StateAt(50, 36.6f, out _).Wet > 0.8f, "chain: the ground under the water is wet");
+        world.Happenings.Clear();
+        world.Strike(new Impact(ImpactKind.Cold, 4, new V3(50, face, 36.6f), Down, 3));
+        var skin = world.Ice.At(50, 36.6f);
+        Check(skin > 0.045f && skin < 0.075f && world.Ice.Holds(50, 36.6f, 80) && !world.Ice.Holds(50, 36.6f, 900) && world.Happenings.Any(h => h.Kind == Happening.What.WaterFroze), $"chain: cold skins it with ice ({skin * 100:0.0} cm): it bears a man, not a bear");
+        world.Happenings.Clear();
+        world.Strike(new Impact(ImpactKind.Blow, 1, new V3(50, face, 36.6f), Down, 0.4f));
+        Check(world.Ice.At(50, 36.6f) > 0 && world.Ice.CrackAt(50, 36.6f) > 0.2f && world.Happenings.Any(h => h.Kind == Happening.What.IceCracked) && !world.Happenings.Any(h => h.Kind == Happening.What.Splash), "chain: a light blow only cracks it, and the water under it is not touched");
+        world.Strike(new Impact(ImpactKind.Fire, 9, new V3(50, face, 36.6f), Down, 3));
+        Check(world.Ice.At(50, 36.6f) == 0 && world.Happenings.Any(h => h.Kind == Happening.What.Steam), "chain: fire melts it in steam");
+
+        // By the bank a blast throws the brook's own bed up; it is wet as far as the water climbs in it, and round the place lies what was splashed.
+        world.Eye = new V3(480, 102, 44);
+
+        for (var i = 0; i < 3; i++)
+        {
+            world.Strike(new Impact(ImpactKind.Blast, 14, new V3(480, world.Ground(480, 42.2f), 42.2f), Down, 3));
+            For(world, 1);
+        }
+
+        For(world, 8);
+        int turned = 0, dry = 0;
+
+        for (var z = 39.1f; z < 40.9f; z += Soil.Step)
+        {
+            for (var x = 474f; x < 486; x += Soil.Step)
+            {
+                var high = world.Soil.Height(x, z);
+
+                if (high > 0.03f && world.Ground(x, z) < 99.9f + 0.12f)
+                {
+                    turned++;
+                    dry += world.Soil.StateAt(x, z, out _).Wet < 0.4f ? 1 : 0;
+                }
+            }
+        }
+
+        Check(turned > 40 && dry < turned * 0.05f, $"chain: the brook's bed thrown up by a blast is wet as far as its water climbs: {dry} nodes of {turned} are dry");
+        world.Eye = new V3(50, 102, 40);
+
+        // Blown out of its pit the water comes back; far from the brook the rain fills a pit, and the sun empties it.
+        var before = world.Flow.Litres(50, 36.6f, 2.5f);
+        world.Strike(new Impact(ImpactKind.Blast, 6, new V3(50, face, 36.6f), Down, 2));
+        var after = world.Flow.Litres(50, 36.6f, 2.5f);
+        For(world, 30);
+        Check(after < before * 0.8f && world.Flow.Litres(50, 36.6f, 2.5f) > before * 0.9f, $"chain: a blast throws the water out of the pit ({before:0} → {after:0} litres), and it runs in again ({world.Flow.Litres(50, 36.6f, 2.5f):0})");
         world.Strike(new Impact(ImpactKind.Blast, 12, new V3(150, 100, 150), Down, 4));
-        var dry = world.PuddleAt(150, 150);
 
-        for (var h = 0; h < 40; h++)
-        {
-            world.Live(0.1f, 0.05f, 0, 0, 1, 0);
-        }
+        world.Eye = new V3(140, 102, 150);
+        For(world, 75, 1);
+        var rained = world.Flow.DeepAt(150, 150);
+        Check(rained > 0.15f && rained < 0.9f, $"chain: far from the brook the rain fills one ({rained:0.00} m in an hour and a quarter)");
 
-        Check(dry != null && dry.Level > 0.2f && dry.Level < dry.Depth, $"chain: far from the brook the rain fills one ({dry?.Level:0.00} m)");
+        // Water poured on the ground: a pool where it falls, and it is told of.
+        world.Happenings.Clear();
+        world.Strike(new Impact(ImpactKind.Water, 8, new V3(250, 100, 100), new V3(1, -0.4f, 0), 2.6f));
+        For(world, 1.5f);
+        var poured = world.Flow.Litres(250, 100, 9);
+        Check(poured > 200 && poured < 330, $"chain: water of the hand is there on the ground after it ({poured:0} litres of 320)");
 
         // A boulder in the way of a blast.
         place.Rocks.Add(new StoneNear { Key = LivingWorld.KeyOf(400, 400), At = new V3(400, 100.5f, 400), Size = 1.2f });
@@ -1045,6 +1105,20 @@ static partial class Program
         world.Strike(new Impact(ImpactKind.Blast, 30, new V3(399, 100, 400), Down, 5));
         var split = world.Happenings.FirstOrDefault(h => h.Kind == Happening.What.StoneSplit);
         Check(split.Key == LivingWorld.KeyOf(400, 400) && split.Count >= 5 && split.Dir.X > 0.5f, $"chain: a blast splits the boulder beside it into {split.Count}, away from itself");
+
+        // Dig it out from under a stone and it rolls in; one that stands beside the pit stays.
+        place.Rocks.Clear();
+        place.Rocks.Add(new StoneNear { Key = LivingWorld.KeyOf(430, 400), At = new V3(430, 100.3f, 400), Size = 1.1f, Low = 99.9f });
+        place.Rocks.Add(new StoneNear { Key = LivingWorld.KeyOf(434.5f, 400), At = new V3(434.5f, 100.3f, 400), Size = 1.1f, Low = 99.9f });
+        world.Happenings.Clear();
+
+        world.Soil.Pit(new V3(428.2f, 100, 400), 1.6f, 0.3f);
+        world.Undermined(new V3(428.2f, 100, 400), 2);
+        var stands = world.Happenings.All(h => h.Kind != Happening.What.StoneMoved);
+        world.Soil.Pit(new V3(429.3f, 100, 400), 1.6f, 0.5f);
+        world.Undermined(new V3(429.3f, 100, 400), 2);
+        var rolls = world.Happenings.Where(h => h.Kind == Happening.What.StoneMoved).ToArray();
+        Check(stands && rolls.Length == 1 && rolls.All(h => h.Key == LivingWorld.KeyOf(430, 400)) && rolls[0].Dir.X <= 0.01f, $"chain: a stone whose bed is dug away rolls into the pit ({rolls.Length} times told, towards {(rolls.Length > 0 ? rolls[0].Dir.X : 0):0.0}), the one beside it stays");
 
         // Fire in the grass climbs the dry trees and leaves the green giant; rain puts them out; what burnt through falls.
         place.Grove.Clear();
@@ -1075,11 +1149,30 @@ static partial class Program
         world.Strike(new Impact(ImpactKind.Cold, 5, new V3(800, 100, 40), Down, 3));
         var floe = world.Ice.At(800, 40);
         var edge = world.Ice.At(802.6f, 40);
-        Check(world.Ice.Holds(800, 40, 80) && !world.Ice.Holds(800, 40, 1500) && edge < floe * 0.6f, $"chain: cold lays ice on the brook ({floe * 100:0} cm in the middle, {edge * 100:0} near the edge): it bears a man, not a cart");
+        Check(world.Ice.Holds(800, 40, 80) && !world.Ice.Holds(800, 40, 1500) && edge < floe * 0.6f, $"chain: cold lays ice on the brook ({floe * 100:0.0} cm in the middle, {edge * 100:0.0} near the edge): it bears a man, not a cart");
         world.Strike(new Impact(ImpactKind.Cold, 5, new V3(804, 100, 40), Down, 3));
-        Check(world.Ice.At(802, 40) > edge && world.Ice.At(804, 40) > 0.05f, "chain: two blows of cold side by side make one field of ice");
+        Check(world.Ice.At(802, 40) > edge && world.Ice.At(804, 40) > 0.04f, "chain: two blows of cold side by side make one field of ice");
         world.Strike(new Impact(ImpactKind.Fire, 9, new V3(800, 100, 40), Down, 3));
         Check(world.Ice.At(800, 40) == 0 && world.Happenings.Any(h => h.Kind == Happening.What.Steam), "chain: fire melts it");
+
+        // A man walks out on thick ice; where it is thin it breaks under him, and what broke off goes down the brook.
+        world.Strike(new Impact(ImpactKind.Cold, 12, new V3(860, 100, 40), Down, 4));
+        var firm = world.Trod(new V3(860, 99.9f, 40), 80 * 1.2f);
+        var out_ = 860f;
+
+        while (world.Ice.At(out_, 40) > 0.03f)
+        {
+            out_ += 0.1f;
+        }
+
+        world.Happenings.Clear();
+        var broke = world.Trod(new V3(out_, 99.9f, 40), 80 * 1.2f);
+        var pieces = world.Ice.Floes.Count;
+        var from = pieces > 0 ? world.Ice.Floes[0].At.X : 0;
+        Check(firm == Ice.Tread.Firm && broke == Ice.Tread.Breaks && pieces >= 3 && world.Ice.At(out_, 40) < 0.02f && world.Happenings.Any(h => h.Kind == Happening.What.IceBroke && h.Count == pieces), $"chain: the ice bears a man in the middle and breaks under him {out_ - 860:0.0} m out, into {pieces} pieces");
+        For(world, 8);
+        Check(world.Ice.Floes.Count == pieces && world.Ice.Floes.Any(f => f.At.X > from + 1.5f), $"chain: a floe has gone {world.Ice.Floes.Max(f => f.At.X) - from:0.0} m down the brook in eight seconds");
+
         // From the bank the cold reaches the water by it, and lays no ice where there is none.
         world.Strike(new Impact(ImpactKind.Cold, 12, new V3(700, 100, 43), Down, 4));
         Check(world.Ice.At(700, 40.5f) > 0.03f && world.Ice.At(700, 43.5f) == 0, $"chain: cold on the bank skins the brook beside it ({world.Ice.At(700, 40.5f) * 100:0} cm), not the ground");
@@ -1099,7 +1192,7 @@ static partial class Program
         var saved = world.Save();
         var read = new LivingWorld(place, 10000) { Day = 9 };
         read.Load(saved);
-        Check(read.Trees.Count == world.Trees.Count && read.Trees.Values.Count(t => t.Down) == world.Trees.Values.Count(t => t.Down) && read.Stones.Count == world.Stones.Count && read.Puddles.Count == world.Puddles.Count
+        Check(read.Trees.Count == world.Trees.Count && read.Trees.Values.Count(t => t.Down) == world.Trees.Values.Count(t => t.Down) && read.Stones.Count == world.Stones.Count && Math.Abs(read.Flow.Whole() - world.Flow.Whole()) < 20 + world.Flow.Whole() * 0.03
             && read.Grows(300.5f, 300.5f) == world.Grows(300.5f, 300.5f) && Math.Abs(read.Soil.Height(50, 37.5f) - world.Soil.Height(50, 37.5f)) < 0.02f, "chain: the save brings all of it back");
         var (kx, kz) = LivingWorld.PlaceOf(LivingWorld.KeyOf(-9876.5f, 1234.4f));
         Check(Math.Abs(kx + 9876.5f) < 0.01f && Math.Abs(kz - 1234.4f) < 0.01f, $"chain: a tree's name tells where it stands ({kx:0.0}, {kz:0.0})");

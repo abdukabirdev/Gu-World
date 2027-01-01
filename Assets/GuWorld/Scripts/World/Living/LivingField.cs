@@ -12,8 +12,8 @@ namespace GuWorld.World
     /// The living world on the engine's side. It carries every force of the game to the rules
     /// (<see cref="LivingWorld"/>, Core/Living), tells them what stands and grows round a point, and shows what
     /// they decided: the ground opened (<see cref="SoilPatches"/>), trees cut, falling and burning
-    /// (<see cref="Felling"/>), stones rolling and split (<see cref="Splitting"/>), ice and puddles
-    /// (<see cref="WaterMarks"/>), flames, leaves and dust (<see cref="LivingFx"/>), the small life (<see cref="Wildlife"/>). It works round the hero
+    /// (<see cref="Felling"/>), stones rolling and split (<see cref="Splitting"/>), running water (<see cref="FlowSheets"/>)
+    /// and ice (<see cref="IceSheets"/>), flames, leaves and dust (<see cref="LivingFx"/>), the small life (<see cref="Wildlife"/>). It works round the hero
     /// only; what lies far keeps its wounds in the save and is not drawn.
     ///
     /// A new skill needs nothing here: <see cref="Cast"/> makes its force out of its path, shape and numbers.
@@ -35,7 +35,7 @@ namespace GuWorld.World
         Thickets thickets;
         Crumbs crumbs;
         Splitting splitting;
-        WaterMarks waters;
+        FlowSheets waters;
         IceSheets ice;
         readonly GroundMap ground = new GroundMap();
         static readonly int RainId = Shader.PropertyToID("_GuRain");
@@ -58,7 +58,8 @@ namespace GuWorld.World
             field.thickets = new Thickets(field, field.felling);
             field.crumbs = new Crumbs(field, field.Fx.Lumps);
             field.splitting = new Splitting(field, root.transform);
-            field.waters = new WaterMarks(field, root.transform);
+            field.waters = new FlowSheets(field, root.transform);
+            field.Rules.Reach = 120;
             field.ice = new IceSheets(field, root.transform);
             field.Life = Wildlife.Make(root.transform, plan);
             Instance = field;
@@ -83,6 +84,8 @@ namespace GuWorld.World
             }
 
             soil?.Close();
+            waters?.Close();
+            Horizon.Close();
             ground.Close();
 
             if (Instance == this)
@@ -326,7 +329,7 @@ namespace GuWorld.World
             {
                 if (!Forest.Gone.Contains(s.Key))
                 {
-                    into.Add(new StoneNear { Key = s.Key, At = To(s.At + Vector3.up * s.Height * 0.4f), Size = s.Radius });
+                    into.Add(new StoneNear { Key = s.Key, At = To(s.At + Vector3.up * s.Height * 0.4f), Size = s.Radius, Low = s.At.y });
                 }
             }
 
@@ -426,8 +429,136 @@ namespace GuWorld.World
                 }
             }
 
-            return plan.Waters.Nearest(p, out var distance, out var level, out var width, out _) && distance < width * 0.5f + reach ? level : (float?)null;
+            if (plan.Waters.Nearest(p, out var distance, out var level, out var width, out _) && distance < width * 0.5f + reach)
+            {
+                return level;
+            }
+
+            return Marshy(x, z) ? Massif.MarshLevel : (float?)null;
         }
+
+        /// <summary>Within the hollow of the black marsh: wherever the land there is lower than its water, it is under it.</summary>
+        static bool Marshy(float x, float z) => Massif.On && Massif.InMarsh(x, z);
+
+        public (float east, float north, float chill) Current(float x, float z)
+        {
+            var p = new Vec2(x, z);
+
+            foreach (var pool in plan.Waters.Pools)
+            {
+                if (Vec2.Distance(p, pool.At) < pool.Radius)
+                {
+                    // Where the fall comes down into it, it never comes to rest.
+                    foreach (var fall in plan.Waters.Falls)
+                    {
+                        if (Vec2.Distance(p, fall.Foot) < 14 + fall.Width * 0.5f)
+                        {
+                            return (0, 0, 0.3f);
+                        }
+                    }
+
+                    return (0, 0, 1);
+                }
+            }
+
+            if (!plan.Waters.Nearest(p, out var distance, out _, out var width, out _) || distance > width * 0.5f)
+            {
+                return (0, 0, 1);
+            }
+
+            var way = plan.Waters.Way(p, out var falls);
+            // By its bank it runs at a third of what it does in the middle.
+            var fast = (0.5f + Mathf.Sqrt(Mathf.Clamp(falls, 0, 0.3f)) * 3.2f) * Mathf.Lerp(1, 0.33f, distance / Mathf.Max(1, width * 0.5f));
+
+            return (way.X * fast, way.Z * fast, width > 12 ? 0.6f : falls > 0.5f ? 0.3f : 0.8f);
+        }
+
+        /// <summary>Somebody of this weight sets a foot at a place. Returns how the ice takes it: none there, firm, creaking, or through it.</summary>
+        /// <param name="adds">What the step adds to the weight: 1.2 at a walk, 1.6 at a run, 3 in landing.</param>
+        public static Ice.Tread Tread(Vector3 at, float kilograms, float adds)
+        {
+            var field = Instance;
+
+            if (field == null || field.Rules == null || field.Rules.Ice.Sheets.Count == 0)
+            {
+                return Ice.Tread.None;
+            }
+
+            return field.Rules.Trod(To(at), kilograms * adds);
+        }
+
+        /// <summary>How loud the water that runs in ditches and over brims is at a place, 0–1.</summary>
+        public static float Murmur(Vector3 at)
+        {
+            var flow = Instance != null && Instance.Rules != null ? Instance.Rules.Flow : null;
+
+            if (flow == null || flow.Running == 0)
+            {
+                return 0;
+            }
+
+            var loud = 0f;
+
+            foreach (var sheet in flow.Sheets.Values)
+            {
+                if (!sheet.Runs || sheet.Fast < 0.15f)
+                {
+                    continue;
+                }
+
+                float x = flow.CornerOf(sheet.X) + Flow.Side / 2 - at.x, z = flow.CornerOf(sheet.Z) + Flow.Side / 2 - at.z;
+                loud = Mathf.Max(loud, Mathf.Clamp01(1 - Mathf.Sqrt(x * x + z * z) / 28) * Mathf.Clamp01(sheet.Fast * 0.6f) * 0.55f);
+            }
+
+            return loud;
+        }
+
+        /// <summary>What one sees of the earth at a place: the face of the water where that stands over the ground, else the ground.</summary>
+        public static float Top(float x, float z)
+        {
+            var ground = Ground.SampleHeight(new Vector3(x, 0, z));
+
+            return Instance != null && Instance.Rules != null && Instance.Rules.Water(x, z) is float face ? Mathf.Max(ground, face) : ground;
+        }
+
+        /// <summary>Where a look meets open water before anything else: its face, not the bed under it. `far` is brought nearer.</summary>
+        public static bool WaterOn(Vector3 eye, Vector3 way, ref float far)
+        {
+            var rules = Instance != null ? Instance.Rules : null;
+
+            if (rules == null || way.y > -0.01f)
+            {
+                return false;
+            }
+
+            for (var t = 0.4f; t < far + 0.4f; t += 0.4f)
+            {
+                var at = eye + way * Mathf.Min(t, far);
+
+                if (!(rules.Water(at.x, at.z) is float face) || at.y > face)
+                {
+                    continue;
+                }
+
+                // Back to where it went in; over a hand of water it is the ground that is struck.
+                var to = Mathf.Max(0.3f, Mathf.Min(t, far) - (face - at.y) / -way.y);
+                at = eye + way * to;
+
+                if (face - Ground.SampleHeight(at) < 0.1f)
+                {
+                    continue;
+                }
+
+                far = to;
+
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>How deep the water stands at a place that ran there (a river's own is not told of), metres.</summary>
+        public static float Deep(float x, float z) => Instance != null && Instance.Rules != null ? Instance.Rules.Flow.DeepAt(x, z) : 0;
 
         /// <summary>How high the grass stands at a point (1 whole, 0 none), and how much lower the ground is.</summary>
         public static float Growth01(float x, float z, out float down)
@@ -490,6 +621,8 @@ namespace GuWorld.World
             var wind = Wind;
             var frost = Atmosphere.Sky == Sky.Snow ? 0.7f : hero.y > Weather.SnowLine + 120 ? 0.35f : 0;
             var dt = Time.deltaTime;
+            var eye = Game.Rig != null ? Game.Rig.transform.position : hero;
+            Rules.Eye = To(eye);
             Rules.Live(dt, hours, wind.x, wind.y, RainNow, frost);
 
             if (Rules.Happenings.Count > 0)
@@ -504,11 +637,12 @@ namespace GuWorld.World
             felling.Update(hero, dt);
             thickets.Update(hero, dt);
             splitting.Update(hero, dt);
-            waters.Update(hero);
+            Horizon.Update(eye);
+            waters.Update(Rules.Flow, eye);
             ice.Update(hero);
             Fx.Fire(Rules, felling, hero, wind, RainNow, dt);
             Fx.Smoulder(Rules, hero, wind, RainNow, dt);
-            crumbs.Update(Game.Rig != null ? Game.Rig.transform.position : hero);
+            crumbs.Update(eye);
             Scorch(dt);
             Thunder(hero, dt);
         }
@@ -518,7 +652,8 @@ namespace GuWorld.World
         /// <summary>In a storm lightning finds the tallest tree somewhere near by: it splits, or stands burning until the rain has put it out.</summary>
         void Thunder(Vector3 hero, float dt)
         {
-            if (Atmosphere.Sky != Sky.Storm || Atmosphere.Gloom < 0.5f || Rooms.Inside || Aperture.Inside)
+            // The empty map's storm has bolts of its own (EmptyMap.Storm).
+            if (WorldMode.Empty || Atmosphere.Sky != Sky.Storm || Atmosphere.Gloom < 0.5f || Rooms.Inside || Aperture.Inside)
             {
                 return;
             }
@@ -600,10 +735,13 @@ namespace GuWorld.World
                         break;
                     case Happening.What.Splash:
                     case Happening.What.Steam:
-                    case Happening.What.PuddleFroze:
-                    case Happening.What.StreamFroze:
+                    case Happening.What.WaterFroze:
                     case Happening.What.Quenched:
                         Fx.Water(h);
+                        break;
+                    case Happening.What.IceBroke:
+                    case Happening.What.IceCracked:
+                        Fx.Ice(h);
                         break;
                 }
             }

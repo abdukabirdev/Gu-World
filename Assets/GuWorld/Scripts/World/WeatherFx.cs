@@ -29,7 +29,7 @@ namespace GuWorld.World
             if (WorldMode.Empty)
             {
                 // One right before the eye is not drawn: it would be a pale band over half of the picture.
-                weather.drops.SetFloat("_Near", 1.1f);
+                weather.drops.SetFloat("_Near", 2.2f);
             }
 
             weather.rain = weather.Fall("Rain", new Color(0.75f, 0.82f, 0.9f, WorldMode.Empty ? 0.5f : 0.35f), 18, WorldMode.Empty ? 0.032f : 0.05f, 0.9f, true);

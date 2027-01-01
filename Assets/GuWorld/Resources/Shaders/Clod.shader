@@ -91,7 +91,7 @@ Shader "GuWorld/Clod"
                 half3 normal = normalize(input.normalOS);
                 int n = (int)(lump.x + 0.5);
                 // Torn out damp and dark, it dries where it lies.
-                GuEarth earth = GuEarthAt(min(n, 11), own, ddx(input.own), ddy(input.own), normal, n == 10 || n == 11 ? 1 : 0.30 + 0.70 * saturate(-lump.y), half3(0, saturate(lump.y), lump.z));
+                GuEarth earth = GuEarthAt(min(n, 11), own, ddx(input.own), ddy(input.own), normal, n == 10 || n == 11 ? 1 : 0.60 + 0.40 * saturate(-lump.y), half3(0, saturate(lump.y), lump.z));
                 half3 albedo = earth.albedo * (0.62 + 0.5 * earth.high);
 
                 // A coal, black with a bloom of ash on its upper side; a heap of ash with crumbs of coal in it.

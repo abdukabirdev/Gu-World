@@ -56,6 +56,30 @@ static class WaterChecks
         check(Math.Abs(face - 99.6f) < 0.02f, $"the pit fills to the river's own height and no higher: {face:0.00} of 99.60");
         check(one.Flow.DeepAt(7, 4) == 0 && one.Flow.DeepAt(3, 2) == 0, "the land beside the ditch stays dry");
 
+        // 1a. A pit a step from the river, and no ditch to it: the ground there is full of the river's water, and it comes in by itself.
+        foreach (var (of, minutes, least, most) in new[] { (Matter.Sand, 2f, 0.35f, 0.62f), (Matter.Pebble, 2f, 0.35f, 0.62f), (Matter.Soil, 5f, 0.20f, 0.60f), (Matter.Clay, 5f, 0.003f, 0.20f) })
+        {
+            var pit = new Place { Land = one.Land, Stream = one.Stream, Of = (x, z) => x < 0 ? Matter.Pebble : of, Dug = (x, z) => x < 0.4f ? 0 : Pit(x, z, 1.5f, 0, 1.1f, 0.9f) };
+            pit.Flow.Again(1.5f, 0, 1.2f);
+            pit.Run(20);
+            var soon = pit.Flow.DeepAt(1.25f, 0);
+
+            // As the game does it: what runs is reckoned all the time, what has come to rest every three seconds.
+            for (var step = 1; step < (minutes * 60 - 20) * 20; step++)
+            {
+                pit.Flow.Live(0.05f, 0, 15, 0, 0);
+
+                if (step % 60 == 0)
+                {
+                    pit.Flow.Looks();
+                    pit.Flow.Ages(0.05f, 0, 15);
+                }
+            }
+
+            var late = pit.Flow.DeepAt(1.25f, 0);
+            check(late > least && late < most && late >= soon, $"a pit by the river with no ditch to it, in {Matters.Of(of).Name.ToLowerInvariant()}: {soon:0.00} m after twenty seconds, {late:0.00} after {minutes:0} minutes (the river stands 0.50 over its floor)");
+        }
+
         // 1b. What it carries: brown in the fresh ditch, clear again where it has stood.
         var brown = new Place { Land = one.Land, Stream = one.Stream, Dug = one.Dug, Of = (x, z) => x < 0 ? Matter.Pebble : Matter.Soil };
         brown.Flow.Again(4, 0, 5);

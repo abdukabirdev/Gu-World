@@ -909,6 +909,13 @@ namespace GuWorld.Core.Living
                 }
 
                 var (stub, limb_, _) = MeshCut.Cut(limbs[k], at, way, card, true, sides);
+
+                // The torn end is the stub's own: where the trunk splits, it goes with it.
+                foreach (var v in stub.Parts[faces])
+                {
+                    stub.Owner[v] = gone[k].Number;
+                }
+
                 rest.Append(stub);
                 limbs[k] = k >= wanted ? limb_ : null;
             }
@@ -934,7 +941,9 @@ namespace GuWorld.Core.Living
         /// Splits what stands over a height in two along the trunk. Each half has the limbs that grow on its side. The faces of the
         /// split are a part of their own, the last one (`grain` tells which): wood opened along its fibres, not across its rings.
         /// </summary>
-        public static (CutMesh below, CutMesh back, CutMesh front) Split(CutMesh mesh, bool[] card, TreeShape shape, float from, V3 across, out int grain)
+        /// <param name="fine">With its fibres standing out and sunk in, and its edges torn (to be seen, not to throw a shadow).</param>
+        /// <param name="seared">Lightning ran down it: its middle is charred.</param>
+        public static (CutMesh below, CutMesh back, CutMesh front) Split(CutMesh mesh, bool[] card, TreeShape shape, float from, V3 across, out int grain, bool fine = false, bool seared = false, int seed = 0)
         {
             var at = Foot(shape, from);
             var (below, above, _) = Through(mesh, card, shape, at, new V3(0, 1, 0));
@@ -953,13 +962,25 @@ namespace GuWorld.Core.Living
             // It follows the trunk's own lean.
             var line = Foot(shape, shape.Trunk.Tip.Y) - at;
             var plane = line.Length > 0.1f ? (across - line * (V3.Dot(across, line) / V3.Dot(line, line))).Normalized : across;
-            var (back, front, _) = MeshCut.Cut(above, at, plane, card, false, sides);
             var beside = V3.Cross(new V3(0, 1, 0), across);
+            var thick = shape.ThickAt(from);
+            // Wood does not split by a ruler: the crack runs after the grain, a finger or two to this side and that.
+            var stray = fine ? Math.Min(0.035f, thick * 0.16f) : 0;
+            var (back, front, _) = MeshCut.Cut(above, at, plane, card, false, sides, -1, 0, fine
+                ? p => stray * (2 * Waver((p.Y - at.Y) * 1.9f, seed + (V3.Dot(p - at, beside) > 0 ? 7 : 3)) - 1)
+                : (Func<V3, float>)null);
 
             foreach (var half in new[] { back, front })
             {
                 half.Faces = rings;
-                Tuck(half, shape, at, half == front ? plane : plane * -1);
+                Tuck(half, shape, at, half == front ? plane : plane * -1, fine ? Math.Min(0.085f, thick * 0.4f) : 0.012f);
+
+                if (fine)
+                {
+                    Fray(half, grain, at, plane, beside, half == front, thick, seared, seed);
+
+                    continue;
+                }
 
                 foreach (var v in half.Parts[grain])
                 {
@@ -976,17 +997,242 @@ namespace GuWorld.Core.Living
         /// A limb is rooted in the trunk's heart: of one that went with its half, what reaches over the split into the other half's
         /// place is pressed into its own wood, or rings of bark would stand over the open grain.
         /// </summary>
-        static void Tuck(CutMesh half, TreeShape shape, V3 at, V3 own)
+        static void Tuck(CutMesh half, TreeShape shape, V3 at, V3 own, float under)
         {
             for (var v = 0; half.Owner != null && v < half.At.Count; v++)
             {
-                var over = V3.Dot(half.At[v] - at, own) - 0.012f;
+                var over = V3.Dot(half.At[v] - at, own) - under;
 
                 if (half.Owner[v] >= 0 && over < 0 && shape.Trunk.Gap(half.At[v], out var share) < shape.Trunk.ThickOn(share) * 1.3f + 0.05f)
                 {
                     half.At[v] -= own * over;
                 }
             }
+        }
+
+        static float Lot(int i, int j, int seed)
+        {
+            var h = (uint)(i * 374761393 + j * 668265263 + seed * 974634777);
+            h = (h ^ (h >> 13)) * 1274126177;
+
+            return ((h ^ (h >> 16)) & 0xFFFF) / 65535f;
+        }
+
+        /// <summary>A smooth wandering between 0 and 1.</summary>
+        static float Waver(float x, int seed)
+        {
+            var i = (int)Math.Floor(x);
+            var t = x - i;
+            t = t * t * (3 - 2 * t);
+
+            return Lot(i, 1, seed) * (1 - t) + Lot(i + 1, 1, seed) * t;
+        }
+
+        struct Corner
+        {
+            public V3 At;
+            /// <summary>It does not lie on the face's rim: it may stand out or sink.</summary>
+            public bool Free;
+            /// <summary>The edge from here to the next one is a part of the rim.</summary>
+            public bool Rim;
+        }
+
+        /// <summary>Parts a polygon by a line over it: what has less than nothing of `over`, and the rest.</summary>
+        static void Part(List<Corner> whole, Func<V3, float> over, List<Corner> low, List<Corner> high)
+        {
+            low.Clear();
+            high.Clear();
+
+            for (var i = 0; i < whole.Count; i++)
+            {
+                Corner a = whole[i], b = whole[(i + 1) % whole.Count];
+                float sa = over(a.At), sb = over(b.At);
+                (sa <= 0 ? low : high).Add(a);
+
+                if (sa <= 0 == sb <= 0)
+                {
+                    continue;
+                }
+
+                // From the same end whichever polygon asks, as both its neighbours must get the same place.
+                var turned = a.At.X > b.At.X || a.At.X == b.At.X && (a.At.Y > b.At.Y || a.At.Y == b.At.Y && a.At.Z > b.At.Z);
+                var middle = turned ? V3.Lerp(b.At, a.At, sb / (sb - sa)) : V3.Lerp(a.At, b.At, sa / (sa - sb));
+                (sa <= 0 ? low : high).Add(new Corner { At = middle, Free = !a.Rim, Rim = false });
+                (sa <= 0 ? high : low).Add(new Corner { At = middle, Free = !a.Rim, Rim = a.Rim });
+            }
+        }
+
+        /// <summary>
+        /// Opens the flat face of a split along its fibres: strips a few fingers wide, each standing out or sunk by a finger or two,
+        /// now more, now less along its length, and a long splinter here and there. Both halves are opened by one rule: what stands out
+        /// of one has left its bed in the other. The rim stays where the bark holds it.
+        /// </summary>
+        static void Fray(CutMesh half, int grain, V3 at, V3 plane, V3 beside, bool front, float thick, bool seared, int seed)
+        {
+            var old = half.Parts[grain];
+            var rims = new HashSet<(int, int)>();
+            float left = 0, right = 0, top = 0, foot = 0;
+
+            for (var i = 0; i < old.Count; i++)
+            {
+                int a = old[i], b = old[i - i % 3 + (i + 1) % 3];
+
+                if (!rims.Remove((b, a)))
+                {
+                    rims.Add((a, b));
+                }
+
+                var p = half.At[a] - at;
+                (left, right) = (Math.Min(left, V3.Dot(p, beside)), Math.Max(right, V3.Dot(p, beside)));
+                (foot, top) = (Math.Min(foot, p.Y), Math.Max(top, p.Y));
+            }
+
+            if (old.Count < 3 || right - left < 0.02f || top - foot < 0.05f)
+            {
+                return;
+            }
+
+            var strip = Math.Max(0.022f, Math.Min(0.07f, (right - left) / 12));
+            var run = Math.Max(0.30f, Math.Min(0.95f, (top - foot) / 14));
+            var deep = Math.Min(0.034f, Math.Min(strip * 0.62f, thick * 0.2f));
+            float Line(int k) => (k + 0.5f * (Lot(k, 2, seed) - 0.5f)) * strip;
+
+            // How far the wood stands out at a crossing of the lines (to the back half's side).
+            float Node(int k, int j)
+            {
+                var lot = Lot(k, j + 40, seed);
+                var far = (k & 1) == 0 ? 0.25f + 0.75f * lot : -0.25f - 0.75f * lot;
+
+                return deep * (lot > 0.93f ? far * 2.1f : far);
+            }
+
+            float Stands(float b, float y)
+            {
+                var k = (int)Math.Floor(b / strip) - 1;
+
+                while (Line(k + 1) <= b)
+                {
+                    k++;
+                }
+
+                var j = (int)Math.Floor(y / run);
+                float s = (b - Line(k)) / (Line(k + 1) - Line(k)), t = y / run - j;
+
+                return (Node(k, j) * (1 - s) + Node(k + 1, j) * s) * (1 - t) + (Node(k, j + 1) * (1 - s) + Node(k + 1, j + 1) * s) * t;
+            }
+
+            var fresh = new List<int>();
+            List<Corner> rest = new List<Corner>(), low = new List<Corner>(), high = new List<Corner>(), piece = new List<Corner>(), under = new List<Corner>(), over = new List<Corner>();
+
+            void Lay(List<Corner> made)
+            {
+                if (made.Count < 3)
+                {
+                    return;
+                }
+
+                var first = half.At.Count;
+                var way = new V3(0, 0, 0);
+                var places = new V3[made.Count];
+                var shades = new float[made.Count];
+
+                for (var i = 0; i < made.Count; i++)
+                {
+                    var p = made[i].At - at;
+                    float b = V3.Dot(p, beside), h = made[i].Free ? Stands(b, p.Y) : 0;
+                    places[i] = made[i].At + plane * h;
+                    // What is sunk lies in the shade of what stands beside it.
+                    shades[i] = 1 - 0.45f * Math.Max(0, Math.Min(1, (front ? h : -h) / deep));
+
+                    if (seared)
+                    {
+                        var off = Math.Abs(b + strip * 1.6f * (Waver(p.Y * 1.1f, seed + 11) - 0.5f)) / (strip * (0.7f + 0.9f * Waver(p.Y * 2.3f, seed + 13)));
+                        var s = Math.Max(0, Math.Min(1, (off - 0.45f) / 1.1f));
+                        shades[i] *= 0.05f + 0.95f * s * s * (3 - 2 * s);
+                    }
+                }
+
+                for (var i = 2; i < made.Count; i++)
+                {
+                    way += V3.Cross(places[i - 1] - places[0], places[i] - places[0]);
+                }
+
+                if (way.Length < 1e-9f)
+                {
+                    return;
+                }
+
+                way = way.Normalized;
+
+                for (var i = 0; i < made.Count; i++)
+                {
+                    var p = made[i].At - at;
+                    half.Add(places[i], way, new Vec2(0.5f + V3.Dot(p, beside) * 1.3f, p.Y * 0.7f), 0, shades[i], 1, 1);
+
+                    if (i > 1)
+                    {
+                        fresh.Add(first);
+                        fresh.Add(first + i - 1);
+                        fresh.Add(first + i);
+                    }
+                }
+            }
+
+            for (var i = 0; i + 2 < old.Count; i += 3)
+            {
+                rest.Clear();
+                float from = float.MaxValue, to = float.MinValue;
+
+                for (var c = 0; c < 3; c++)
+                {
+                    int a = old[i + c], b = old[i + (c + 1) % 3];
+                    rest.Add(new Corner { At = half.At[a], Rim = rims.Contains((a, b)) });
+                    var aside = V3.Dot(half.At[a] - at, beside);
+                    (from, to) = (Math.Min(from, aside), Math.Max(to, aside));
+                }
+
+                for (var k = (int)Math.Floor(from / strip) - 1; rest.Count > 2; k++)
+                {
+                    var line = Line(k);
+
+                    if (line <= from)
+                    {
+                        continue;
+                    }
+
+                    if (line < to)
+                    {
+                        Part(rest, p => V3.Dot(p - at, beside) - line, low, high);
+                        (rest, high) = (high, rest);
+                    }
+                    else
+                    {
+                        (low, rest) = (rest, low);
+                        rest.Clear();
+                    }
+
+                    piece.Clear();
+                    piece.AddRange(low);
+                    float down = float.MaxValue, up = float.MinValue;
+
+                    foreach (var c in piece)
+                    {
+                        (down, up) = (Math.Min(down, c.At.Y - at.Y), Math.Max(up, c.At.Y - at.Y));
+                    }
+
+                    for (var j = (int)Math.Floor(down / run) + 1; piece.Count > 2 && j * run < up; j++)
+                    {
+                        var height = at.Y + j * run;
+                        Part(piece, p => p.Y - height, under, over);
+                        Lay(under);
+                        (piece, over) = (over, piece);
+                    }
+
+                    Lay(piece);
+                }
+            }
+
+            half.Parts[grain] = fresh;
         }
 
         /// <summary>

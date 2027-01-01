@@ -14,11 +14,13 @@ namespace GuWorld.World
         const float Near = 105;
         const int N = Flow.Nodes, Side = N + 1, Wide = N + 3;
 
+        /// <summary>A corner as the card reads it: in the very order of `layout` (the colour comes before the numbers, whatever order those are told in).</summary>
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         struct Corner
         {
             public Vector3 At;
-            public Vector4 Water, Run;
             public Color32 Murk;
+            public Vector4 Water, Run;
         }
 
         sealed class Mark
@@ -26,6 +28,10 @@ namespace GuWorld.World
             public GameObject Object;
             public Mesh Mesh;
             public int Version = -1, Seen;
+            /// <summary>What its water carries at every corner, mixed (<see cref="Mix"/>): its colour, how muddy it is; when that was last told.</summary>
+            public readonly Color32[] Murk = new Color32[Side * Side];
+            public readonly float[] Mud = new float[Side * Side];
+            public float Mixed;
         }
 
         readonly LivingField field;
@@ -48,6 +54,14 @@ namespace GuWorld.World
         static Material material;
         int frame;
 
+        /// <summary>Where this water is drawn and not the river's own strip (Shaders/Water): the bank that was opened, a dot for each node round the eye.</summary>
+        const int MaskSize = 512;
+        static readonly int MaskId = Shader.PropertyToID("_GuFlowMap"), MaskAtId = Shader.PropertyToID("_GuFlowAt");
+        readonly byte[] dots = new byte[MaskSize * MaskSize];
+        Texture2D mask;
+        long masked = long.MinValue;
+        float look;
+
         public FlowSheets(LivingField field, Transform parent)
         {
             this.field = field;
@@ -57,13 +71,14 @@ namespace GuWorld.World
 
         public void Update(Flow flow, Vector3 eye)
         {
-            if (flow.Sheets.Count == 0 && marks.Count == 0)
+            if (flow.Sheets.Count == 0 && marks.Count == 0 && masked == long.MinValue)
             {
                 return;
             }
 
             frame++;
             order.Clear();
+            Mask(flow, eye);
 
             foreach (var sheet in flow.Sheets.Values)
             {
@@ -115,6 +130,96 @@ namespace GuWorld.World
             }
         }
 
+        void Mask(Flow flow, Vector3 eye)
+        {
+            look -= Time.deltaTime;
+
+            if (look > 0)
+            {
+                return;
+            }
+
+            look = 0.15f;
+            // By steps of sixteen metres, so that it is not laid anew at every stride.
+            int i0 = Mathf.FloorToInt((eye.x - flow.CornerOf(0)) / 15.625f) * 64 - MaskSize / 2, j0 = Mathf.FloorToInt((eye.z - flow.CornerOf(0)) / 15.625f) * 64 - MaskSize / 2;
+            var now = i0 * 7919L + j0 * 104729L;
+            var any = false;
+
+            foreach (var sheet in flow.Sheets.Values)
+            {
+                if (sheet.Banks)
+                {
+                    any = true;
+                    now = now * 31 + sheet.Laid + sheet.X * 13L + sheet.Z * 7L;
+                }
+            }
+
+            if (now == masked)
+            {
+                return;
+            }
+
+            masked = now;
+
+            if (!any)
+            {
+                Shader.SetGlobalVector(MaskAtId, Vector4.zero);
+
+                return;
+            }
+
+            System.Array.Clear(dots, 0, dots.Length);
+
+            foreach (var sheet in flow.Sheets.Values)
+            {
+                if (!sheet.Banks)
+                {
+                    continue;
+                }
+
+                int ci = sheet.X * N - i0, cj = sheet.Z * N - j0;
+
+                if (ci <= -N || cj <= -N || ci >= MaskSize || cj >= MaskSize)
+                {
+                    continue;
+                }
+
+                for (var b = Mathf.Max(0, -cj); b < N && cj + b < MaskSize; b++)
+                {
+                    for (var a = Mathf.Max(0, -ci); a < N && ci + a < MaskSize; a++)
+                    {
+                        var k = b * N + a;
+
+                        if (sheet.Open[k] && float.IsNaN(sheet.River[k]))
+                        {
+                            dots[(cj + b) * MaskSize + ci + a] = 255;
+                        }
+                    }
+                }
+            }
+
+            if (mask == null)
+            {
+                mask = new Texture2D(MaskSize, MaskSize, TextureFormat.R8, false, true) { name = "Opened banks", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            }
+
+            mask.SetPixelData(dots, 0);
+            mask.Apply(false);
+            Shader.SetGlobalTexture(MaskId, mask);
+            // A dot's middle lies on its node.
+            Shader.SetGlobalVector(MaskAtId, new Vector4(flow.CornerOf(0) + (i0 - 0.5f) * Flow.Step, flow.CornerOf(0) + (j0 - 0.5f) * Flow.Step, 1 / (MaskSize * Flow.Step), 1));
+        }
+
+        public void Close()
+        {
+            Shader.SetGlobalVector(MaskAtId, Vector4.zero);
+
+            if (mask != null)
+            {
+                Object.Destroy(mask);
+            }
+        }
+
         Mark New()
         {
             Mark mark;
@@ -141,13 +246,14 @@ namespace GuWorld.World
             }
 
             mark.Version = -1;
+            mark.Mixed = 0;
             mark.Object.SetActive(true);
 
             return mark;
         }
 
         /// <summary>The colour of water that carries this, and how far one sees into it, in two metres (Claude/together/design/water-ice-snow.md, 4).</summary>
-        static Color32 Murk(Matter of)
+        static Vector4 Murk(Matter of)
         {
             switch (of)
             {
@@ -163,18 +269,117 @@ namespace GuWorld.World
             }
         }
 
-        static Color32 Tint(int seen, float clear)
+        static Vector4 Tint(int seen, float clear)
         {
-            // A colour in a mesh is taken as it is: the shader wants it as light.
+            // The colours are told as one sees them under the noon sun, which is twice as bright as what is lit by it; and a mesh takes a colour as it is: the shader wants light.
             Color c = new Color32((byte)(seen >> 16), (byte)(seen >> 8), (byte)seen, 255);
-            c = c.linear;
-            c.a = clear / 2;
+            c = c.linear * 0.38f;
 
-            return c;
+            return new Vector4(c.r, c.g, c.b, clear / 2);
+        }
+
+        // So many nodes beyond a square's own its water is mixed with, and the square with that rim.
+        const int Rim = 4, Broad = Side + 2 * Rim;
+        static readonly Vector4[] murks = System.Array.ConvertAll((Matter[])System.Enum.GetValues(typeof(Matter)), Murk);
+        /// <summary>Of each node its colour by how much it counts; how muddy it is by how deep, how deep, how much it counts.</summary>
+        Vector4[] stain = new Vector4[Broad * Broad], load = new Vector4[Broad * Broad], other = new Vector4[Broad * Broad];
+
+        /// <summary>A square's mean over five nodes along one way and then along the other, twice: a soft bell two metres wide.</summary>
+        static void Spread(ref Vector4[] of, ref Vector4[] other)
+        {
+            for (var pass = 0; pass < 4; pass++)
+            {
+                int along = pass % 2 == 0 ? 1 : Broad, across = pass % 2 == 0 ? Broad : 1;
+
+                for (var line = 0; line < Broad; line++)
+                {
+                    var from = line * across;
+                    var sum = of[from] + of[from + along];
+
+                    for (var i = 0; i < Broad; i++)
+                    {
+                        sum += i + 2 < Broad ? of[from + (i + 2) * along] : Vector4.zero;
+                        other[from + i * along] = sum;
+                        sum -= i >= 2 ? of[from + (i - 2) * along] : Vector4.zero;
+                    }
+                }
+
+                (of, other) = (other, of);
+            }
+        }
+
+        /// <summary>
+        /// What the water of a square carries, mixed with what is round it. Every node knows only the earth it lies on: red over clay, black over soil, and
+        /// drawn so a pit's water was a patchwork of squares a hand wide. Water mixes what it carries within a step or two.
+        /// </summary>
+        void Mix(Mark mark, Flow flow, Flow.Sheet s)
+        {
+            if (mark.Mixed > 0 && Time.time - mark.Mixed < 0.22f)
+            {
+                return;
+            }
+
+            mark.Mixed = Time.time;
+            var some = false;
+
+            for (var oz = -1; oz <= 1; oz++)
+            {
+                for (var ox = -1; ox <= 1; ox++)
+                {
+                    var from = ox == 0 && oz == 0 ? s : flow.Of(s.X + ox, s.Z + oz);
+                    int i0 = Mathf.Max(0, Rim + ox * N), i1 = Mathf.Min(Broad, Rim + ox * N + N), j0 = Mathf.Max(0, Rim + oz * N), j1 = Mathf.Min(Broad, Rim + oz * N + N);
+
+                    for (var j = j0; j < j1; j++)
+                    {
+                        for (var i = i0; i < i1; i++)
+                        {
+                            var v = j * Broad + i;
+                            var k = from == null ? 0 : (j - Rim - oz * N) * N + i - Rim - ox * N;
+                            var depth = from == null ? 0 : Mathf.Min(from.Deep[k], 0.4f);
+
+                            if (depth <= 0.0008f)
+                            {
+                                stain[v] = load[v] = Vector4.zero;
+                                continue;
+                            }
+
+                            var counts = depth * (from.Mud[k] + 0.02f);
+                            some |= from.Mud[k] > 0.01f;
+                            stain[v] = murks[(int)from.Of[k]] * counts;
+                            load[v] = new Vector4(from.Mud[k] * depth, depth, counts, 0);
+                        }
+                    }
+                }
+            }
+
+            if (!some)
+            {
+                System.Array.Clear(mark.Mud, 0, mark.Mud.Length);
+
+                return;
+            }
+
+            Spread(ref stain, ref other);
+            Spread(ref load, ref other);
+
+            for (var j = 0; j < Side; j++)
+            {
+                for (var i = 0; i < Side; i++)
+                {
+                    var v = (j + Rim) * Broad + i + Rim;
+                    var c = j * Side + i;
+                    var at = load[v];
+                    mark.Mud[c] = at.y > 1e-5f ? at.x / at.y : 0;
+                    var own = at.z > 1e-7f ? stain[v] / at.z : Vector4.zero;
+                    // As its root: the darkest of them would be six steps of a byte from black.
+                    mark.Murk[c] = new Color(Mathf.Sqrt(own.x), Mathf.Sqrt(own.y), Mathf.Sqrt(own.z), own.w);
+                }
+            }
         }
 
         void Shape(Mark mark, Flow flow, Flow.Sheet s)
         {
+            Mix(mark, flow, s);
             Flow.Sheet right = flow.Of(s.X + 1, s.Z), left = flow.Of(s.X - 1, s.Z), ahead = flow.Of(s.X, s.Z + 1), behind = flow.Of(s.X, s.Z - 1);
             Flow.Sheet both = flow.Of(s.X + 1, s.Z + 1), rb = flow.Of(s.X + 1, s.Z - 1), la = flow.Of(s.X - 1, s.Z + 1), lb = flow.Of(s.X - 1, s.Z - 1);
 
@@ -273,9 +478,9 @@ namespace GuWorld.World
                     var river = from != null && !float.IsNaN(from.River[k]);
                     var its = river || from != null && !from.Open[k] && deep[v] <= 0 && from.Shore ? 0 : 1;
                     c.At = new Vector3(i * Flow.Step, y - floor, j * Flow.Step);
-                    c.Water = new Vector4(float.IsNaN(ground[v]) ? -0.02f : y - ground[v], Mathf.Clamp01(white), from != null ? from.Mud[k] : 0, its);
+                    c.Water = new Vector4(float.IsNaN(ground[v]) ? -0.02f : y - ground[v], Mathf.Clamp01(white), mark.Mud[j * Side + i], its);
                     c.Run = new Vector4(vx, vz, Mathf.Clamp(sx, -1.2f, 1.2f), Mathf.Clamp(sz, -1.2f, 1.2f));
-                    c.Murk = from != null ? Murk(from.Of[k]) : default;
+                    c.Murk = mark.Murk[j * Side + i];
                 }
             }
 

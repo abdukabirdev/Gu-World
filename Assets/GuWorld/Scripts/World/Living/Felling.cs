@@ -312,7 +312,7 @@ namespace GuWorld.World
             var order = new TreeWork.Order
             {
                 Whole = TreeWork.Taken(stand.Tree.Lods[lod]), Solid = solid && stand.Tree.Solid != null ? TreeWork.Taken(stand.Tree.Solid) : null, Cards = new bool[materials.Length], Shape = ShapeOf(stand),
-                Gone = gone, Wanted = wanted, SplitFrom = wounds.Split > 0 ? wounds.SplitFrom * own : 0, SplitWay = Own(wounds.SplitWay),
+                Gone = gone, Wanted = wanted, SplitFrom = wounds.Split > 0 ? wounds.SplitFrom * own : 0, SplitWay = Own(wounds.SplitWay), Seared = wounds.Seared, Seed = (int)(wounds.Key % 9973),
                 Down = wounds.Down, Uprooted = wounds.Uprooted, Halves = wounds.Halves, Cut = wounds.Stump * own, Plane = Own(wounds.Plane), Gape = 0.55f * own,
             };
             var deepest = new List<Notch>(wounds.Notches);

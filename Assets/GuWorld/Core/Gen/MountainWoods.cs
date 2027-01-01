@@ -604,12 +604,25 @@ namespace GuWorld.Core.Gen
         {
             var width = Authored.Stones[model].Width * size;
 
+            // Where it is steeper than loose stones lie, none lies: it stood there on its rim, with its dark underside to be seen.
+            if (width < 7 && Steeper(p, Math.Max(0.5f, width * 0.5f)))
+            {
+                return;
+            }
+
             if (stands)
             {
                 bed.Stands.Add((p, width * 0.45f));
             }
 
             bed.Made.Add(new Instance { Kind = Strewn.Boulder, At = p, Yaw = rng.Range(0f, 360f), Scale = width, Seed = (int)(rng.Next() & 0xFFFFFF), Species = Forced(model) });
+        }
+
+        static bool Steeper(Vec2 p, float r)
+        {
+            float east = Massif.Relief(p.X + r, p.Z) - Massif.Relief(p.X - r, p.Z), north = Massif.Relief(p.X, p.Z + r) - Massif.Relief(p.X, p.Z - r);
+
+            return east * east + north * north > 0.9f * 0.9f * 4 * r * r;
         }
 
         /// <summary>A stone or a bush that must be one model and no other carries it so in its species.</summary>

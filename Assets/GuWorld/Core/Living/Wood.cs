@@ -54,6 +54,8 @@ namespace GuWorld.Core.Living
         public float SplitFrom;
         public V3 SplitWay;
         public bool Halves;
+        /// <summary>It was lightning that split it: the middle of the split is charred.</summary>
+        public bool Seared;
         /// <summary>Torn out with its roots; how high it was thrown up before it came down.</summary>
         public bool Uprooted;
         public float Hop;

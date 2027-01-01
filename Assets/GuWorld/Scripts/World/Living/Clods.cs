@@ -209,9 +209,12 @@ namespace GuWorld.World
                 : shape == Round ? new Vector3(Random.Range(0.85f, 1.1f), Random.Range(0.5f, 0.75f), Random.Range(0.7f, 1))
                 : shape >= ShardA && shape <= ShardB ? new Vector3(Random.Range(0.8f, 1.3f), Random.Range(0.35f, 0.7f), Random.Range(0.6f, 1))
                 : new Vector3(Random.Range(0.85f, 1.15f), Random.Range(0.65f, 0.95f), Random.Range(0.8f, 1.1f));
+            // A sod is torn off as it lay, and most of them come down grass upward; all else tumbles.
+            var level = earth == Matter.Turf && size > 0.06f && Random.value < 0.75f;
             born.Add(new Lump
             {
-                At = at, Speed = speed, Size = size, Shape = look, Turn = Random.rotationUniform, Spin = Random.insideUnitSphere * Mathf.Min(14, 2 + speed.magnitude * 1.6f), Earth = Beds.NumberOf(earth), Mesh = shape,
+                At = at, Speed = speed, Size = size, Shape = look, Turn = level ? Quaternion.Euler(Random.Range(-22f, 22f), Random.Range(0f, 360f), Random.Range(-22f, 22f)) : Random.rotationUniform,
+                Spin = Random.insideUnitSphere * (level ? 0.9f : Mathf.Min(14, 2 + speed.magnitude * 1.6f)), Earth = Beds.NumberOf(earth), Mesh = shape,
                 Rests = size > 0.25f ? Random.Range(140f, 200f) : size > 0.06f ? Random.Range(40f, 90f) : Random.Range(20f, 45f), Wet = wet, Cold = cold, Seed = Random.value,
             });
         }

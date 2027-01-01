@@ -102,32 +102,4 @@ namespace GuWorld.Core.Living
         /// <summary>A stone of a metre falls into about eight, a crag into fifteen, a cobble into two or three.</summary>
         public static int Pieces(float size, float share) => Math.Max(2, Math.Min(15, (int)Math.Round(2 + 5 * Math.Sqrt(size) + 2 * Math.Min(3, share))));
     }
-
-    /// <summary>
-    /// Water standing in a hollow: rain and a stream near by fill it, it soaks away and dries, cold skins it
-    /// with ice (<see cref="Ice"/>), a blast empties it. One for each hollow deep enough to hold any.
-    /// </summary>
-    public sealed class Puddle
-    {
-        public V3 At;
-        public float Radius, Depth;
-        /// <summary>Metres of water over the floor.</summary>
-        public float Level;
-
-        /// <summary>The water's face above the hollow's floor and how wide it is there.</summary>
-        public float Width => Depth <= 0 ? 0 : Radius * (float)Math.Sqrt(Math.Min(1, Math.Max(0, Level / Depth)));
-
-        /// <param name="stream">Height of a stream's water over this hollow's floor, if one is within reach of its rim; negative for none.</param>
-        public void Live(float hours, float rain, float stream)
-        {
-            var fill = rain * 0.30f * hours;
-
-            if (stream > 0)
-            {
-                fill += (Math.Min(stream, Depth) - Level) * Math.Min(1, hours * 14);
-            }
-
-            Level = Math.Max(0, Math.Min(Depth * 0.92f, Level + fill - (stream > 0 ? 0 : 0.018f * hours)));
-        }
-    }
 }

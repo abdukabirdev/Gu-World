@@ -315,18 +315,54 @@ namespace GuWorld.Core.Gen
         public static readonly Vec2 Lip = new Vec2(1088, 4432), Foot = new Vec2(1091, 4444.7f), PoolAt = new Vec2(1102, 4492);
         public const float LipLevel = 536, PoolLevel = 396.1f, PoolRadius = 60, FallWidth = 15;
 
-        /// <summary>The marsh: black water that stands wherever the land inside its ellipse is lower.</summary>
+        /// <summary>The marsh: black water that stands wherever the land inside its rim is lower. The half axes are only for what is drawn by an oval.</summary>
         public static readonly Vec2 MarshAt = new Vec2(5000, 3900);
-        public const float MarshLevel = 166.92f, MarshHalfX = 420, MarshHalfZ = 260;
+        public const float MarshLevel = 166.92f, MarshHalfX = 330, MarshHalfZ = 230, MarshReach = 345;
+
+        /// <summary>How far the rim stands from the middle, every five degrees from the north by the clock. Beyond it the land falls away at once: by a wider oval the water hung in the air over the slope.</summary>
+        static readonly float[] marshShore =
+        {
+            180, 174, 174, 176, 182, 196, 207, 214, 222, 226, 230, 238,
+            260, 284, 292, 294, 301, 306, 306, 305, 302, 296, 276, 207,
+            193, 189, 186, 186, 186, 184, 180, 170, 162, 152, 148, 148,
+            154, 159, 168, 176, 155, 142, 158, 220, 227, 230, 230, 220,
+            219, 247, 280, 294, 298, 310, 338, 338, 312, 269, 244, 228,
+            176, 174, 218, 216, 202, 200, 196, 182, 183, 191, 198, 196,
+        };
+
+        /// <summary>How far the marsh reaches from its middle towards a place, metres.</summary>
+        public static float MarshShore(float x, float z)
+        {
+            var turn = (float)(Math.Atan2(x - MarshAt.X, z - MarshAt.Z) * 180 / Math.PI);
+            var at = (turn < 0 ? turn + 360 : turn) / 5;
+            int i = (int)at % 72, j = (i + 1) % 72;
+
+            return marshShore[i] + (marshShore[j] - marshShore[i]) * (at - (int)at);
+        }
+
+        /// <summary>Within the rim: wherever the land there is lower than the marsh's water, it is under it.</summary>
+        public static bool InMarsh(float x, float z)
+        {
+            float dx = x - MarshAt.X, dz = z - MarshAt.Z;
+            var far2 = dx * dx + dz * dz;
+
+            if (far2 > MarshReach * MarshReach)
+            {
+                return false;
+            }
+
+            var shore = MarshShore(x, z);
+
+            return far2 < shore * shore;
+        }
 
         /// <summary>How much of a marsh the place is, 0–1, at a height.</summary>
         public static float Marsh(float x, float z, float height)
         {
-            var dx = (x - MarshAt.X) / MarshHalfX;
-            var dz = (z - MarshAt.Z) / MarshHalfZ;
-            var out2 = dx * dx + dz * dz;
+            float dx = x - MarshAt.X, dz = z - MarshAt.Z;
+            var far = (float)Math.Sqrt(dx * dx + dz * dz);
 
-            return out2 > 1.69f ? 0 : Noise.Smooth(1.30f, 1.08f, (float)Math.Sqrt(out2)) * Noise.Smooth(170.6f, 167.8f, height) * Noise.Smooth(164.6f, 165.8f, height);
+            return far > MarshReach * 1.3f ? 0 : Noise.Smooth(1.30f, 1.08f, far / MarshShore(x, z)) * Noise.Smooth(170.6f, 167.8f, height) * Noise.Smooth(164.6f, 165.8f, height);
         }
 
         /// <summary>Where nothing stands and nothing grows: the villages' and the caves' places, kept for later.</summary>

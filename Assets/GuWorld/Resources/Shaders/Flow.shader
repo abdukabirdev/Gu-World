@@ -42,6 +42,7 @@ Shader "GuWorld/Flow"
 
             #include "Living.hlsl"
             #include "Mountain.hlsl"
+            #include "Rings.hlsl"
 
             // The sky's colours, set by the game's atmosphere every frame.
             half4 _GW_SkyTop;
@@ -56,7 +57,7 @@ Shader "GuWorld/Flow"
                 float4 water : TEXCOORD0;
                 // Which way it runs, metres a second along x and z; how its face slopes.
                 float4 run : TEXCOORD1;
-                // What it is the colour of when it is muddy; how far one sees into it then, in two metres.
+                // What it is the colour of when it is muddy (the root of it); how far one sees into it then, in two metres.
                 half4 murk : COLOR;
             };
 
@@ -152,13 +153,17 @@ Shader "GuWorld/Flow"
                 float2 slope = (Ripples(pa * 2.6) * share + Ripples(pb * 2.6) * (1 - share)) * rough;
                 slope += Ripples(at.xz * 1.7 + _Time.y * float2(0.23, -0.17)) * 0.010;
                 slope += Rings(at.xz) * 0.5 * saturate(deep * 30);
+                float3 struck = GuRings(at.xz);
+                slope += struck.xy * saturate(deep * 20);
                 float3 normal = normalize(float3(-input.run.z - slope.x, 1, -input.run.w - slope.y));
 
                 // How much of what lies under it is hidden: clear water by little, brown water soon.
                 half mud = input.water.z;
                 half clear = lerp(0.9, max(0.05, input.murk.a * 2), mud);
                 half hides = 1 - exp(-deep / max(0.3, view.y) / clear);
-                half3 own = lerp(_Clear.rgb, input.murk.rgb, mud);
+                // Mud hangs in it in clouds, and the clouds go with the water.
+                half cloud = GuPatch(pa * 0.9) * share + GuPatch(pb * 0.9) * (1 - share);
+                half3 own = lerp(_Clear.rgb, input.murk.rgb * input.murk.rgb * (0.70 + 0.60 * cloud), mud);
 
                 Light sun = GetMainLight(TransformWorldToShadowCoord(at));
                 half open = sun.shadowAttenuation * GuSunAt(at);
@@ -170,21 +175,30 @@ Shader "GuWorld/Flow"
                 float3 mirrored = reflect(-view, normal);
                 half3 top = _GW_SkyTop.a > 0 ? _GW_SkyTop.rgb : half3(0.25, 0.35, 0.5);
                 half3 horizon = _GW_SkyHorizon.a > 0 ? _GW_SkyHorizon.rgb : half3(0.55, 0.62, 0.7);
-                half3 sky = lerp(horizon, top, saturate(mirrored.y * 1.6)) * (_GuCover.x == 0 ? 1 : lerp(0.42, 1, GuSunAt(at)));
-                half glitter = pow(saturate(dot(normal, normalize(sun.direction + view))), 200) * _Sun * open;
+                float fine = max(length(ddx(at.xz)), length(ddy(at.xz)));
+                half3 sky = GuMirrored(lerp(horizon, top, saturate(mirrored.y * 1.6)) * (_GuCover.x == 0 ? 1 : lerp(0.55, 1, GuSunAt(at))), mirrored, at, sun.color, fine);
+                // Sparks, each ripple its own, not one white blot (as in GuWorld/Water).
+                half glitter = 0;
+
+                [branch] if (open > 0.01)
+                {
+                    glitter = min(2.5, GuGlitter(at.xz, normal, view, sun.direction, 0.04 + 0.6 * rough, fine) * _Sun * 0.33) * open * saturate(deep * 40);
+                }
 
                 // White where it breaks: in flecks that go with the current, and a thin line of it along a bank it runs by.
                 float fleck = NoiseGrad(pa * 5.1).x * 0.5 + NoiseGrad(pa * 13).x * 0.5, other = NoiseGrad(pb * 5.1).x * 0.5 + NoiseGrad(pb * 13).x * 0.5;
                 float froth = 0.5 + ((fleck - 0.5) * share + (other - 0.5) * (1 - share)) / sqrt(max(0.3, share * share + (1 - share) * (1 - share)));
-                half white = input.water.y;
-                half foam = smoothstep(0.78 - 0.55 * white, 0.92 - 0.45 * white, froth) * saturate(white * 2.2);
+                // A thin film over the grass has not enough in it to froth up, and froth is lace: full of holes.
+                half white = max(input.water.y * (0.45 + 0.55 * saturate(deep * 28)), struck.z * 0.9);
+                half lace = smoothstep(0.22, 0.68, NoiseGrad(pa * 34).x * share + NoiseGrad(pb * 34).x * (1 - share));
+                half foam = smoothstep(0.78 - 0.50 * white, 0.96 - 0.40 * white, froth) * saturate(white * 2.2) * lerp(0.40, 1, lace);
                 foam = max(foam, smoothstep(0.035, 0.008, deep) * smoothstep(0.15, 0.5, fast) * smoothstep(0.42, 0.66, froth) * 0.5);
 
                 half alpha = saturate(hides * (1 - fresnel) + fresnel);
                 half3 colour = lerp(body * hides, sky, fresnel) / max(0.05, alpha) + sun.color * glitter;
                 alpha = saturate(alpha + glitter);
-                colour = lerp(colour, _Foam.rgb * (sun.color * (0.25 + 0.5 * open) + sky0) * 0.75, foam);
-                alpha = lerp(alpha, 0.92, foam);
+                colour = lerp(colour, _Foam.rgb * lerp(1, 0.75 + 0.5 * own, mud) * (sun.color * (0.25 + 0.5 * open) + sky0) * 0.52, foam);
+                alpha = lerp(alpha, 0.88, foam);
                 // It ends in nothing, over the last centimetre.
                 alpha *= smoothstep(0, 0.012, deep) * saturate(input.water.w);
 

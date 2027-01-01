@@ -598,13 +598,63 @@ namespace GuWorld.Core.Living
             return over;
         }
 
-        /// <summary>A blade's mark: a narrow trench along its way, deepest where it first bit, its walls steep.</summary>
-        void Trench(ref Hole hole, Impact force, Bed bed, float swell, float already, in Matters.State state)
+        /// <summary>The way a blade goes over the ground: a level edge scores it across its flight, an upright one along it.</summary>
+        public static V3 Scores(Impact force)
         {
             var way = new V3(force.Dir.X, 0, force.Dir.Z);
             var side = new V3(force.Edge.X, 0, force.Edge.Z);
-            // A level edge scores the ground across its flight, an upright one along it.
-            way = Math.Abs(force.Edge.Y) > 0.5f || side.Length < 0.3f ? (way.Length > 0.05f ? way.Normalized : new V3(1, 0, 0)) : side.Normalized;
+
+            return Math.Abs(force.Edge.Y) > 0.5f || side.Length < 0.3f ? (way.Length > 0.05f ? way.Normalized : new V3(1, 0, 0)) : side.Normalized;
+        }
+
+        /// <summary>Where water stands or runs the ground under it is wet, and a hand's breadth round it. Returns whether anything changed.</summary>
+        public bool Soaks(Flow.Sheet sheet)
+        {
+            var square = At(sheet.X, sheet.Z);
+            var some = 0;
+
+            for (var b = 0; b < Nodes; b++)
+            {
+                for (var a = 0; a < Nodes; a++)
+                {
+                    var k = b * Nodes + a;
+                    var wets = Wets(sheet, k) ? 255 : a > 0 && Wets(sheet, k - 1) || a < Nodes - 1 && Wets(sheet, k + 1) || b > 0 && Wets(sheet, k - Nodes) || b < Nodes - 1 && Wets(sheet, k + Nodes) ? 190 : 0;
+
+                    // A river's own bed, turned up: wet as far as its water climbs in it. (Else the wet ended in a straight line, where the old bank had been.)
+                    if (wets < 255 && square != null && Math.Abs(square.Height[k]) > 0.02f && !float.IsNaN(sheet.River[k]))
+                    {
+                        var over = sheet.Ground[k] - sheet.River[k];
+                        wets = over < 0.02f ? 255 : over < 0.20f ? 190 : wets;
+                    }
+
+                    if (wets == 0 || square != null && square.Wet[k] >= wets - 12)
+                    {
+                        continue;
+                    }
+
+                    square = square ?? Touch(sheet.X, sheet.Z, false);
+                    square.Wet[k] = (byte)wets;
+                    some++;
+                }
+            }
+
+            if (some > 0)
+            {
+                Touch(sheet.X, sheet.Z, false);
+            }
+
+            return some > 0;
+        }
+
+        static bool Wets(Flow.Sheet sheet, int k) => sheet.Deep[k] > 0.0015f && float.IsNaN(sheet.River[k]);
+
+        /// <summary>What was thrown up out of the water comes down round the place: all is wet there, whatever it is, its edge in tongues.</summary>
+        public void Splashed(V3 at, float radius) => Spread(at, radius, Wet, 1, 0.5f, 2);
+
+        /// <summary>A blade's mark: a narrow trench along its way, deepest where it first bit, its walls steep.</summary>
+        void Trench(ref Hole hole, Impact force, Bed bed, float swell, float already, in Matters.State state)
+        {
+            var way = Scores(force);
             var length = Math.Max(0.8f, Math.Min(9, force.Radius * 2.2f));
             // Work is spent on length × width × depth, with a width a quarter of the depth and never under a node; layer by layer, as in a pit.
             var depth = 0f;

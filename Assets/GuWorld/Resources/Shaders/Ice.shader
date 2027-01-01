@@ -7,6 +7,7 @@ Shader "GuWorld/Ice"
     Properties
     {
         [NoScaleOffset] _Grain("Cracks, crazing, bubbles, rime", 2D) = "black" {}
+        [NoScaleOffset] _Rime("Rime in feathers, two metres of it", 2D) = "black" {}
     }
 
     SubShader
@@ -33,6 +34,8 @@ Shader "GuWorld/Ice"
 
             TEXTURE2D(_Grain);
             SAMPLER(sampler_Grain);
+            TEXTURE2D(_Rime);
+            SAMPLER(sampler_Rime);
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _Grain_TexelSize;
@@ -40,6 +43,7 @@ Shader "GuWorld/Ice"
 
             #include "Living.hlsl"
             #include "Mountain.hlsl"
+            #include "Rings.hlsl"
 
             // The sky's colours, set by the game's atmosphere every frame.
             half4 _GW_SkyTop;
@@ -111,8 +115,11 @@ Shader "GuWorld/Ice"
                 half3 tint = lerp(half3(0.16, 0.27, 0.31), half3(0.22, 0.47, 0.58), saturate(thick * 4.5));
 
                 // Rime in feathers, thicker toward where the cold struck; the snow that falls lies over all.
-                half white = smoothstep(0.62, 0.95, top.a * 0.62 + rime * 0.55 + 0.20 * GuPatch(p * 2.3)) * saturate(rime * 3) * 0.75;
-                white = saturate(white + GuSnow(at, 1) * 0.95);
+                half feathers = max(SAMPLE_TEXTURE2D(_Rime, sampler_Rime, p * 0.5).a, SAMPLE_TEXTURE2D(_Rime, sampler_Rime, p.yx * 0.71 + 0.3).a * 0.8);
+                half grown = saturate(rime * 1.5 + (GuPatch(p * 0.9 + 2) - 0.5) * 1.1 - 0.12);
+                half white = feathers * smoothstep(0.10, 0.45, grown) * 0.72 + smoothstep(0.76, 1.05, grown + 0.2 * top.a) * 0.34;
+                half snow = GuSnow(at, 1) * 0.95;
+                white = saturate(white + snow);
 
                 Light sun = GetMainLight(TransformWorldToShadowCoord(at));
                 half open = sun.shadowAttenuation * GuSunAt(at);
@@ -126,8 +133,10 @@ Shader "GuWorld/Ice"
                 float3 mirrored = reflect(-view, normal);
                 half3 above = _GW_SkyTop.a > 0 ? _GW_SkyTop.rgb : half3(0.25, 0.35, 0.5);
                 half3 horizon = _GW_SkyHorizon.a > 0 ? _GW_SkyHorizon.rgb : half3(0.55, 0.62, 0.7);
-                half3 mirror = lerp(horizon, above, saturate(mirrored.y * 1.6)) * lerp(0.45, 1, GuSunAt(at));
-                half glint = pow(saturate(dot(normal, normalize(sun.direction + view))), 260) * 5 * open * (1 - white);
+                half3 mirror = GuMirrored(lerp(horizon, above, saturate(mirrored.y * 1.6)) * lerp(0.55, 1, GuSunAt(at)), mirrored, at, sun.color, max(length(ddx(at.xz)), length(ddy(at.xz))));
+                // The sun in it: a small bright spot, torn by cracks and rime, with a faint shine about it. (One broad spot of it was a hole burnt in the picture.)
+                float even = saturate(dot(normal, normalize(sun.direction + view)));
+                half glint = (pow(even, 2600) * 3.2 * (1 - 0.8 * saturate(cracks + bubbles)) + pow(even, 220) * 0.16) * open * (1 - white);
 
                 // Laid one over another, from the bottom up; each hides what is under it by its own share.
                 half3 colour = tint * light * body;
@@ -139,7 +148,7 @@ Shader "GuWorld/Ice"
                 half rim = smoothstep(0.016, 0.004, thick) * 0.38;
                 colour = lerp(colour, half3(0.66, 0.80, 0.88) * light, rim);
                 hidden = lerp(hidden, 1, rim);
-                colour = lerp(colour, half3(0.76, 0.83, 0.90) * light, white);
+                colour = lerp(colour, lerp(half3(0.47, 0.56, 0.64), half3(0.76, 0.82, 0.90), saturate(snow * 1.3)) * light, white);
                 hidden = lerp(hidden, 1, white);
                 colour = lerp(colour, mirror, fresnel);
                 hidden = lerp(hidden, 1, fresnel);

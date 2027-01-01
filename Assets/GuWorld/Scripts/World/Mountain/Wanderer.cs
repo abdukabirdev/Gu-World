@@ -12,7 +12,7 @@ namespace GuWorld.World
     public sealed class Wanderer : MonoBehaviour
     {
         public const float Tall = 1.8f, Eyes = 1.7f;
-        const float Walk = 2.6f, Run = 7.2f, Leap = 5.2f, Weight = 13f, Steepest = 48;
+        const float Walk = 2.6f, Run = 7.2f, Leap = 5.2f, Weight = 13f, Steepest = 48, Kilograms = 80;
 
         public static Wanderer Instance { get; private set; }
 
@@ -116,7 +116,8 @@ namespace GuWorld.World
             var way = View * new Vector3(asked.x, 0, asked.y) + Vector3.up * ((Keys.Held(Key.Space) ? 1 : 0) - (Keys.Held(Key.LeftCtrl) ? 1 : 0));
             pace = Vector3.Lerp(pace, Vector3.ClampMagnitude(way, 1) * flight * (Keys.Shift ? 5 : 1), 1 - Mathf.Exp(-6 * dt));
             var at = transform.position + pace * dt;
-            at.y = Mathf.Max(at.y, Ground.HeightAt(at.x, at.z) + 0.1f);
+            // Not under the ground, and the eyes not under water: nothing is made to be seen from there.
+            at.y = Mathf.Max(at.y, Ground.HeightAt(at.x, at.z) + 0.1f, LivingField.Top(at.x, at.z) + 0.32f - Eyes);
             body.enabled = false;
             transform.position = at;
             body.enabled = true;
@@ -127,6 +128,7 @@ namespace GuWorld.World
         {
             var at = transform.position;
             var wet = Ground.Plan != null && Ground.Plan.Waters.Wet(new Core.Gen.Vec2(at.x, at.z), out var level) ? level - at.y : 0;
+            wet = Mathf.Max(wet, LivingField.Deep(at.x, at.z));
             var swims = wet > 1.35f;
             var speed = swims ? 1.6f : (Led?.run ?? Keys.Shift ? Run : Walk) * Mathf.Lerp(1, 0.45f, Mathf.Clamp01(wet / 1.2f));
             var way = Quaternion.Euler(0, yaw, 0) * new Vector3(asked.x, 0, asked.y);
@@ -163,6 +165,7 @@ namespace GuWorld.World
             if (landed && !grounded && fall < -4)
             {
                 Sound.AudioDirector.Play(Ground.StepSound(transform.position), transform.position, Mathf.Clamp01(-fall / 12), 0.1f);
+                LivingField.Tread(transform.position, Kilograms, 3);
             }
 
             grounded = landed;
@@ -186,6 +189,7 @@ namespace GuWorld.World
                 {
                     stride = 0;
                     Sound.AudioDirector.Play(Ground.StepSound(transform.position), transform.position, over > 4 ? 0.55f : 0.32f, 0.12f);
+                    LivingField.Tread(transform.position, Kilograms, over > 4 ? 1.6f : 1.2f);
                 }
             }
         }

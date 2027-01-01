@@ -27,6 +27,8 @@ namespace GuWorld.Core.Living
         /// <summary>The most squares it is kept in.</summary>
         public const int Most = 240;
         const float Pull = 9.81f, Rough = 0.055f, Tallest = 0.6f;
+        /// <summary>So far from a river's water the ground is full of it up to the river's height, metres: a pit there keeps what has come into it.</summary>
+        const float Full = 6;
 
         public sealed class Sheet
         {
@@ -53,8 +55,8 @@ namespace GuWorld.Core.Living
             public int Version = 1, Laid = 1;
             /// <summary>Whether any water but the river's stands in it.</summary>
             public bool Any;
-            /// <summary>Whether a river's bed lies in it.</summary>
-            public bool Shore;
+            /// <summary>Whether a river's bed lies in it; whether its bank was opened here (or a pit lies lower than its water).</summary>
+            public bool Shore, Banks;
             /// <summary>Between which of its nodes there is any water: nothing else is reckoned.</summary>
             internal int A0, A1 = Nodes - 1, B0, B1 = Nodes - 1;
             internal bool Seeping;
@@ -66,7 +68,8 @@ namespace GuWorld.Core.Living
         public sealed class Spring
         {
             public V3 At, Way;
-            public float Radius, Litres, Left, Speed;
+            /// <summary>How wide, how much, in how many seconds, how fast it comes out, and how long till it does.</summary>
+            public float Radius, Litres, Left, Speed, Wait;
         }
 
         static readonly float[] drag = Drag();
@@ -197,6 +200,57 @@ namespace GuWorld.Core.Living
             var sheet = NodeOf((int)Math.Round((x - origin) / Step), (int)Math.Round((z - origin) / Step), out var k);
 
             return sheet != null && sheet.Deep[k] >= least ? sheet.Ground[k] + sheet.Deep[k] : (float?)null;
+        }
+
+        /// <summary>The height of its face at a place or a hand's breadth beside it: ice grows a little way into the bank.</summary>
+        public float? FaceNear(float x, float z, float least = 0.01f)
+        {
+            if (sheets.Count == 0)
+            {
+                return null;
+            }
+
+            int i = (int)Math.Round((x - origin) / Step), j = (int)Math.Round((z - origin) / Step);
+            var sheet = NodeOf(i, j, out var k);
+
+            if (sheet != null && sheet.Deep[k] >= least)
+            {
+                return float.IsNaN(sheet.River[k]) ? sheet.Ground[k] + sheet.Deep[k] : sheet.River[k];
+            }
+
+            for (var n = 0; n < 4; n++)
+            {
+                var beside = NodeOf(i + (n == 0 ? 1 : n == 1 ? -1 : 0), j + (n == 2 ? 1 : n == 3 ? -1 : 0), out var m);
+
+                if (beside != null && beside.Deep[m] >= least && (sheet == null || sheet.Ground[k] < beside.Ground[m] + beside.Deep[m] + 0.15f))
+                {
+                    return beside.Ground[m] + beside.Deep[m];
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>Whether any water that ran here lies within reach of a place.</summary>
+        public bool Near(float x, float z, float radius)
+        {
+            if (sheets.Count == 0)
+            {
+                return false;
+            }
+
+            for (var sz = SquareOf(z - radius); sz <= SquareOf(z + radius); sz++)
+            {
+                for (var sx = SquareOf(x - radius); sx <= SquareOf(x + radius); sx++)
+                {
+                    if (Of(sx, sz)?.Any == true)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Which way and how fast it runs at a place, metres a second.</summary>
@@ -340,6 +394,9 @@ namespace GuWorld.Core.Living
             });
         }
 
+        /// <summary>A square comes under the reckoning: rain is to gather in what was dug there.</summary>
+        public void Opens(int x, int z) => Wake(Make(x, z));
+
         /// <summary>Goes over the nodes within reach of a place; `make`: squares it has not been in yet are laid out.</summary>
         void Over(float x, float z, float radius, bool make, Action<Sheet, int, float> each, Action<Sheet> every = null)
         {
@@ -405,11 +462,11 @@ namespace GuWorld.Core.Living
         }
 
         /// <summary>The ground, the river and the thirst of a part of a square, as they are now.</summary>
-        void Read(Sheet sheet, int a0, int a1, int b0, int b1)
+        void Read(Sheet sheet, int a0, int a1, int b0, int b1, bool fresh = true)
         {
             float cx = CornerOf(sheet.X), cz = CornerOf(sheet.Z);
             // Whether any river is near at all is asked once for the whole square.
-            var near = stream(cx + Side * 0.5f, cz + Side * 0.5f, Side * 0.71f + 1.6f) != null;
+            var near = stream(cx + Side * 0.5f, cz + Side * 0.5f, Side * 0.71f + Full) != null;
 
             for (var b = b0; b <= b1; b++)
             {
@@ -423,13 +480,14 @@ namespace GuWorld.Core.Living
                     sheet.Of[k] = of(x, z);
                     sheet.Drinks[k] = Drinks(sheet.Of[k]) / 60;
 
-                    if (sheet.Open[k])
+                    if (sheet.Open[k] && fresh)
                     {
                         // Fresh dug, it is muddy for a while.
                         sheet.Mud[k] = Math.Max(sheet.Mud[k], Murk(sheet.Of[k]).stirs);
                     }
 
                     sheet.River[k] = float.NaN;
+                    sheet.Near[k] = float.NaN;
                     sheet.Seeps[k] = 0;
 
                     if (!near)
@@ -438,6 +496,7 @@ namespace GuWorld.Core.Living
                     }
 
                     var level = stream(x, z, 0.1f);
+                    sheet.Banks |= sheet.Open[k];
 
                     if (level != null && was < level.Value)
                     {
@@ -451,6 +510,10 @@ namespace GuWorld.Core.Living
                         sheet.Near[k] = side;
                         sheet.Seeps[k] = Math.Min(0.02f, 0.0006f + sheet.Drinks[k] * 3);
                         sheet.Seeping = true;
+                    }
+                    else if (sheet.Open[k] && stream(x, z, Full) is float level2 && level2 > now)
+                    {
+                        sheet.Near[k] = level2;
                     }
                 }
             }
@@ -546,6 +609,13 @@ namespace GuWorld.Core.Living
                 for (var i = Springs.Count - 1; i >= 0; i--)
                 {
                     var one = Springs[i];
+
+                    if (one.Wait > 0)
+                    {
+                        one.Wait -= Tick;
+                        continue;
+                    }
+
                     var part = Math.Min(1, Tick / Math.Max(Tick, one.Left));
                     Pour(one.At, one.Radius, one.Litres * part, one.Way, one.Speed);
                     one.Litres -= one.Litres * part;
@@ -809,7 +879,7 @@ namespace GuWorld.Core.Living
 
         void Moves(Sheet s, float rain, float warm)
         {
-            float[] deep = s.Deep, east = s.East, north = s.North, river = s.River, ground = s.Ground, drinks = s.Drinks, seeps = s.Seeps;
+            float[] deep = s.Deep, east = s.East, north = s.North, river = s.River, ground = s.Ground, drinks = s.Drinks, seeps = s.Seeps, nears = s.Near;
             var leftEast = s.Left != null && s.Left.Runs ? s.Left.East : null;
             var behindNorth = s.Behind != null && s.Behind.Runs ? s.Behind.North : null;
             int a0 = Math.Max(0, s.A0 - 1), a1 = Math.Min(Nodes - 1, s.A1 + 1), b0 = Math.Max(0, s.B0 - 1), b1 = Math.Min(Nodes - 1, s.B1 + 1);
@@ -881,20 +951,21 @@ namespace GuWorld.Core.Living
 
                             if (seeps[k] > 0)
                             {
-                                d += Math.Max(0, s.Near[k] - ground[k] - d) * seeps[k] * Tick;
+                                d += Math.Max(0, nears[k] - ground[k] - d) * seeps[k] * Tick;
                             }
                         }
 
                         if (d > 0)
                         {
-                            // A film is drunk quickly, a pool slowly.
-                            var off = (drinks[k] + (d < Film ? 0.0006f : 0)) * Tick + dries;
+                            // A film is drunk quickly, a pool slowly. By a river the ground is full of its water already: below the river's level it drinks nothing.
+                            var off = (ground[k] + d < nears[k] ? 0 : drinks[k] + (d < Film ? 0.0006f : 0)) * Tick + dries;
                             off = off < d ? off : d;
                             lost += off;
                             d -= off;
                         }
 
-                        d = d < 0.00002f ? 0 : d;
+                        // (What comes through clay in a step is less than a film's last trace.)
+                        d = d < (seeps[k] > 0 ? 0.000001f : 0.00002f) ? 0 : d;
                         deep[k] = d;
                         any |= d > 0;
                     }
@@ -960,6 +1031,43 @@ namespace GuWorld.Core.Living
             }
         }
 
+        int looked;
+
+        /// <summary>The hollows close over the days: one square that lies still is looked at, and read again where its ground has moved.</summary>
+        public void Looks()
+        {
+            if (sheets.Count == 0)
+            {
+                return;
+            }
+
+            looked = (looked + 1) % sheets.Count;
+            var n = 0;
+
+            foreach (var s in sheets.Values)
+            {
+                if (n++ != looked)
+                {
+                    continue;
+                }
+
+                float cx = CornerOf(s.X), cz = CornerOf(s.Z);
+
+                for (var k = 5; !s.Runs && k < Cells; k += 37)
+                {
+                    if (Math.Abs(ground(cx + k % Nodes * Step, cz + k / Nodes * Step) - s.Ground[k]) > 0.015f)
+                    {
+                        Read(s, 0, Nodes - 1, 0, Nodes - 1, false);
+                        Wake(s);
+
+                        return;
+                    }
+                }
+
+                return;
+            }
+        }
+
         /// <summary>Hours go by over the water that lies still: it dries and soaks away, and the river seeps in. Coarse, and seldom.</summary>
         public void Ages(float hours, float rain, float warm)
         {
@@ -998,7 +1106,8 @@ namespace GuWorld.Core.Living
 
                     if (d > 0)
                     {
-                        d = Math.Max(0, d - s.Drinks[k] * seconds - (0.002f + 0.0006f * Math.Max(0, warm)) * hours - (d < Film ? 0.0006f * seconds : 0));
+                        var full = s.Ground[k] + d < s.Near[k];
+                        d = Math.Max(0, d - (full ? 0 : s.Drinks[k] * seconds) - (0.002f + 0.0006f * Math.Max(0, warm)) * hours - (!full && d < Film ? 0.0006f * seconds : 0));
                     }
 
                     s.Deep[k] = d;

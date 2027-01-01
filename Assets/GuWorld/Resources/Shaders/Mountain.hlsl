@@ -106,13 +106,13 @@ half GuBog(float3 at)
     return _GuMarsh.z == 0 || out2 > 1.69 ? 0 : smoothstep(1.30, 1.08, sqrt(out2)) * smoothstep(3.7, 0.9, at.y - _GuPool.w);
 }
 
-// Its peat, violet-black, green with moss on the hummocks, brown between them; `albedo` is what the layers show there: its grain is kept.
+// Its peat, black with a breath of violet, green with moss on the hummocks, brown between them; `albedo` is what the layers show there: its grain is kept.
 half3 GuPeat(float3 at, half3 albedo)
 {
     half grain = clamp(dot(albedo, half3(0.3, 0.59, 0.11)) / 0.085, 0.35, 2.2);
     float small = GuPatch(at.xz * 0.9) * 0.6 + GuPatch(at.xz * 3.1) * 0.4;
     float wide = GuPatch(at.xz * 0.42 + 5) * 0.6 + GuPatch(at.xz * 1.7) * 0.4;
-    half3 peat = lerp(half3(0.0085, 0.0062, 0.0098), half3(0.0340, 0.0225, 0.0400), small);
+    half3 peat = lerp(half3(0.0082, 0.0068, 0.0086), half3(0.0300, 0.0235, 0.0300), small);
     peat = lerp(peat, half3(0.0560, 0.0370, 0.0200), 0.55 * smoothstep(0.46, 0.32, wide));
     half crown = smoothstep(0.03, 0.40, at.y - _GuPool.w) * smoothstep(0.44, 0.62, wide);
     peat = lerp(peat, lerp(half3(0.0150, 0.0250, 0.0085), half3(0.0680, 0.0980, 0.0260), GuPatch(at.xz * 9)), 0.85 * crown);
@@ -325,6 +325,14 @@ half3 GuAfar(float3 at, out half3 normal)
     return saturate(c * 0.90);
 }
 
+// The earths of the pits (Earth.hlsl): of two of them, pebbles and sand, the banks are laid too.
+#ifndef GU_EARTHS_TOLD
+#define GU_EARTHS_TOLD
+TEXTURE2D_ARRAY(_GuEarths); SAMPLER(sampler_GuEarths);
+// Their relief: how it leans along the picture and up it, how high it stands.
+TEXTURE2D_ARRAY(_GuEarthReliefs);
+#endif
+
 void GuLay(inout half4 sum, inout half2 lie, inout half all, float share, half4 c, half4 packed, half strong, half shine)
 {
     // What is light in a layer (a stone, a crest) stands out of what is dark in another.
@@ -392,7 +400,46 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
     }
 
     [branch] if (a.y > 0.01) { GuLay(sum, lie, all, a.y, GU_TAKE(_GuM1, sampler_GuM0, 3.4), GU_TAKE(_GuN1, sampler_GuN0, 3.4), 0.9, 0.06); }
-    [branch] if (a.w > 0.01) { GuLay(sum, lie, all, a.w, GU_TAKE(_GuM3, sampler_GuM0, 5.2), GU_TAKE(_GuN3, sampler_GuN0, 5.2), 1.1, 0.12); }
+    [branch] if (a.w > 0.01)
+    {
+        // By running water it is not scree that lies, but what the river has rolled: no mud is laid anywhere else (but in a den's yard and in the marsh).
+        half rolled = smoothstep(0.004, 0.02, b.z) * (1 - GuBog(at)) * step(GuLair(at).x, 0.01);
+
+        [branch] if (rolled < 0.99)
+        {
+            half4 scree = GU_TAKE(_GuM3, sampler_GuM0, 5.2);
+            // The great white slabs of that picture came again and again in a row, like sheets of paper laid out.
+            scree.rgb /= 1 + 2.6 * max(0, dot(scree.rgb, half3(0.3, 0.59, 0.11)) - 0.20);
+            GuLay(sum, lie, all, a.w * (1 - rolled), scree, GU_TAKE(_GuN3, sampler_GuN0, 5.2), 1.1, 0.12);
+        }
+
+        [branch] if (rolled > 0.01)
+        {
+            // Pebbles, and sand in the quiet places; wet along the water.
+            half sandy = smoothstep(0.50, 0.60, GuPatch(at.xz * 0.11 + 5) * 0.72 + GuPatch(at.xz * 0.7) * 0.28);
+            half wet = smoothstep(0.66, 0.84, a.w);
+            half3 bank = 0;
+            half2 leans = 0;
+
+            [branch] if (sandy < 0.99)
+            {
+                bank += SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarths, sampler_GuEarths, at.xz / 1.7, 5, dx / 1.7, dy / 1.7).rgb * (1 - sandy);
+                leans += (SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarthReliefs, sampler_GuEarths, at.xz / 1.7, 5, dx / 1.7, dy / 1.7).xy * 2 - 1) * (1 - sandy);
+            }
+
+            [branch] if (sandy > 0.01)
+            {
+                const float2x2 round = float2x2(0.34, -0.94, 0.94, 0.34);
+                bank += SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarths, sampler_GuEarths, mul(round, at.xz) / 2.6, 4, mul(round, dx) / 2.6, mul(round, dy) / 2.6).rgb * half3(0.74, 0.76, 0.80) * sandy;
+            }
+
+            bank *= lerp(0.86, 0.52, wet);
+            half k = a.w * rolled * (0.12 + 2.6 * dot(bank, half3(0.3, 0.59, 0.11)));
+            sum += half4(bank, lerp(0.16, 0.42, wet)) * k;
+            lie += leans * k;
+            all += k;
+        }
+    }
     [branch] if (b.x > 0.01) { GuLay(sum, lie, all, b.x, GU_TAKE(_GuM4, sampler_GuM0, 3.1), GU_TAKE(_GuN0, sampler_GuN0, 3.1), 0.9, 0.08); }
     [branch] if (b.y > 0.01) { GuLay(sum, lie, all, b.y, GU_TAKE(_GuM5, sampler_GuM0, 4.7), GU_TAKE(_GuN1, sampler_GuN0, 4.7), 1.0, 0.07); }
     [branch] if (b.z > 0.01) { GuLay(sum, lie, all, b.z, GU_TAKE(_GuM6, sampler_GuM0, 3.9), GU_TAKE(_GuN1, sampler_GuN0, 3.9), 0.6, 0.32); }

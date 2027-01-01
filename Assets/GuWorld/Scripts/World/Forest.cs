@@ -1013,6 +1013,11 @@ namespace GuWorld.World
                     material.SetColor("_BaseColor", inner ? new Color(0.54f, 0.53f, 0.5f, 1) : new Color(0.33f, 0.35f, 0.36f, 1));
                 }
             }
+            else if (part.StartsWith("ice:"))
+            {
+                // Floes, shards, needles of frost, icicles.
+                material = IceSheets.Solid;
+            }
             else if (part == "extra")
             {
                 // Petals, berries, spikes from Blender: coloured by their vertices as the eye sees them, seen from both sides.

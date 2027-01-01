@@ -29,7 +29,8 @@ Shader "GuWorld/Water"
         _MirrorTint("What colour it mirrors in", Color) = (1, 1, 1, 1)
         _Film("A film that lies on it in patches", Color) = (0, 0, 0, 0)
         _Weed("Duckweed along its edges", Range(0, 1)) = 0
-        _WeedTint("The duckweed", Color) = (0.2, 0.26, 0.12, 1)
+        _WeedTint("The duckweed from afar", Color) = (0.2, 0.26, 0.12, 1)
+        [NoScaleOffset] _WeedMap("The duckweed, a metre of it", 2D) = "black" {}
     }
 
     SubShader
@@ -55,6 +56,15 @@ Shader "GuWorld/Water"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "Mountain.hlsl"
+            #include "Rings.hlsl"
+
+            // Where the bank was opened the water that runs there is drawn by itself (GuWorld/Flow): a dot for each node of its net.
+            TEXTURE2D(_WeedMap);
+            SAMPLER(sampler_WeedMap);
+            TEXTURE2D(_GuFlowMap);
+            SAMPLER(sampler_GuFlowMap);
+            // The picture's corner, one over its side, whether there is any.
+            float4 _GuFlowAt;
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _Deep;
@@ -119,11 +129,11 @@ Shader "GuWorld/Water"
 
             // ---------------------------------------------------------------- Noise
 
+            // The mountain's own: it holds sixteen kilometres from the middle too. The one that stood here multiplied by hundreds, there was nothing
+            // left of a cell's number behind the point, and far from the middle every ripple and every fleck was drawn out into a stripe.
             float Hash(float2 p)
             {
-                p = frac(p * float2(123.34, 456.21));
-                p += dot(p, p + 45.32);
-                return frac(p.x * p.y);
+                return GuCell(p);
             }
 
             // Value noise with its gradient (for the surface's slope).
@@ -189,6 +199,9 @@ Shader "GuWorld/Water"
 
                 // Fine ripples that do not follow the current (the wind's).
                 slope += Waves(world.xz * 1.9 + _Time.y * float2(0.31, -0.23)) * _Ripples * 0.25;
+                // What fell into it.
+                float3 rings = GuRings(world.xz);
+                slope += rings.xy;
 
                 float3 fall = normalize(input.lean.xyz);
                 float3 normal = normalize(float3(fall.x / max(0.2, fall.y) - slope.x, 1, fall.z / max(0.2, fall.y) - slope.y));
@@ -205,7 +218,8 @@ Shader "GuWorld/Water"
 
                 half shallowShare = saturate(exp(-depth / _Clarity));
                 half3 water = lerp(_Deep.rgb, _Shallow.rgb, shallowShare);
-                half weed = 0;
+                half weed = 0, film = 0;
+                half3 weedy = 0;
 
                 [branch] if (_Weed > 0)
                 {
@@ -213,13 +227,21 @@ Shader "GuWorld/Water"
                     float2 q = world.xz;
                     float wide = GuPatch(q * 0.045 + 3.1) * 0.55 + GuPatch(q * 0.13) * 0.30 + GuPatch(q * 0.37) * 0.15;
                     float drift = GuPatch((q + float2(_Time.y * 0.02, 0)) * 0.6) * 0.6 + GuPatch(q * 1.9) * 0.4;
-                    water = lerp(water, _Film.rgb, smoothstep(0.42, 0.66, drift) * smoothstep(0.36, 0.60, wide) * 0.9);
+                    // So thin that only what is mirrored in it takes its colour; a seventh of the water has it.
+                    film = smoothstep(0.42, 0.66, drift) * smoothstep(0.56, 0.68, wide);
                     float rafts = GuPatch(q * 0.085 + 7.3) * 0.42 + GuPatch(q * 0.42) * 0.33 + GuPatch(q * 1.7) * 0.25;
                     half cover = smoothstep(0.55, 0.74, rafts + 0.30 * exp(-depth * 5) - 0.06);
-                    float leaves = GuPatch(q * 17) * 0.55 + GuPatch(q * 41) * 0.45;
+                    // Two metres of it laid one over the other, each in its own way, so that no square of it is seen twice.
+                    half4 one = SAMPLE_TEXTURE2D(_WeedMap, sampler_WeedMap, q), two = SAMPLE_TEXTURE2D(_WeedMap, sampler_WeedMap, q.yx * 0.83 + 0.37);
+                    half4 leaves = GuPatch(q * 0.9 + 5) > 0.5 ? one : two;
                     // Far off its leaves are smaller than a dot of the picture.
                     half close = saturate(1.3 - 26 * max(length(ddx(q)), length(ddy(q))));
-                    weed = _Weed * lerp(cover * 0.72, smoothstep(0.50, 0.58, leaves + (cover - 0.62) * 0.9), close) * saturate(depth * 14);
+                    weed = _Weed * lerp(cover * 0.72, leaves.a * smoothstep(0.18, 0.60, cover + (leaves.g - 0.25) * 0.5), close) * saturate(depth * 14);
+                    weedy = lerp(_WeedTint.rgb * (0.75 + 0.5 * GuPatch(q * 29)), leaves.rgb * 0.62, close);
+                    // A blow parts it, and it is minutes before it has closed again.
+                    half left = GuWeedLeft(q) * (1 - saturate(rings.z * 2.2));
+                    weed *= left;
+                    film *= left;
                 }
 
                 // Light: the sun on the water, the shadows over it, the sky's light into it.
@@ -238,7 +260,7 @@ Shader "GuWorld/Water"
                 half3 horizon = _GW_SkyHorizon.a > 0 ? _GW_SkyHorizon.rgb : half3(0.55, 0.62, 0.7);
                 half3 sky = lerp(horizon, top, saturate(reflected.y * 1.6));
                 // Where the mountain stands between the water and the sun, it is mostly the mountain that is mirrored.
-                half open = _GuCover.x == 0 ? 1 : lerp(0.42, 1, GuSunAt(world));
+                half open = _GuCover.x == 0 ? 1 : lerp(_GuHorizonTold > 0.5 ? 0.55 : 0.42, 1, GuSunAt(world));
 
                 // A pool under a wall mirrors the wall as high as it stands, and the white of the fall in it.
                 float2 from = world.xz - _PoolAt.xy;
@@ -264,6 +286,14 @@ Shader "GuWorld/Water"
                     open = lerp(open, 1, its);
                 }
 
+                // All round stands the mountain, and every water mirrors it as high as it stands there: the river did not, and where it ran into a pit the two were seen apart.
+                float fine = max(length(ddx(world.xz)), length(ddy(world.xz)));
+
+                [branch] if (_GuCover.x != 0 && its < 0.996)
+                {
+                    sky = lerp(GuMirrored(sky, reflected, world, sun.color, fine), sky, its);
+                }
+
                 // A river between its banks mirrors the far one, as high as its slope and its trees stand, not the bare sky down to the water.
                 // Looked down upon it shows its own depth: the bank would lie on it in blots.
                 half low = _GuCover.x != 0 && _Mirror > 0.9 ? smoothstep(0.40, 0.14, view.y) * (1 - its) * 0.75 : 0;
@@ -278,13 +308,16 @@ Shader "GuWorld/Water"
                     sky = lerp(sky, bank * lit * 0.85, smoothstep(-0.12, 0.10, rim - max(0, reflected.y) / flat_) * low);
                 }
 
-                sky *= open * _Mirror * _MirrorTint.rgb;
+                sky *= open * _Mirror * lerp(_MirrorTint.rgb, _Film.rgb, film);
                 half3 colour = lerp(water, sky, saturate(fresnel * 0.85));
 
-                // The sun's glitter.
-                float3 half_ = normalize(sun.direction + view);
-                half glitter = pow(saturate(dot(normal, half_)), 180) * _Sun * shadow;
-                colour += sun.color * glitter;
+                // The sun's glitter: not one white blot but sparks, each ripple its own.
+                half shines = sun.shadowAttenuation * GuSunAt(world);
+
+                [branch] if (shines > 0.01)
+                {
+                    colour += sun.color * (min(GuGlitter(world.xz, normal, view, sun.direction, 0.035 + 0.14 * _WaveStrength, fine) * _Sun * 0.29, 2.5) * shines);
+                }
 
                 // Foam: a broken band where the water meets the bank and the stones, and the white of rapids.
                 float foamNoise = NoiseGrad(world.xz * 2.3 + _Time.y * float2(0.21, -0.17)).x;
@@ -304,12 +337,13 @@ Shader "GuWorld/Water"
                 }
 
                 half foam = saturate(shore * 0.6 + rapids * 0.86) * (1 - _Weed);
+                foam = max(foam, smoothstep(0.95 - 0.80 * rings.z, 1.10 - 0.80 * rings.z, NoiseGrad(world.xz * 5.3 + 3.1).x * 0.55 + NoiseGrad(world.xz * 13.1).x * 0.45) * saturate(rings.z * 3) * (1 - 0.72 * _Weed));
                 colour = lerp(colour, _Foam.rgb * (0.5 + 0.35 * shadow) * (0.62 + 0.6 * body) * bright, foam);
 
                 [branch] if (weed > 0.003)
                 {
                     // The duckweed lies on the water as leaves do on the ground.
-                    colour = lerp(colour, _WeedTint.rgb * (0.75 + 0.5 * GuPatch(world.xz * 29)) * (sun.color * (0.35 + 0.65 * shadow) * GuSunAt(world) * 0.75 * saturate(sun.direction.y * 1.4 + 0.15) + SampleSH(half3(0, 1, 0))), weed);
+                    colour = lerp(colour, weedy * (sun.color * (0.35 + 0.65 * shadow) * GuSunAt(world) * 0.75 * saturate(sun.direction.y * 1.4 + 0.15) + SampleSH(half3(0, 1, 0))), weed);
                 }
 
                 // Seen through where it is shallow, and at the bank it thins out to nothing.
@@ -317,6 +351,13 @@ Shader "GuWorld/Water"
                 alpha *= saturate(depth * 4);
                 alpha = max(alpha, weed);
                 alpha *= _PoolAt.w > 1.5 && its > 0 ? smoothstep(0.86, 1.04, out_) : 1;
+
+                [branch] if (_GuFlowAt.w > 0)
+                {
+                    float2 dot_ = (world.xz - _GuFlowAt.xy) * _GuFlowAt.z;
+                    alpha *= all(dot_ > 0) && all(dot_ < 1) ? 1 - SAMPLE_TEXTURE2D_LOD(_GuFlowMap, sampler_GuFlowMap, dot_, 0).r : 1;
+                }
+
                 colour = _GuCover.x == 0 ? MixFog(colour, input.lean.w) : GuAir(colour, world);
 
                 return half4(colour, alpha);
