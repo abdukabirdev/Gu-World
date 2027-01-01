@@ -144,6 +144,43 @@ namespace GuWorld.World
 
         static readonly float[] stepWeights = new float[Core.Gen.Surface.Layers];
 
+        static string StepOn(Core.Living.LivingWorld rules, Vector3 at)
+        {
+            if (rules.Ice.At(at.x, at.z) > 0)
+            {
+                return "step_frost";
+            }
+
+            if (rules.PuddleAt(at.x, at.z) is Core.Living.Puddle pool && pool.At.Y + pool.Level > at.y + 0.02f)
+            {
+                return "step_water";
+            }
+
+            var state = rules.Soil.StateAt(at.x, at.z, out _);
+
+            if (state.Frozen > 0.6f)
+            {
+                return "step_frost";
+            }
+
+            switch (rules.Soil.MatterAt(at.x, at.z))
+            {
+                // What has burnt rustles: coals and dry stems.
+                case Core.Living.Matter.Turf: return state.Burnt > 0.6f ? "step_litter" : state.Wet > 0.7f ? "step_mud" : "step_grass";
+                case Core.Living.Matter.Litter: return "step_litter";
+                case Core.Living.Matter.Soil: return state.Wet > 0.6f ? "step_mud" : "step_soil";
+                case Core.Living.Matter.Clay: return "step_clay";
+                case Core.Living.Matter.Sand: return "step_sand";
+                case Core.Living.Matter.Silt: return "step_silt";
+                case Core.Living.Matter.Peat: return "step_peat";
+                case Core.Living.Matter.Rubble: return "step_rubble";
+                case Core.Living.Matter.Pebble:
+                case Core.Living.Matter.Scree: return "step_gravel";
+                case Core.Living.Matter.Frost: return "step_frost";
+                default: return "step_stone";
+            }
+        }
+
         /// <summary>The sound of a step at a point: water, a bridge's planks, paving and paths, gravel and rock, mud, or grass.</summary>
         public static string StepSound(Vector3 at)
         {
@@ -163,6 +200,12 @@ namespace GuWorld.World
             if (at.y > HeightAt(at.x, at.z) + 0.6f)
             {
                 return "step_wood";
+            }
+
+            if (Core.Gen.Massif.On && LivingField.Instance != null)
+            {
+                // On the bare mountain one hears what one walks on, as it is now: the turf, or what lies open under it.
+                return StepOn(LivingField.Instance.Rules, at);
             }
 
             var height = HeightAt(at.x, at.z);

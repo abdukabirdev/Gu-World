@@ -6,6 +6,9 @@ namespace GuWorld.Core.Living
     /// <summary>What a force is. A new skill is one of these and four numbers: nothing else has to be written for it.</summary>
     public enum ImpactKind { Blow, Cut, Blast, Fire, Water, Cold, Lightning, Wind, Weight }
 
+    /// <summary>Where a force comes from, as what it strikes feels it.</summary>
+    public enum Side { Level, Above, Below, Round }
+
     /// <summary>One force upon the world: its kind, strength, point, direction and reach. Everything alive in the world answers to this and only this.</summary>
     public struct Impact
     {
@@ -19,6 +22,11 @@ namespace GuWorld.Core.Living
         public float Radius;
         /// <summary>For a cut: the line of the edge, across the flight. Level for a swing, upright for a chop, between them for an oblique one.</summary>
         public V3 Edge;
+        /// <summary>It comes from every side at once: it goes round the thing and closes on it.</summary>
+        public bool Round;
+
+        /// <summary>Where it comes from: a blow down the slope is still a blow from the side.</summary>
+        public Side From => Round ? Side.Round : Dir.Y < -0.78f ? Side.Above : Dir.Y > 0.6f ? Side.Below : Side.Level;
 
         public Impact(ImpactKind kind, float power, V3 at, V3 dir, float radius)
         {
@@ -27,6 +35,7 @@ namespace GuWorld.Core.Living
             At = at;
             Dir = dir.Length > 1e-4f ? dir.Normalized : new V3(0, -1, 0);
             Radius = radius;
+            Round = false;
             var side = V3.Cross(new V3(0, 1, 0), Dir);
             Edge = side.Length > 1e-3f ? side.Normalized : new V3(1, 0, 0);
         }

@@ -17,7 +17,7 @@ namespace GuWorld
     /// of lines — a view, a flight, a strike — takes pictures into Logs/autotest/map and writes how fast each place runs.
     /// A line: <c>view name x z turn up [h=1.7] [sky=Rain] [hour=9.5] [wait=1.5] [fps=2]</c>, <c>fly name x z turn up speed=40 secs=8</c>, <c>route name only=1 path=…</c>,
     /// <c>strike name x z kind=Cut power=14 radius=1 at=0.4,1.5,4</c> (at the tree or the stone nearest the place),
-    /// <c>shot name x z kind=Lightning of=tree far=55 aim=0.3 times=1 at=0.4,3 then=7</c> (the player's own button from so far: at the tree, bush or stone nearest the place, or at the ground there; `then`: one more picture from so near),
+    /// <c>shot name x z kind=Lightning of=tree far=55 aim=0.3 times=1 at=0.4,3 then=7</c> (the player's own button from so far: at the tree, bush or stone nearest the place, or at the ground there; `then`: one more picture from so near; `slow=0.1`: the clock held back while it flies),
     /// <c>beast name x z kind=Kite off=6 side=60 rise=1 n=0</c> (the n-th nearest of them close up, wherever it is then; `side`: degrees round from the way it looks),
     /// <c>walk name x z turn secs=10 run=1 leap=3</c> (on foot as the player goes, leaping every so many seconds), <c>menu name</c>.
     /// </summary>
@@ -196,7 +196,7 @@ namespace GuWorld
 
         static readonly Dictionary<string, GameObject> gone = new Dictionary<string, GameObject>();
 
-        /// <summary>To learn what costs how much: `off=Water,Grass` takes these objects out of the picture, `on=` brings them back; `stones=x:z:r` hides the stones there (`stones=0`: all again); `tell=_GuPool:0:0:0:0` gives the shaders another number.</summary>
+        /// <summary>To learn what costs how much: `off=Water,Grass` takes these objects out of the picture, `on=` brings them back; `debris=0` draws no loose wood; `stones=x:z:r` hides the stones there (`stones=0`: all again); `tell=_GuPool:0:0:0:0` gives the shaders another number.</summary>
         static void Switch(Line line)
         {
             foreach (var name in line.Text("off", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
@@ -219,6 +219,7 @@ namespace GuWorld
                 }
             }
 
+            Debris.Unseen = line.Number("debris", Debris.Unseen ? 0 : 1) < 0.5f;
             var at = line.Text("stones", "").Split(':');
 
             if (at.Length == 3)
@@ -566,6 +567,44 @@ namespace GuWorld
         {
             var eye = foot + Vector3.back * from + Vector3.up * tall;
             var free = -100f;
+            var trees = new List<Forest.Stand>();
+            var bushes = new List<Forest.Shrub>();
+            Forest.Near(foot, from + 4, true, trees);
+            Forest.Shrubs(foot, from + 4, bushes);
+
+            // How much of what grows is in the way: a trunk beside the eye, a crown or a bush it stands in, a leafy bough across the look.
+            float Crowded(Vector3 at)
+            {
+                var much = 0f;
+
+                foreach (var tree in trees)
+                {
+                    if ((tree.At - foot).sqrMagnitude < 0.3f)
+                    {
+                        continue;
+                    }
+
+                    var off = new Vector2(tree.At.x - at.x, tree.At.z - at.z).magnitude - tree.Radius;
+                    much += off < 1.2f ? 2 : 0;
+                    var near = LivingField.NearOf(tree);
+
+                    for (var i = 0; off < 9 && near.Shape != null && i < near.Shape.Limbs.Count; i++)
+                    {
+                        much += near.LimbGap(i, LivingField.To(at), out _) < 1.1f ? 0.6f : 0;
+                        much += from < 20 && near.LimbGap(i, LivingField.To(Vector3.Lerp(at, middle, 0.35f)), out _) < 0.8f ? 0.3f : 0;
+                    }
+                }
+
+                foreach (var bush in bushes)
+                {
+                    if ((bush.At - foot).sqrMagnitude > 0.1f && new Vector2(bush.At.x - at.x, bush.At.z - at.z).magnitude < bush.Width * 0.5f + 0.7f && bush.Height > 0.7f)
+                    {
+                        much += 1;
+                    }
+                }
+
+                return Mathf.Min(3, much);
+            }
 
             for (var i = 0; i < 24; i++)
             {
@@ -574,7 +613,7 @@ namespace GuWorld
                 at.y = Ground.SampleHeight(at) + tall;
                 var to = middle - at;
                 var seen = Physics.SphereCast(at, 0.35f, to.normalized, out var hit, Mathf.Max(0.1f, to.magnitude - thick - 0.6f)) ? hit.distance / to.magnitude : 1;
-                seen -= Mathf.Abs(at.y - tall - foot.y) * 0.05f * Mathf.Min(1, 9 / from);
+                seen -= Mathf.Abs(at.y - tall - foot.y) * 0.05f * Mathf.Min(1, 9 / from) + Crowded(at) * 0.5f;
 
                 if (seen > free + 0.01f)
                 {
@@ -601,23 +640,18 @@ namespace GuWorld
 
             if (of == "bush")
             {
-                const float side = Scatter.CellSize;
+                var bushes = new List<Forest.Shrub>();
+                Forest.Shrubs(place, reach, bushes);
+                var named = line.Text("named", "");
 
-                for (var cz = Mathf.FloorToInt((place.z - reach) / side); cz <= Mathf.FloorToInt((place.z + reach) / side); cz++)
+                foreach (var one in bushes)
                 {
-                    for (var cx = Mathf.FloorToInt((place.x - reach) / side); cx <= Mathf.FloorToInt((place.x + reach) / side); cx++)
-                    {
-                        foreach (var thing in Ground.Plan.Scatter.Cell(cx, cz))
-                        {
-                            var far = Vec2.Distance(thing.At, new Vec2(place.x, place.z));
+                    var far = new Vector2(one.At.x - place.x, one.At.z - place.z).magnitude;
 
-                            if (thing.Kind == Strewn.Shrub && thing.Scale >= line.Number("least", 1) && thing.Scale <= line.Number("most", 9) && far < best)
-                            {
-                                best = far;
-                                foot = new Vector3(thing.At.X, Ground.HeightAt(thing.At.X, thing.At.Z), thing.At.Z);
-                                (tall, thick) = (thing.Scale, thing.Scale * 0.5f);
-                            }
-                        }
+                    if (Shrubs.Woody(one.Kind) && (named == "" || one.Kind == named) && one.Width >= line.Number("least", 0.8f) && one.Width <= line.Number("most", 9) && far < best)
+                    {
+                        best = far;
+                        (foot, tall, thick) = (one.At, one.Height, one.Width * 0.5f);
                     }
                 }
 
@@ -672,6 +706,9 @@ namespace GuWorld
             var aside = Vector3.Cross(Vector3.up, aim - eye).normalized;
             var deeper = Vector3.ProjectOnPlane(aim - eye, Vector3.up).normalized;
             var struck = 0;
+            var from = (Side)Enum.Parse(typeof(Side), line.Text("from", "Level"));
+            // A shot is a fifth of a second on its way: for pictures of its flight the clock is held back (`slow=0.1`).
+            Time.timeScale = line.Number("slow", 1);
 
             for (var i = 0; i < times; i++)
             {
@@ -679,7 +716,7 @@ namespace GuWorld
                 var row = (int)line.Number("row", 99);
                 var at = aim + aside * (step * (i % row - (Mathf.Min(times, row) - 1) * 0.5f)) + deeper * (step * (i / row));
                 at.y = of == "ground" ? Ground.SampleHeight(at) : at.y;
-                struck += EmptyMap.Instance.Shoot(kind, eye, (at - eye).normalized) ? 1 : 0;
+                struck += EmptyMap.Instance.Shoot(kind, eye, (at - eye).normalized, from) ? 1 : 0;
 
                 if (i < times - 1)
                 {
@@ -690,17 +727,28 @@ namespace GuWorld
             Note($"{line.Name}: {kind} at a {of} {foot.x:0.0} {foot.z:0.0} ({foot.y:0} m up), thick {thick:0.00}, tall {tall:0.0}, from {far:0} m: {struck} of {times} met something");
             var since = Time.time;
 
+            // `at=3,10u`: the second of them looks up at the crown (`up=0.6` of the height).
             foreach (var word in line.Text("at", "0.4,3").Split(','))
             {
-                var t = float.Parse(word, CultureInfo.InvariantCulture);
+                var t = float.Parse(word.TrimEnd('u'), CultureInfo.InvariantCulture);
 
                 while (Time.time - since < t)
                 {
                     yield return null;
                 }
 
+                var to = word.EndsWith("u") ? foot + Vector3.up * (tall * line.Number("up", 0.6f)) : aim;
+
+                if (Quaternion.Angle(CameraRig.Photo.Value.Item2, Quaternion.LookRotation(to - eye)) > 0.5f)
+                {
+                    CameraRig.Photo = (eye, Quaternion.LookRotation(to - eye));
+                    yield return new WaitForSeconds(0.2f);
+                }
+
                 yield return Shoot(line.Name + "_" + word);
             }
+
+            Time.timeScale = 1;
 
             if (line.Number("then", 0) > 0)
             {

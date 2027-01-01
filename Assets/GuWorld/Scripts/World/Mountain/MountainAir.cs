@@ -63,7 +63,7 @@ namespace GuWorld.World
             (0, C(0xFF6A2C), 0), (3, C(0xFF8A48), 0.75f), (9, C(0xFFB47C), 1.7f), (20, C(0xFFDCB4), 2.5f), (40, C(0xFFF1DE), 3.0f), (90, C(0xFFF7EC), 3.2f),
         };
 
-        static readonly int TopId = Shader.PropertyToID("_GuSkyTop"), LowId = Shader.PropertyToID("_GuSkyLow"), SunId = Shader.PropertyToID("_GuSunWay"), MoonId = Shader.PropertyToID("_GuMoonWay"),
+        static readonly int BoltId = Shader.PropertyToID("_GuBolt"), TopId = Shader.PropertyToID("_GuSkyTop"), LowId = Shader.PropertyToID("_GuSkyLow"), SunId = Shader.PropertyToID("_GuSunWay"), MoonId = Shader.PropertyToID("_GuMoonWay"),
             TintId = Shader.PropertyToID("_GuSunTint"), CloudsId = Shader.PropertyToID("_GuSkyClouds"), CoverId = Shader.PropertyToID("_GuCover"), DriftId = Shader.PropertyToID("_GuDrift"),
             WaterTopId = Shader.PropertyToID("_GW_SkyTop"), WaterLowId = Shader.PropertyToID("_GW_SkyHorizon");
 
@@ -150,6 +150,22 @@ namespace GuWorld.World
                 from = moon;
             }
 
+            var stands = Vector4.zero;
+
+            if (Lightning.Lights(out var bolt, out var bright) && !Prefs.NoFlashes && bright * 2.6f > strong)
+            {
+                // The mountain's shade and the clouds' are the sun's, not the bolt's: its own light goes some eighty metres, a far one's over all there is to see.
+                stands = bolt;
+                stands.w = Mathf.Max(90, 2.2f * Vector3.Distance(bolt, Game.Rig != null ? Game.Rig.transform.position : Game.Focus));
+                // Where there is no sun the bolt is one, for the few frames it stands: everything round it has a hard shadow.
+                from = bolt - Game.Focus;
+                from = from.sqrMagnitude > 1 ? from.normalized : Vector3.up;
+                from.y = Mathf.Max(from.y, 0.3f);
+                colour = C(0xCFE0FF);
+                strong = bright * 2.6f;
+            }
+
+            Shader.SetGlobalVector(BoltId, stands);
             // No lower than eight degrees: beyond that the shadows have no end.
             from.y = Mathf.Max(from.y, 0.14f);
             lamp.transform.rotation = Quaternion.LookRotation(-from.normalized);

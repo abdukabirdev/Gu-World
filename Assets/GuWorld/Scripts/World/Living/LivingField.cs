@@ -32,6 +32,8 @@ namespace GuWorld.World
         WorldPlan plan;
         SoilPatches soil;
         Felling felling;
+        Thickets thickets;
+        Crumbs crumbs;
         Splitting splitting;
         WaterMarks waters;
         IceSheets ice;
@@ -48,10 +50,13 @@ namespace GuWorld.World
             root.transform.SetParent(parent, false);
             var field = root.AddComponent<LivingField>();
             field.plan = plan;
+            EarthLook.Tell();
             field.Rules = new LivingWorld(field, Regions.Half);
             field.Fx = LivingFx.Make(root.transform);
             field.soil = new SoilPatches(field, root.transform);
             field.felling = new Felling(field, root.transform);
+            field.thickets = new Thickets(field, field.felling);
+            field.crumbs = new Crumbs(field, field.Fx.Lumps);
             field.splitting = new Splitting(field, root.transform);
             field.waters = new WaterMarks(field, root.transform);
             field.ice = new IceSheets(field, root.transform);
@@ -107,6 +112,14 @@ namespace GuWorld.World
                 }
             }
 
+            foreach (var bush in Rules.Bushes.Values)
+            {
+                if (bush.Form != BushForm.Whole)
+                {
+                    Forest.Hidden.Add(bush.Key);
+                }
+            }
+
             Forest.Again();
         }
 
@@ -121,7 +134,7 @@ namespace GuWorld.World
             {
                 foreach (var key in before.Count >= hidden.Count ? before : hidden)
                 {
-                    if (!Rules.Trees.ContainsKey(key) && !Rules.Stones.ContainsKey(key) && !splitting.Holds(key))
+                    if (!Rules.Trees.ContainsKey(key) && !Rules.Stones.ContainsKey(key) && !Rules.Bushes.ContainsKey(key) && !splitting.Holds(key))
                     {
                         Forest.Whole(key);
                     }
@@ -233,7 +246,18 @@ namespace GuWorld.World
         public float Land(float x, float z) => Streamer.Instance != null ? Streamer.Instance.Base(new Vector3(x, 0, z)) : plan.Land.Height(x, z);
 
         /// <summary>How much lower (or higher) the ground is than the land's own height; 0 almost everywhere.</summary>
-        public static float Dug(float x, float z) => Instance != null && Instance.Rules != null && Instance.Rules.Soil.Squares.Count > 0 ? Instance.Rules.Soil.Height(x, z) : 0;
+        public static float Dug(float x, float z) => Instance != null && Instance.Rules != null && Instance.Rules.Soil.Squares.Count > 0 ? Instance.Rules.Dug(x, z, Instance.Rules.Rocks.All.Count > 0 ? Instance.Land(x, z) : 0) : 0;
+
+        /// <summary>What lies under a place, from the top down.</summary>
+        public int Bed(float x, float z)
+        {
+            if (!Massif.On)
+            {
+                return Beds.Old;
+            }
+
+            return Beds.At(plan.Waters, x, z, plan.Land.Height(x, z), Mathf.Atan(plan.Land.Slope(x, z)) * Mathf.Rad2Deg);
+        }
 
         public void TreesNear(V3 at, float radius, List<TreeNear> into)
         {
@@ -242,18 +266,55 @@ namespace GuWorld.World
 
             foreach (var s in stands)
             {
-                var lean = s.Thing.Lean / 60;
-                into.Add(new TreeNear
-                {
-                    Key = s.Key,
-                    Kind = Core.Gen.Flora.Trees.All[s.Thing.Species].Id,
-                    Foot = To(s.At),
-                    Height = s.Height,
-                    Radius = Mathf.Max(0.03f, s.Radius),
-                    Dead = Core.Gen.Flora.Trees.All[s.Thing.Species].Id is "deadwood" or "snag",
-                    Lean = new V3(Mathf.Cos(s.Thing.LeanTo * Mathf.Deg2Rad) * lean, 0, Mathf.Sin(s.Thing.LeanTo * Mathf.Deg2Rad) * lean),
-                });
+                into.Add(NearOf(s));
             }
+        }
+
+        /// <summary>A tree as the rules take it: where it stands, how thick it is, its limbs.</summary>
+        public static TreeNear NearOf(in Forest.Stand s)
+        {
+            var lean = s.Thing.Lean / 60;
+            var kind = Core.Gen.Flora.Trees.All[s.Thing.Species].Id;
+
+            return new TreeNear
+            {
+                Key = s.Key,
+                Kind = kind,
+                Foot = To(s.At),
+                Height = s.Height,
+                Radius = Mathf.Max(0.03f, s.Radius),
+                Dead = kind is "deadwood" or "snag",
+                Lean = new V3(Mathf.Cos(s.Thing.LeanTo * Mathf.Deg2Rad) * lean, 0, Mathf.Sin(s.Thing.LeanTo * Mathf.Deg2Rad) * lean),
+                Shape = TreeShape.Of(s.Tree?.Model),
+                East = To(s.Turn * Vector3.right),
+                Up = To(s.Turn * Vector3.up),
+                North = To(s.Turn * Vector3.forward),
+                Scale = Mathf.Max(0.01f, s.Scale),
+            };
+        }
+
+        /// <summary>The tree a place belongs to (<see cref="Felling.TreeAt"/>).</summary>
+        public static bool TreeAt(Vector3 at, out Forest.Stand found)
+        {
+            found = default;
+
+            return Instance != null && Instance.felling.TreeAt(at, out found);
+        }
+
+        /// <summary>The trunk a force as wide as this meets beside the look, nearer than `far` (<see cref="Felling.TrunkOn"/>).</summary>
+        public static bool TrunkOn(Vector3 eye, Vector3 way, float wide, ref float far, out Vector3 at)
+        {
+            at = eye;
+
+            return Instance != null && Instance.felling.TrunkOn(eye, way, wide, ref far, out at);
+        }
+
+        /// <summary>The bough a look falls on, nearer than `far` (<see cref="Felling.LimbOn"/>).</summary>
+        public static bool LimbOn(Vector3 eye, Vector3 way, ref float far, out Vector3 at)
+        {
+            at = eye;
+
+            return Instance != null && Instance.felling.LimbOn(eye, way, ref far, out at);
         }
 
         public void StonesNear(V3 at, float radius, List<StoneNear> into)
@@ -272,6 +333,45 @@ namespace GuWorld.World
             splitting.Near(From(at), radius, into);
         }
 
+        readonly List<Forest.Shrub> shrubs = new List<Forest.Shrub>();
+
+        public void BushesNear(V3 at, float radius, List<BushNear> into)
+        {
+            shrubs.Clear();
+            Forest.Shrubs(From(at), radius, shrubs);
+
+            foreach (var s in shrubs)
+            {
+                // Its foot is set a little into the ground.
+                var bush = new BushNear { Key = s.Key, Kind = s.Kind, Foot = To(s.At + Vector3.up * 0.05f), Height = s.Height, Width = s.Width };
+
+                if (Shrubs.Gap(bush, at) <= radius)
+                {
+                    into.Add(bush);
+                }
+            }
+        }
+
+        /// <summary>Whether there is still something of a hurt bush where it grew.</summary>
+        public bool Bushes(long key) => !Rules.Bushes.TryGetValue(key, out var bush) || bush.Form != BushForm.Gone && bush.Form != BushForm.Uprooted;
+
+        /// <summary>A bush with leaves or twigs to burn over a metre of the ground.</summary>
+        bool Bushy(float x, float z)
+        {
+            shrubs.Clear();
+            Forest.Shrubs(new Vector3(x, 0, z), 0.1f, shrubs);
+
+            foreach (var s in shrubs)
+            {
+                if (Shrubs.Woody(s.Kind) && (!Rules.Bushes.TryGetValue(s.Key, out var bush) || bush.Stands))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         public Fuel Growth(float x, float z)
         {
             var p = new Vec2(x, z);
@@ -282,7 +382,7 @@ namespace GuWorld.World
                 return fuel;
             }
 
-            if (Forest.ShrubAt(x, z, 0.6f))
+            if (Bushy(x, z))
             {
                 fuel.Matter = Matter.Bush;
                 fuel.Much = 0.95f;
@@ -342,15 +442,21 @@ namespace GuWorld.World
 
             down = Dug(x, z);
 
-            if (field.Rules.Bare.Count == 0 || field.Rules.Grows(x, z))
+            // In a pit nothing grows; through the spoil every third tuft.
+            if (down < -0.05f || down > 0.16f || down > 0.03f && Mathf.Repeat(x * 7.13f + z * 3.71f, 1) > 0.33f)
             {
-                return Mathf.Abs(down) > 0.12f ? 0 : 1;
+                return 0;
             }
 
-            // Mown: stubble. Burnt or buried: nothing.
+            if (field.Rules.Bare.Count == 0 || field.Rules.Grows(x, z))
+            {
+                return 1;
+            }
+
+            // Mown: stubble. Burnt: what is left of the stems, black (the grass's shader singes it). Buried: nothing.
             var state = field.Rules.Soil.StateAt(x, z, out _);
 
-            return state.Burnt > 0.25f || Mathf.Abs(down) > 0.04f ? 0 : 0.22f;
+            return Mathf.Abs(down) > 0.04f ? 0 : state.Burnt > 0.25f ? 0.17f : 0.22f;
         }
 
         // ------------------------------------------------------------------ Every frame
@@ -393,12 +499,16 @@ namespace GuWorld.World
 
             soil.Update(hero);
             ground.Update(Rules.Soil, hero);
+            Remains.Update();
             Shader.SetGlobalFloat(RainId, RainNow);
             felling.Update(hero, dt);
+            thickets.Update(hero, dt);
             splitting.Update(hero, dt);
             waters.Update(hero);
             ice.Update(hero);
-            Fx.Fire(Rules, hero, wind, RainNow, dt);
+            Fx.Fire(Rules, felling, hero, wind, RainNow, dt);
+            Fx.Smoulder(Rules, hero, wind, RainNow, dt);
+            crumbs.Update(Game.Rig != null ? Game.Rig.transform.position : hero);
             Scorch(dt);
             Thunder(hero, dt);
         }
@@ -458,7 +568,16 @@ namespace GuWorld.World
                     case Happening.What.TreeNotched:
                     case Happening.What.TreeShook:
                     case Happening.What.TreeLit:
+                    case Happening.What.TreeLimbs:
+                    case Happening.What.TreeSplit:
+                    case Happening.What.TreeLeans:
                         felling.Show(h);
+                        break;
+                    case Happening.What.BushStruck:
+                    case Happening.What.BushLit:
+                    case Happening.What.BushBurnt:
+                    case Happening.What.BushSlid:
+                        thickets.Show(h);
                         break;
                     case Happening.What.StoneMoved:
                     case Happening.What.StoneCracked:
@@ -473,6 +592,11 @@ namespace GuWorld.World
                     case Happening.What.Cut:
                         GrassField.Touched(From(h.At), h.Radius + 1.5f);
                         Fx.Earth(h);
+                        break;
+                    case Happening.What.RockBroke:
+                    case Happening.What.RockCracked:
+                        GrassField.Touched(From(h.At), h.Radius + 1);
+                        Fx.Rock(h);
                         break;
                     case Happening.What.Splash:
                     case Happening.What.Steam:

@@ -4,15 +4,13 @@ using GuWorld.Core.Gen;
 
 namespace GuWorld.Core.Living
 {
-    /// <summary>The layers one digs through, from the top.</summary>
-    public enum SoilLayer { Turf, Soil, Clay, Bedrock }
-
     /// <summary>
     /// The ground that remembers: hollows, craters, cuts, burnt, wet, frozen and trodden places, laid over
     /// the land's own height. The land itself is a grid of a metre or more, too coarse for a crater, so what
     /// changes is kept apart, in squares of 7.8 m with a node every 24 cm, and only where something changed:
     /// a square nobody touched costs nothing. The engine cuts the land away under such a square and lays a
-    /// finer piece in its place.
+    /// finer piece in its place. What one digs through depends on the place (<see cref="Beds"/>); bare rock is not dug but
+    /// broken (<see cref="Rocks"/>).
     /// </summary>
     public sealed class Soil
     {
@@ -20,8 +18,6 @@ namespace GuWorld.Core.Living
         public const float Side = 7.8125f;
         public const int Nodes = 32;
         public const float Step = Side / Nodes;
-        /// <summary>Where the next layer begins, metres down.</summary>
-        public const float TurfTo = 0.12f, SoilTo = 0.70f, ClayTo = 2.1f;
         /// <summary>No single force digs wider or deeper than this (a weak machine has to redraw it).</summary>
         public const float WidestCrater = 14, DeepestCrater = 6;
 
@@ -49,13 +45,78 @@ namespace GuWorld.Core.Living
         public int Day = 1;
 
         /// <param name="origin">The land's low corner (−half its size) on both axes.</param>
-        public Soil(float origin) => this.origin = origin;
+        /// <param name="bed">The number of the bed a place has (<see cref="Beds.All"/>); none: the same ground everywhere.</param>
+        public Soil(float origin, Func<float, float, int> bed = null)
+        {
+            this.origin = origin;
+            this.bed = bed;
+        }
+
+        readonly Func<float, float, int> bed;
+        /// <summary>Beds are told for patches of two metres; the edge between two of them wanders.</summary>
+        const float Patch = Side / 4;
+        readonly Dictionary<long, byte> beds = new Dictionary<long, byte>();
+
+        /// <summary>Which bed lies at a place.</summary>
+        public int BedAt(float x, float z)
+        {
+            if (bed == null)
+            {
+                return Beds.Old;
+            }
+
+            var i = (int)Math.Floor((x + 1.8f * (Ragged(x * 0.55f, z * 0.55f) - 0.5f) + 0.5f * (Ragged(x * 2.1f, z * 2.1f) - 0.5f) - origin) / Patch);
+            var j = (int)Math.Floor((z + 1.8f * (Ragged(x * 0.55f + 71, z * 0.55f) - 0.5f) + 0.5f * (Ragged(x * 2.1f, z * 2.1f + 37) - 0.5f) - origin) / Patch);
+            var key = Key(i, j);
+
+            if (!beds.TryGetValue(key, out var number))
+            {
+                if (beds.Count > 30000)
+                {
+                    beds.Clear();
+                }
+
+                beds[key] = number = (byte)bed(origin + (i + 0.5f) * Patch, origin + (j + 0.5f) * Patch);
+            }
+
+            return number;
+        }
+
+        /// <summary>What lies at the ground's present face, or so many metres under it.</summary>
+        public Matter MatterAt(float x, float z, float deeper = 0)
+        {
+            var h = Height(x, z);
+            var down = h < 0 ? -h : h > 0.03f ? Heaped(h) : 0;
+
+            return Beds.All[BedAt(x, z)].At((down + deeper) / Beds.Swell(x, z));
+        }
+
+        /// <summary>A heap of thrown earth is of what lay under the turf.</summary>
+        public static float Heaped(float up) => 0.16f + up * 1.2f;
+
+        /// <summary>What the lumps are that lie loose at a place whose ground was raised (or dug) by so much.</summary>
+        public Matter Loose(float x, float z, float rise) => rise < -0.03f ? MatterAt(x, z) : Beds.All[BedAt(x, z)].At(Heaped(Math.Max(0.02f, rise)) / Beds.Swell(x, z));
 
         public static long Key(int x, int z) => ((long)x << 32) ^ (uint)z;
         public int SquareOf(float v) => (int)Math.Floor((v - origin) / Side);
         public float CornerOf(int square) => origin + square * Side;
 
         public Square At(int x, int z) => squares.TryGetValue(Key(x, z), out var square) ? square : null;
+
+        /// <summary>Whether bare rock is broken in the square with this low corner: it is kept open though nothing was dug there.</summary>
+        public Func<float, float, bool> Broken;
+
+        /// <summary>The ground round a place has changed by something besides digging (rock was broken there).</summary>
+        public void Mark(float x, float z, float radius)
+        {
+            for (var sz = SquareOf(z - radius); sz <= SquareOf(z + radius); sz++)
+            {
+                for (var sx = SquareOf(x - radius); sx <= SquareOf(x + radius); sx++)
+                {
+                    Touch(sx, sz, true);
+                }
+            }
+        }
 
         Square Touch(int x, int z, bool dug)
         {
@@ -103,15 +164,6 @@ namespace GuWorld.Core.Living
             return (Node(i, j) * (1 - u) + Node(i + 1, j) * u) * (1 - v) + (Node(i, j + 1) * (1 - u) + Node(i + 1, j + 1) * u) * v;
         }
 
-        public SoilLayer LayerAt(float x, float z)
-        {
-            var down = -Height(x, z);
-
-            return down < TurfTo ? SoilLayer.Turf : down < SoilTo ? SoilLayer.Soil : down < ClayTo ? SoilLayer.Clay : SoilLayer.Bedrock;
-        }
-
-        public static Matter Of(SoilLayer layer) => layer == SoilLayer.Turf ? Matter.Turf : layer == SoilLayer.Soil ? Matter.Soil : layer == SoilLayer.Clay ? Matter.Clay : Matter.Bedrock;
-
         /// <summary>Burnt, wet and frozen at a point, 0–1.</summary>
         public Matters.State StateAt(float x, float z, out float trodden)
         {
@@ -142,16 +194,48 @@ namespace GuWorld.Core.Living
         {
             public V3 At;
             public float Radius, Depth, Volume;
-            public SoilLayer Reached;
+            /// <summary>What lay on top before, and what it came to.</summary>
+            public Matter Top, Reached;
             public bool Any => Radius > 0;
         }
 
+        /// <summary>What a cubic metre of it costs a force of this kind: its hardness over the share of the force that works on it; frozen it costs more, sodden less.</summary>
+        static float Costs(Bed bed, Matter matter, ImpactKind kind, in Matters.State state)
+        {
+            var pass = Matters.Of(matter);
+            var share = pass.Share(kind);
+
+            if (share <= 0)
+            {
+                return float.PositiveInfinity;
+            }
+
+            var hard = pass.Hard / share;
+
+            if (Beds.EarthOf(matter).Rock)
+            {
+                return hard;
+            }
+
+            if (matter == Matter.Soil || matter == Matter.Litter)
+            {
+                hard *= bed.Bound;
+            }
+
+            var wet = state.Wet * (1 - state.Frozen);
+            // Wet sand holds together better than dry; wet clay hardly at all, and fire bakes it into brick.
+            hard *= 1 - (matter == Matter.Clay ? 0.5f : matter == Matter.Sand ? -0.2f : 0.45f) * wet;
+
+            return hard * (1 + 2.2f * state.Frozen) * (matter == Matter.Clay && state.Burnt > 0.5f ? 1.6f : 1);
+        }
+
         /// <summary>
-        /// The depth and width a strength digs from a point of this depth already: it is spent layer by layer,
-        /// so a blow that throws up a metre of soil only scratches the rock under it.
+        /// The depth and width a force digs from a point of this depth already: it is spent layer by layer, each by its own
+        /// hardness and the share it takes, so a blow that throws up a metre of soil only scratches the rock under it.
         /// </summary>
         /// <param name="slim">Depth over radius: 0.5 a crater, 0.12 a dent.</param>
-        public static (float radius, float depth) Dig(float strength, float already, float slim, float hardness, float atMost)
+        /// <param name="swell">How much deeper than they should the layers lie here (<see cref="Beds.Swell"/>).</param>
+        public static (float radius, float depth) Dig(Bed bed, float swell, ImpactKind kind, float strength, float already, float slim, in Matters.State state, float atMost)
         {
             var depth = 0f;
             var spent = 0f;
@@ -159,14 +243,12 @@ namespace GuWorld.Core.Living
 
             while (depth < Math.Min(DeepestCrater, atMost * slim))
             {
-                var down = already + depth;
-                var matter = Of(down < TurfTo ? SoilLayer.Turf : down < SoilTo ? SoilLayer.Soil : down < ClayTo ? SoilLayer.Clay : SoilLayer.Bedrock);
                 // A bowl's volume is π/2·r²·d; the next slice of it with r = d / slim.
                 var next = depth + step;
                 var slice = (float)(Math.PI / 2 / (slim * slim)) * (next * next * next - depth * depth * depth);
-                spent += slice * Matters.Of(matter).Hard * hardness;
+                spent += slice * Costs(bed, bed.At((already + depth) / swell), kind, state);
 
-                if (spent > strength)
+                if (!(spent <= strength))
                 {
                     break;
                 }
@@ -184,20 +266,19 @@ namespace GuWorld.Core.Living
         /// </summary>
         public Hole Strike(Impact force, int seed = 0)
         {
-            var hole = new Hole { At = force.At };
-            var layer = LayerAt(force.At.X, force.At.Z);
+            var bed = Beds.All[BedAt(force.At.X, force.At.Z)];
+            var swell = Beds.Swell(force.At.X, force.At.Z);
+            var hole = new Hole { At = force.At, Top = MatterAt(force.At.X, force.At.Z) };
             var state = StateAt(force.At.X, force.At.Z, out _);
-            var works = Matters.Works(Of(layer), force.Kind, new Matters.State()) * force.Power;
-            // Frozen ground gives less, sodden more.
-            var hardness = (1 + 2.2f * state.Frozen) * (1 - 0.45f * state.Wet * (1 - state.Frozen));
             var already = Math.Max(0, -Height(force.At.X, force.At.Z));
             var reach = Math.Min(WidestCrater, Math.Max(0.3f, force.Radius));
+            (float, float) Digs(float slim, float most) => Dig(bed, swell, force.Kind, force.Power, already, slim, state, most);
 
             switch (force.Kind)
             {
                 case ImpactKind.Blast:
                 {
-                    (hole.Radius, hole.Depth) = Dig(works, already, 0.46f, hardness, reach);
+                    (hole.Radius, hole.Depth) = Digs(0.46f, reach);
                     Bowl(ref hole, 0.24f, seed);
                     Spread(force.At, hole.Radius * 1.25f, Trodden, 1);
                     break;
@@ -205,7 +286,7 @@ namespace GuWorld.Core.Living
 
                 case ImpactKind.Blow:
                 {
-                    (hole.Radius, hole.Depth) = Dig(works, already, 0.22f, hardness, Math.Min(reach, 2.2f));
+                    (hole.Radius, hole.Depth) = Digs(0.22f, Math.Min(reach, 2.2f));
                     Bowl(ref hole, 0.18f, seed);
                     Spread(force.At, hole.Radius * 1.3f, Trodden, 1);
                     break;
@@ -213,15 +294,16 @@ namespace GuWorld.Core.Living
 
                 case ImpactKind.Lightning:
                 {
-                    (hole.Radius, hole.Depth) = Dig(works, already, 0.55f, hardness, Math.Min(reach, 2.4f));
+                    (hole.Radius, hole.Depth) = Digs(0.55f, Math.Min(reach, 2.4f));
                     Bowl(ref hole, 0.12f, seed);
                     Spread(force.At, Math.Max(hole.Radius * 2.2f, 0.8f), Burnt, 1);
+                    Star(force.At, Math.Min(3.2f, 1 + force.Power * 0.16f), seed);
                     break;
                 }
 
                 case ImpactKind.Cut:
                 {
-                    Trench(ref hole, force, works, already, hardness);
+                    Trench(ref hole, force, bed, swell, already, state);
                     break;
                 }
 
@@ -250,23 +332,34 @@ namespace GuWorld.Core.Living
                 case ImpactKind.Water:
                     Spread(force.At, reach * 1.2f, Wet, Math.Min(1, 0.5f + force.Power * 0.1f));
                     // A hard jet washes the turf away.
-                    if (works > 1)
+                    if (force.Power * Matters.Of(hole.Top).Share(ImpactKind.Water) > 1)
                     {
-                        (hole.Radius, hole.Depth) = Dig(works, already, 0.15f, hardness, Math.Min(reach, 3));
+                        (hole.Radius, hole.Depth) = Digs(0.15f, Math.Min(reach, 3));
                         Bowl(ref hole, 0.05f, seed);
                     }
 
                     break;
 
                 case ImpactKind.Cold:
-                    Spread(force.At, reach, Frozen, Math.Min(1, 0.45f + force.Power * 0.12f));
+                    Spread(force.At, reach * 1.1f, Frozen, Math.Min(1, 0.45f + force.Power * 0.12f), 0.85f, 1.3f);
                     break;
 
                 case ImpactKind.Wind:
                     break;
             }
 
-            hole.Reached = LayerAt(force.At.X, force.At.Z);
+            hole.Reached = MatterAt(force.At.X, force.At.Z);
+
+            return hole;
+        }
+
+        /// <summary>A pit of a given size: what roots leave when they are torn out.</summary>
+        public Hole Pit(V3 at, float radius, float depth, int seed = 0)
+        {
+            var hole = new Hole { At = at, Top = MatterAt(at.X, at.Z), Radius = radius, Depth = depth };
+            Bowl(ref hole, 0.14f, seed);
+            Spread(at, radius * 1.15f, Trodden, 1);
+            hole.Reached = MatterAt(at.X, at.Z);
 
             return hole;
         }
@@ -276,14 +369,64 @@ namespace GuWorld.Core.Living
 
         static readonly Which Burnt = s => s.Burnt, Wet = s => s.Wet, Frozen = s => s.Frozen, Trodden = s => s.Trodden;
 
+        /// <summary>Lightning runs out from where it struck along the top of the ground: five to eight crooked rays of soot, each dying away.</summary>
+        void Star(V3 at, float reach, int seed)
+        {
+            var random = new Random(seed * 7919 + 13);
+            float R(float from, float to) => from + (float)random.NextDouble() * (to - from);
+            var rays = random.Next(5, 9);
+
+            for (var k = 0; k < rays; k++)
+            {
+                var way = (k + R(-0.3f, 0.3f)) * (float)Math.PI * 2 / rays;
+                var far = reach * R(0.55f, 1);
+                float x = at.X, z = at.Z;
+
+                for (var gone = 0.2f; gone < far; gone += 0.2f)
+                {
+                    way += R(-0.35f, 0.35f);
+                    x += (float)Math.Cos(way) * 0.2f;
+                    z += (float)Math.Sin(way) * 0.2f;
+                    var left = 1 - gone / far;
+                    Spread(new V3(x, at.Y, z), 0.24f + 0.16f * left, Burnt, 0.45f + 0.55f * left);
+                }
+            }
+        }
+
         /// <summary>A state laid in a round patch with a torn edge.</summary>
-        void Spread(V3 at, float radius, Which which, float amount)
+        /// <param name="torn">How uneven the edge is, of the radius.</param>
+        /// <param name="steep">How soon it is full from the edge inward.</param>
+        void Spread(V3 at, float radius, Which which, float amount, float torn = 0.28f, float steep = 3)
         {
             if (radius <= 0 || amount == 0)
             {
                 return;
             }
 
+            // The farthest tongue ends where the squares it looks through do.
+            var least = radius * (1 - torn * 0.5f) / Math.Max(1, 0.86f + torn * 0.5f);
+            var more = radius * torn / Math.Max(1, 0.86f + torn * 0.5f);
+
+            Each(at.X, at.Z, radius * 1.15f, false, (square, k, x, z) =>
+            {
+                // Torn more, it runs out in wide tongues, not in a fringe.
+                var ragged = torn > 0.5f ? Ragged(x * 0.45f + 17, z * 0.45f) * 0.7f + Ragged(x, z) * 0.3f : Ragged(x, z);
+                var d = Length(x - at.X, z - at.Z) / (least + more * ragged);
+
+                if (d >= 1)
+                {
+                    return;
+                }
+
+                var add = amount * Math.Min(1, (1 - d) * steep) * 255;
+                var states = which(square);
+                states[k] = (byte)Math.Max(0, Math.Min(255, amount > 0 ? Math.Max(states[k], add) : states[k] + add));
+            });
+        }
+
+        /// <summary>Fire has gone over it: black where it burnt, singed some way round, dry and thawed.</summary>
+        public void Scorch(V3 at, float radius, float amount)
+        {
             Each(at.X, at.Z, radius * 1.15f, false, (square, k, x, z) =>
             {
                 var d = Length(x - at.X, z - at.Z) / (radius * (0.86f + 0.28f * Ragged(x, z)));
@@ -293,9 +436,15 @@ namespace GuWorld.Core.Living
                     return;
                 }
 
-                var add = amount * Math.Min(1, (1 - d) * 3) * 255;
-                var states = which(square);
-                states[k] = (byte)Math.Max(0, Math.Min(255, amount > 0 ? Math.Max(states[k], add) : states[k] + add));
+                // Full as far as a third of the way, then less and less.
+                var t = Math.Min(1, (1 - d) * 1.5f);
+                square.Burnt[k] = (byte)Math.Max(square.Burnt[k], Math.Min(255, amount * t * t * (3 - 2 * t) * 255));
+
+                if (d < 0.65f)
+                {
+                    square.Wet[k] = (byte)(square.Wet[k] * (1 - amount));
+                    square.Frozen[k] = (byte)(square.Frozen[k] * (1 - amount));
+                }
             });
         }
 
@@ -313,6 +462,10 @@ namespace GuWorld.Core.Living
             var radius = hole.Radius;
             var depth = hole.Depth;
             var volume = 0f;
+            // Clay and frozen earth stand in walls, sand runs down into a funnel.
+            var body = Beds.EarthOf(MatterAt(at.X, at.Z, depth * 0.5f));
+            var steep = body.Stands >= 65 ? 1.7f : body.Loose ? 0.85f : 1;
+            rim *= body.Rock ? 0.3f : 1;
 
             Each(at.X, at.Z, radius * 1.75f, true, (square, k, x, z) =>
             {
@@ -323,7 +476,7 @@ namespace GuWorld.Core.Living
 
                 if (r < 1)
                 {
-                    change = -depth * (float)Math.Pow(1 - r * r, 1.15) * (0.94f + 0.12f * Ragged(x * 2.7f, z * 2.7f));
+                    change = -depth * (float)Math.Pow(1 - Math.Pow(r, 2 * steep), 1.15) * (0.94f + 0.12f * Ragged(x * 2.7f, z * 2.7f));
                 }
 
                 // What flew out lies round the edge, thinner outward, in clods.
@@ -349,10 +502,10 @@ namespace GuWorld.Core.Living
             }
         }
 
-        /// <summary>Loose earth does not stand steeper than this (rise over run), rock may.</summary>
-        const float SteepestEarth = 1.25f, SteepestRock = 2.6f;
+        /// <summary>The steepest each earth stands, a step of the net: rise over its run.</summary>
+        static readonly float[] stands = Array.ConvertAll(Beds.Earths, e => Math.Min(3.4f, (float)Math.Tan(e.Stands * Math.PI / 180)) * Step);
 
-        /// <summary>The walls come down until they stand by themselves: what is over the slope goes to the lower side.</summary>
+        /// <summary>The walls come down until they stand by themselves, sand flat, clay almost upright: what is over the slope goes to the lower side.</summary>
         void Slump(float x, float z, float radius)
         {
             var i0 = (int)Math.Ceiling((x - radius - origin) / Step);
@@ -366,12 +519,18 @@ namespace GuWorld.Core.Living
             }
 
             var all = new float[w * h];
+            var most = new float[w * h];
+            var of = new Bed[w * h];
+            var swell = new float[w * h];
 
             for (var j = 0; j < h; j++)
             {
                 for (var i = 0; i < w; i++)
                 {
-                    all[j * w + i] = Node(i0 + i, j0 + j);
+                    var k = j * w + i;
+                    all[k] = Node(i0 + i, j0 + j);
+                    of[k] = Beds.All[BedAt(origin + (i0 + i) * Step, origin + (j0 + j) * Step)];
+                    swell[k] = Beds.Swell(origin + (i0 + i) * Step, origin + (j0 + j) * Step);
                 }
             }
 
@@ -379,18 +538,27 @@ namespace GuWorld.Core.Living
             {
                 var moved = 0f;
 
+                if (pass % 6 == 0)
+                {
+                    for (var k = 0; k < all.Length; k++)
+                    {
+                        // A heap of thrown earth lies flatter than what it was dug from stood.
+                        most[k] = all[k] > 0.03f ? 0.8f * Step : stands[Beds.NumberOf(of[k].At(-all[k] / swell[k]))];
+                    }
+                }
+
                 for (var j = 0; j < h; j++)
                 {
                     for (var i = 0; i < w; i++)
                     {
                         if (i + 1 < w)
                         {
-                            moved = Math.Max(moved, Settle(all, j * w + i, j * w + i + 1));
+                            moved = Math.Max(moved, Settle(all, most, j * w + i, j * w + i + 1));
                         }
 
                         if (j + 1 < h)
                         {
-                            moved = Math.Max(moved, Settle(all, j * w + i, (j + 1) * w + i));
+                            moved = Math.Max(moved, Settle(all, most, j * w + i, (j + 1) * w + i));
                         }
                     }
                 }
@@ -413,10 +581,10 @@ namespace GuWorld.Core.Living
             });
         }
 
-        static float Settle(float[] all, int a, int b)
+        static float Settle(float[] all, float[] most, int a, int b)
         {
-            var most = (Math.Min(all[a], all[b]) < -ClayTo ? SteepestRock : SteepestEarth) * Step;
-            var over = Math.Abs(all[a] - all[b]) - most;
+            // A wall stands as the weaker of its two earths does.
+            var over = Math.Abs(all[a] - all[b]) - Math.Min(most[a], most[b]);
 
             if (over <= 0)
             {
@@ -431,16 +599,25 @@ namespace GuWorld.Core.Living
         }
 
         /// <summary>A blade's mark: a narrow trench along its way, deepest where it first bit, its walls steep.</summary>
-        void Trench(ref Hole hole, Impact force, float works, float already, float hardness)
+        void Trench(ref Hole hole, Impact force, Bed bed, float swell, float already, in Matters.State state)
         {
             var way = new V3(force.Dir.X, 0, force.Dir.Z);
             var side = new V3(force.Edge.X, 0, force.Edge.Z);
             // A level edge scores the ground across its flight, an upright one along it.
             way = Math.Abs(force.Edge.Y) > 0.5f || side.Length < 0.3f ? (way.Length > 0.05f ? way.Normalized : new V3(1, 0, 0)) : side.Normalized;
             var length = Math.Max(0.8f, Math.Min(9, force.Radius * 2.2f));
-            // Work is spent on length × width × depth, with a width a quarter of the depth and never under a node.
-            var depth = (float)Math.Sqrt(works / (Matters.Of(Of(LayerAt(force.At.X, force.At.Z))).Hard * hardness * length * 3.6f));
-            depth = Math.Min(depth, 1.6f);
+            // Work is spent on length × width × depth, with a width a quarter of the depth and never under a node; layer by layer, as in a pit.
+            var depth = 0f;
+
+            for (var spent = 0f; depth < 1.6f; depth += 0.01f)
+            {
+                spent += length * 3.6f * (2 * depth + 0.01f) * 0.01f * Costs(bed, bed.At((already + depth) / swell), ImpactKind.Cut, state);
+
+                if (!(spent <= force.Power))
+                {
+                    break;
+                }
+            }
 
             if (depth < 0.03f)
             {
@@ -541,7 +718,11 @@ namespace GuWorld.Core.Living
                 var any = false;
                 var dry = (int)Math.Round((rain > 0.05f ? rain * 90 : -14) * hours);
                 var thaw = (int)Math.Round((frost > 0.05f ? frost * 60 : -40) * hours);
-                var heal = hours / 24f / Matters.Of(Matter.Turf).Regrows;
+                // Sand closes in three days, turf in six, rock hardly ever.
+                var days = Math.Max(1, Matters.Of(Beds.All[BedAt(CornerOf(s.X) + Side * 0.5f, CornerOf(s.Z) + Side * 0.5f)].Of[0]).Regrows);
+                var heal = hours / 24f / days;
+                // Soot and footprints go by themselves, soon in the rain, off rock as off grass.
+                var clean = hours / 24f / Math.Min(12, days) * (1 + 2 * rain);
                 var changed = false;
 
                 for (var k = 0; k < Nodes * Nodes; k++)
@@ -550,8 +731,8 @@ namespace GuWorld.Core.Living
                     // Hollows hold water longer.
                     var w = Clamp(wet + (dry < 0 && s.Height[k] < -0.3f ? dry / 3 : dry), wet > 0 || s.Burnt[k] > 0 || s.Height[k] < -0.05f);
                     var f = Clamp(s.Frozen[k] + thaw, s.Frozen[k] > 0);
-                    var b = (byte)Math.Max(0, s.Burnt[k] - (int)Math.Ceiling(heal * 255 * 0.6f));
-                    var t = (byte)Math.Max(0, s.Trodden[k] - (int)Math.Ceiling(heal * 255));
+                    var b = (byte)Math.Max(0, s.Burnt[k] - (int)Math.Ceiling(clean * 255 * 0.6f));
+                    var t = (byte)Math.Max(0, s.Trodden[k] - (int)Math.Ceiling(clean * 255));
                     changed |= w != wet || f != s.Frozen[k] || b != s.Burnt[k];
                     s.Wet[k] = w;
                     s.Frozen[k] = f;
@@ -561,7 +742,7 @@ namespace GuWorld.Core.Living
 
                     if (h != 0)
                     {
-                        var rate = heal * (h < -SoilTo ? 0.25f : 0.5f);
+                        var rate = heal * (h < -0.7f ? 0.25f : 0.5f);
                         var next = Math.Abs(h) < 0.015f ? 0 : h * (1 - Math.Min(0.9f, rate));
                         changed |= Math.Abs(next - h) > 0.01f;
                         s.Height[k] = next;
@@ -570,7 +751,7 @@ namespace GuWorld.Core.Living
                     any |= s.Height[k] != 0 || b > 8 || t > 8 || w > 8 && s.Dug || f > 8;
                 }
 
-                if (!any)
+                if (!any && (Broken == null || !Broken(CornerOf(s.X), CornerOf(s.Z))))
                 {
                     gone.Add(pair.Key);
                 }

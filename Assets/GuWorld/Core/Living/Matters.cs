@@ -3,7 +3,9 @@ using System;
 namespace GuWorld.Core.Living
 {
     /// <summary>What a thing of the world is made of.</summary>
-    public enum Matter { Turf, Soil, Clay, Bedrock, Mud, Grass, Flowers, Reeds, Bush, Bamboo, Pine, Hardwood, OldWood, DeadWood, Leaves, Stone, Water, Ice, Snow, Ash }
+    public enum Matter { Turf, Soil, Clay, Bedrock, Mud, Grass, Flowers, Reeds, Bush, Bamboo, Pine, Hardwood, OldWood, DeadWood, Leaves, Stone, Water, Ice, Snow, Ash,
+        /// <summary>What else lies under one's feet on the mountain (<see cref="Beds"/>).</summary>
+        Litter, Sand, Pebble, Silt, Peat, Scree, Rubble, RockLight, RockDark, Frost }
 
     /// <summary>
     /// A material's passport: how hard it is, how heavy, how it takes each kind of force, whether it burns,
@@ -44,6 +46,8 @@ namespace GuWorld.Core.Living
         static readonly float[] stems = { 0.35f, 1f, 1f, 0, 0.10f, 0, 0.8f, 0.30f, 1f };
         static readonly float[] wood = { 0.14f, 1f, 0.55f, 0, 0, 0, 0.60f, 0.07f, 0.02f };
         static readonly float[] rock = { 0.40f, 0.30f, 1f, 0, 0, 0, 0.55f, 0, 0.02f };
+        static readonly float[] loose = { 0.30f, 0.15f, 1.15f, 0, 0.55f, 0, 0.25f, 0.03f, 0.08f };
+        static readonly float[] frosty = { 0.35f, 0.35f, 1f, 0, 0.05f, 0, 0.45f, 0, 0.02f };
         static readonly float[] none = new float[9];
 
         static readonly Passport[] all =
@@ -68,6 +72,16 @@ namespace GuWorld.Core.Living
             new Passport { Matter = Matter.Ice, Name = "Лёд", Hard = 6, Density = 917, Takes = rock, Brittle = 1, Burnt = Matter.Water, Broken = Matter.Water },
             new Passport { Matter = Matter.Snow, Name = "Снег", Hard = 0.3f, Density = 250, Takes = ground, Burnt = Matter.Water, Broken = Matter.Snow },
             new Passport { Matter = Matter.Ash, Name = "Пепел", Hard = 0.2f, Density = 500, Takes = ground, Burnt = Matter.Ash, Broken = Matter.Ash, Regrows = 5 },
+            new Passport { Matter = Matter.Litter, Name = "Лесная подстилка", Hard = 0.5f, Density = 300, Takes = ground, Catches = 1.6f, BurnsFor = 9, Soaks = 0.05f, Freezes = true, Burnt = Matter.Ash, Broken = Matter.Soil, Regrows = 8 },
+            new Passport { Matter = Matter.Sand, Name = "Песок", Hard = 0.9f, Density = 1600, Takes = loose, Freezes = true, Burnt = Matter.Sand, Broken = Matter.Sand, Regrows = 3 },
+            new Passport { Matter = Matter.Pebble, Name = "Галька", Hard = 3, Density = 1800, Takes = loose, Freezes = true, Burnt = Matter.Pebble, Broken = Matter.Pebble, Regrows = 4 },
+            new Passport { Matter = Matter.Silt, Name = "Ил", Hard = 0.7f, Density = 1700, Takes = loose, Freezes = true, Burnt = Matter.Silt, Broken = Matter.Silt, Regrows = 2 },
+            new Passport { Matter = Matter.Peat, Name = "Торф", Hard = 1.1f, Density = 1000, Takes = ground, Catches = 6, BurnsFor = 240, Soaks = 0, Freezes = true, Burnt = Matter.Ash, Broken = Matter.Peat, Regrows = 12 },
+            new Passport { Matter = Matter.Scree, Name = "Осыпь", Hard = 5, Density = 1750, Takes = loose, Freezes = true, Burnt = Matter.Scree, Broken = Matter.Scree, Regrows = 10 },
+            new Passport { Matter = Matter.Rubble, Name = "Рухляк", Hard = 16, Density = 2200, Takes = rock, Freezes = true, Burnt = Matter.Rubble, Broken = Matter.Scree, Regrows = 30 },
+            new Passport { Matter = Matter.RockLight, Name = "Светлая скала", Hard = 50, Density = 2600, Takes = rock, Burnt = Matter.RockLight, Broken = Matter.Stone, Regrows = 60 },
+            new Passport { Matter = Matter.RockDark, Name = "Тёмная скала", Hard = 75, Density = 2800, Takes = rock, Burnt = Matter.RockDark, Broken = Matter.Stone, Regrows = 60 },
+            new Passport { Matter = Matter.Frost, Name = "Мёрзлая земля", Hard = 13, Density = 1900, Takes = frosty, Freezes = true, Burnt = Matter.Mud, Broken = Matter.Frost, Regrows = 9 },
         };
 
         public static Passport Of(Matter matter) => all[(int)matter];

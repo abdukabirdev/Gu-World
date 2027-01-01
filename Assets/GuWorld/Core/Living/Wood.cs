@@ -16,6 +16,8 @@ namespace GuWorld.Core.Living
         public V3 Dir;
         /// <summary>The cut's plane.</summary>
         public V3 Plane;
+        /// <summary>Beaten in or burst, not cut.</summary>
+        public bool Torn;
     }
 
     /// <summary>What the world remembers of a tree something was done to.</summary>
@@ -42,8 +44,27 @@ namespace GuWorld.Core.Living
         public float Lies;
         /// <summary>Broken by a blow or a blast: the end is torn, not cut clean.</summary>
         public bool Torn;
-        /// <summary>The limbs cut off, by their number in the tree's own list.</summary>
-        public readonly List<int> LimbsGone = new List<int>();
+        /// <summary>The limbs cut or torn off, by their number in the tree's own list (<see cref="TreeShape.Limbs"/>).</summary>
+        public readonly List<BoughGone> LimbsGone = new List<BoughGone>();
+        /// <summary>What tree it is, by its model's name.</summary>
+        public string Kind;
+        /// <summary>Split along the grain from the top down to so many metres; the level way the halves part. Far enough down it has fallen in two (<see cref="Halves"/>).</summary>
+        public float Split;
+        /// <summary>How high over the foot the split ends.</summary>
+        public float SplitFrom;
+        public V3 SplitWay;
+        public bool Halves;
+        /// <summary>Torn out with its roots; how high it was thrown up before it came down.</summary>
+        public bool Uprooted;
+        public float Hop;
+        /// <summary>The share of its roots' hold that is gone; how far it leans for that (radians, towards <see cref="Fell"/>).</summary>
+        public float RootsHurt, Tilt;
+        /// <summary>Its fire: between what heights (metres over its foot) it has burnt, how long it will burn in all. Where the next one takes hold of it.</summary>
+        public float FireLow, FireHigh, Burns, FireFrom, FireWide;
+        /// <summary>The leaves it had when it caught fire: outside of what has burnt they are there still.</summary>
+        public float Before;
+        /// <summary>How high its crown begins.</summary>
+        public float CrownBase;
         public int Day;
     }
 
@@ -60,6 +81,15 @@ namespace GuWorld.Core.Living
         public bool Lights;
         /// <summary>The strength left after the stem: a blade goes on to the next one.</summary>
         public float Left;
+        /// <summary>From this number on in its wounds' list, the limbs that came off now; how fast they fly.</summary>
+        public int First;
+        public float Thrown;
+        /// <summary>How far down from the top it is split.</summary>
+        public float Split;
+        /// <summary>It leans now, so many radians.</summary>
+        public float Tilts;
+        /// <summary>Where the trunk was struck or gave, and how thick it is there.</summary>
+        public float Height, Thick;
     }
 
     /// <summary>
@@ -67,7 +97,7 @@ namespace GuWorld.Core.Living
     /// tree goes and how it falls. A trunk is judged by its section where it was hit, so a sapling goes at a
     /// swing and a giant takes a master.
     /// </summary>
-    public static class Timber
+    public static partial class Timber
     {
         /// <summary>What is left of a section when the tree can no longer stand on it.</summary>
         public const float Holds = 0.26f;
@@ -133,7 +163,9 @@ namespace GuWorld.Core.Living
                     tree.Leaves *= 1 - 0.3f * tree.State.Frozen;
                     break;
                 case ImpactKind.Wind:
-                    tree.Leaves = Math.Max(tree.Wood == Matter.Pine || tree.Wood == Matter.Bamboo ? 0.8f : 0, tree.Leaves - force.Power * 0.02f);
+                    // Each gust takes its share of what is left: the last leaves hold on the longest. Needles and bamboo hardly let go.
+                    var hold = tree.Wood == Matter.Pine || tree.Wood == Matter.Bamboo ? 0.8f : 0.04f;
+                    tree.Leaves = Math.Min(tree.Leaves, Math.Max(hold, tree.Leaves * (1 - Math.Min(0.6f, force.Power * 0.0185f))));
                     answer.Shaken = Math.Min(1, answer.Shaken * 2.5f);
                     break;
             }
@@ -161,6 +193,7 @@ namespace GuWorld.Core.Living
             var before = notch.Share;
             notch.Share = Math.Min(1, before + works / whole);
             notch.Dir = force.Dir;
+            notch.Torn = force.Kind != ImpactKind.Cut;
             answer.Notched = notch.Share;
 
             if (notch.Share < 0.02f)
@@ -213,14 +246,17 @@ namespace GuWorld.Core.Living
         /// A step of a tree's own fire: the leaves go first, the bark chars, a thin or dead stem burns through and
         /// comes down, a thick one goes out black and stands. True when it comes down in this step.
         /// </summary>
-        public static bool Burn(TreeWounds tree, float dt, float rain, float height)
+        public static bool Burn(TreeWounds tree, float dt, float rain, float height, float wind = 0)
         {
-            var pass = Matters.Of(tree.Wood);
+            Climb(tree, dt, rain, wind);
             tree.Alight -= dt * (1 + rain * 6);
-            tree.State.Burnt = Math.Min(1, tree.State.Burnt + dt / pass.BurnsFor * (1 - 0.7f * rain));
-            tree.State.Wet = 0;
-            tree.State.Frozen = 0;
-            tree.Leaves = Math.Max(0, tree.Leaves - dt / (pass.BurnsFor * 0.35f));
+            tree.State.Burnt = Math.Min(1, tree.State.Burnt + dt / Math.Max(10, tree.Burns) * (1 - 0.7f * rain));
+            tree.State.Wet = Math.Max(0, tree.State.Wet - dt * 0.1f);
+            tree.State.Frozen = Math.Max(0, tree.State.Frozen - dt * 0.1f);
+            // Its leaves go as the fire comes to them: the crown flares and is bare in some seconds.
+            var crown = Math.Max(0.5f, height - tree.CrownBase);
+            var reached = Math.Max(0, Math.Min(1, (tree.FireHigh - Math.Max(tree.CrownBase, tree.FireLow)) / crown));
+            tree.Leaves = Math.Min(tree.Leaves, Math.Max(1 - reached, tree.Leaves - dt / HabitOf(tree.Kind).Crown));
 
             if (tree.Alight > 0)
             {
@@ -269,12 +305,13 @@ namespace GuWorld.Core.Living
         public float Seconds { get; private set; }
         int bounces;
 
-        public TreeFall(float length, float crown, float rest, float push = 0.12f)
+        /// <param name="from">The angle it starts from: some leaned already.</param>
+        public TreeFall(float length, float crown, float rest, float push = 0.12f, float from = 0)
         {
             this.length = Math.Max(0.5f, length);
             drag = 0.05f + 0.022f * crown;
             Rest = Math.Max(0.15f, rest);
-            Angle = 0.02f;
+            Angle = Math.Max(0.02f, Math.Min(Rest * 0.9f, from));
             Speed = push / (float)Math.Sqrt(this.length);
         }
 

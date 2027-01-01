@@ -12,7 +12,8 @@ namespace GuWorld.World
     /// holes) and a fine one is laid in its place — 32 × 32 cells of 24 cm, the same height at the edges, the same
     /// layers and light (Shaders/Soil), its own solid to walk on. Squares line up with the terrain's cells at every
     /// quality (7.8125 m: eight, four or two of them). Only squares near the hero are kept; when the soil has
-    /// healed the terrain is closed again.
+    /// healed the terrain is closed again. Where a piece was broken out of bare rock the square's own triangles are cut
+    /// along the flat faces of the break (<see cref="FaceCut"/>), so its edges are sharp however coarse the net is.
     /// </summary>
     public sealed class SoilPatches
     {
@@ -33,6 +34,9 @@ namespace GuWorld.World
             public float[] Land;
             /// <summary>How the land itself lies at each node (its slope along x and z), as the terrain lights it.</summary>
             public Vector2[] Lie;
+            /// <summary>The square's two beds (most of it is of the first), how much of the second each node is, how much deeper the layers lie there.</summary>
+            public int One, Two;
+            public float[] Second, Swell;
         }
 
         readonly LivingField field;
@@ -48,8 +52,9 @@ namespace GuWorld.World
         readonly Vector3[] vertices = new Vector3[Count];
         readonly Vector3[] normals = new Vector3[Count];
         readonly List<Vector4> states = new List<Vector4>();
-        /// <summary>Trodden, how steep the opened ground is, one of the patch's edge (the shader lifts that a hair above the land's own, so that no light comes through the seam).</summary>
-        readonly List<Vector3> more = new List<Vector3>();
+        /// <summary>Trodden, how far opened, one of the patch's edge (the shader lifts that a hair above the land's own, so that no light comes through the seam), how cracked.</summary>
+        readonly List<Vector4> more = new List<Vector4>();
+        readonly List<Vector3> beds = new List<Vector3>();
         readonly float[] heights = new float[(Side + 2) * (Side + 2)];
         static int[] face, folded;
 
@@ -110,6 +115,7 @@ namespace GuWorld.World
             look = 0.5f;
             soil.Changed.Clear();
             order.Clear();
+            Slits(hero);
 
             foreach (var pair in soil.Squares)
             {
@@ -158,6 +164,51 @@ namespace GuWorld.World
             }
         }
 
+        /// <summary>As many blades' cuts in rock are drawn at once (GU_SLITS in the shader).</summary>
+        const int MostSlits = 16;
+        static readonly int SlitsId = Shader.PropertyToID("_GuSlits"), SlitAtId = Shader.PropertyToID("_GuSlitAt"), SlitAlongId = Shader.PropertyToID("_GuSlitAlong"), SlitOutId = Shader.PropertyToID("_GuSlitOut");
+        readonly Vector4[] slitAt = new Vector4[MostSlits], slitAlong = new Vector4[MostSlits], slitOut = new Vector4[MostSlits];
+        readonly List<Chip> slits = new List<Chip>();
+
+        /// <summary>Tells the shader the cuts nearest to the hero: where each runs, how long and how wide it is.</summary>
+        void Slits(Vector3 hero)
+        {
+            slits.Clear();
+            var eye = new V3(hero.x, hero.y, hero.z);
+
+            foreach (var chip in field.Rules.Rocks.All)
+            {
+                if (chip.Slit && (chip.At - eye).Length < 90)
+                {
+                    slits.Add(chip);
+                }
+            }
+
+            if (slits.Count > MostSlits)
+            {
+                slits.Sort((a, b) => (a.At - eye).Length.CompareTo((b.At - eye).Length));
+            }
+
+            var many = Mathf.Min(slits.Count, MostSlits);
+
+            for (var i = 0; i < many; i++)
+            {
+                var c = slits[i];
+                slitAt[i] = new Vector4(c.At.X, c.At.Y, c.At.Z, Mathf.Clamp(c.Depth * 0.11f, 0.006f, 0.018f));
+                slitAlong[i] = new Vector4(c.Along.X, c.Along.Y, c.Along.Z, 1 / c.Long);
+                slitOut[i] = new Vector4(c.Out.X, c.Out.Y, c.Out.Z, Mathf.Clamp(c.Depth * 11, 0.6f, 1.3f));
+            }
+
+            Shader.SetGlobalFloat(SlitsId, many);
+
+            if (many > 0)
+            {
+                Shader.SetGlobalVectorArray(SlitAtId, slitAt);
+                Shader.SetGlobalVectorArray(SlitAlongId, slitAlong);
+                Shader.SetGlobalVectorArray(SlitOutId, slitOut);
+            }
+        }
+
         Vector2 Middle(int x, int z) => new Vector2(field.Rules.Soil.CornerOf(x) + Soil.Side * 0.5f, field.Rules.Soil.CornerOf(z) + Soil.Side * 0.5f);
 
         float Far(long key, Vector3 hero) => (Middle((int)(key >> 32), (int)(uint)key) - new Vector2(hero.x, hero.z)).sqrMagnitude;
@@ -178,6 +229,7 @@ namespace GuWorld.World
 
             patch.Object.SetActive(false);
             patch.Land = null;
+            patch.Second = null;
             spare.Push(patch);
         }
 
@@ -226,6 +278,7 @@ namespace GuWorld.World
                 patch.Z = square.Z;
                 patch.On = terrain;
                 patch.Land = null;
+                patch.Second = null;
                 patches[key] = patch;
                 patch.Object.name = $"Opened ground {square.X},{square.Z}";
                 patch.Object.transform.position = new Vector3(field.Rules.Soil.CornerOf(square.X), 0, field.Rules.Soil.CornerOf(square.Z));
@@ -298,13 +351,8 @@ namespace GuWorld.World
 
             if (Massif.On)
             {
-                // Two pictures of weights, as the bare mountain's shader takes them; under the turf its own soil, dirt and rock.
+                // Two pictures of weights, as the bare mountain's shader takes them.
                 material.EnableKeyword("GU_MOUNTAIN");
-                material.SetTexture("_Splat4", Resources.Load<Texture2D>("Mountain/ground_rock"));
-                material.SetTexture("_Splat7", Resources.Load<Texture2D>("Mountain/ground_soil"));
-                material.SetTexture("_Splat9", Resources.Load<Texture2D>("Mountain/ground_soil"));
-                material.SetVector("_Sizes1", new Vector4(6, 5, 5, 4.7f));
-                material.SetVector("_Sizes2", new Vector4(5, 5.3f, 5, 5));
             }
 
             material.SetVector("_Tile", new Vector4(terrain.transform.position.x, terrain.transform.position.z, data.size.x, 0));
@@ -355,8 +403,15 @@ namespace GuWorld.World
                 }
             }
 
+            if (patch.Second == null)
+            {
+                Bedding(patch, soil, x0, z0);
+            }
+
+            var chips = field.Rules.Rocks.Over(x0, z0, Soil.Side);
             states.Clear();
             more.Clear();
+            beds.Clear();
 
             for (var j = 0; j < Side; j++)
             {
@@ -366,12 +421,20 @@ namespace GuWorld.World
                     var dug = heights[at];
                     var v = j * Side + i;
                     vertices[v] = new Vector3(i * Soil.Step, patch.Land[at] + dug, j * Soil.Step);
-                    var ox = (heights[at + 1] - heights[at - 1]) / (2 * Soil.Step);
-                    var oz = (heights[at + wide] - heights[at - wide]) / (2 * Soil.Step);
+                    float left = heights[at - 1], right = heights[at + 1], near = heights[at - wide], far = heights[at + wide];
+                    var ox = (right - left) / (2 * Soil.Step);
+                    var oz = (far - near) / (2 * Soil.Step);
                     normals[v] = new Vector3(-patch.Lie[v].x - ox, 1, -patch.Lie[v].y - oz).normalized;
                     var state = soil.StateAt(x0 + i * Soil.Step, z0 + j * Soil.Step, out var trodden);
-                    states.Add(new Vector4(-dug, state.Burnt, state.Wet, state.Frozen));
-                    more.Add(new Vector3(trodden, Mathf.Sqrt(ox * ox + oz * oz), i == 0 || j == 0 || i == Side - 1 || j == Side - 1 ? 1 : 0));
+                    // A heap is of what lay under the turf, to its very edge; a pit begins with the turf's own cut.
+                    var heap = Mathf.Max(dug, Mathf.Max(Mathf.Max(left, right), Mathf.Max(near, far)) * 0.6f);
+                    var down = dug < -0.015f ? -dug : heap > 0.015f ? Soil.Heaped(heap) : 0;
+                    var most = Mathf.Max(Mathf.Abs(dug), Mathf.Max(Mathf.Max(Mathf.Abs(left), Mathf.Abs(right)), Mathf.Max(Mathf.Abs(near), Mathf.Abs(far))));
+                    states.Add(new Vector4(down / patch.Swell[v], state.Burnt, state.Wet, state.Frozen));
+                    // A pit is opened to its edge; what was thrown out thins away over the grass.
+                    var open = dug < -0.015f || heap <= 0.015f ? (most - 0.015f) / 0.05f : (heap - 0.008f) / 0.10f;
+                    more.Add(new Vector4(trodden, Mathf.Clamp01(open), i == 0 || j == 0 || i == Side - 1 || j == Side - 1 ? 1 : 0, Crack(chips, x0, z0, vertices[v])));
+                    beds.Add(new Vector3(patch.One, patch.Two, patch.Second[v]));
                 }
             }
 
@@ -402,9 +465,11 @@ namespace GuWorld.World
                 {
                     for (var k = 0; k < Side; k++)
                     {
-                        states.Add(states[Edge(e, k)]);
-                        var m = more[Edge(e, k)];
-                        more.Add(new Vector3(m.x, m.y, 0));
+                        var from = Edge(e, k);
+                        states.Add(states[from]);
+                        var m = more[from];
+                        more.Add(new Vector4(m.x, m.y, 0, m.w));
+                        beds.Add(beds[from]);
                     }
                 }
             }
@@ -415,20 +480,245 @@ namespace GuWorld.World
             }
 
             var mesh = patch.Mesh;
-            mesh.Clear(false);
-            mesh.vertices = vertices;
-            mesh.normals = normals;
-            mesh.SetUVs(1, states);
-            mesh.SetUVs(2, more);
-            mesh.triangles = folded;
-            mesh.RecalculateBounds();
-
             var solid = patch.Solid;
+            mesh.Clear(false);
             solid.Clear(false);
-            solid.SetVertices(vertices, 0, Side * Side);
-            solid.triangles = face;
+
+            if (!Broken(chips, x0, z0))
+            {
+                mesh.vertices = vertices;
+                mesh.normals = normals;
+                mesh.SetUVs(1, states);
+                mesh.SetUVs(2, more);
+                mesh.SetUVs(3, beds);
+                mesh.triangles = folded;
+                solid.SetVertices(vertices, 0, Side * Side);
+                solid.triangles = face;
+            }
+            else
+            {
+                mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+                mesh.SetVertices(places);
+                mesh.SetNormals(ways);
+                mesh.SetUVs(1, states);
+                mesh.SetUVs(2, more);
+                mesh.SetUVs(3, beds);
+                mesh.SetTriangles(shown, 0);
+                solid.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+                solid.SetVertices(places);
+                solid.SetTriangles(firm, 0);
+            }
+
+            mesh.RecalculateBounds();
             patch.Collider.sharedMesh = null;
             patch.Collider.sharedMesh = solid;
+        }
+
+        /// <summary>What lies under the square's nodes: most of it is of one bed, and where another comes in the edge between them wanders (the shader draws it).</summary>
+        static void Bedding(Patch patch, Soil soil, float x0, float z0)
+        {
+            patch.Second = new float[Side * Side];
+            patch.Swell = new float[Side * Side];
+            var numbers = new int[Side * Side];
+            var counts = new int[Beds.All.Length];
+
+            for (var v = 0; v < numbers.Length; v++)
+            {
+                float x = x0 + v % Side * Soil.Step, z = z0 + v / Side * Soil.Step;
+                numbers[v] = soil.BedAt(x, z);
+                counts[numbers[v]]++;
+                patch.Swell[v] = Beds.Swell(x, z);
+            }
+
+            patch.One = patch.Two = 0;
+
+            for (var i = 0; i < counts.Length; i++)
+            {
+                patch.One = counts[i] > counts[patch.One] ? i : patch.One;
+            }
+
+            patch.Two = patch.One;
+
+            for (var i = 0; i < counts.Length; i++)
+            {
+                if (i != patch.One && counts[i] > (patch.Two == patch.One ? 0 : counts[patch.Two]))
+                {
+                    patch.Two = i;
+                }
+            }
+
+            for (var v = 0; v < numbers.Length; v++)
+            {
+                patch.Second[v] = numbers[v] == patch.One ? 0 : 1;
+            }
+        }
+
+        // ------------------------------------------------------------------ Breaks in rock
+
+        readonly List<Vector3> places = new List<Vector3>(), ways = new List<Vector3>();
+        readonly List<int> shown = new List<int>(), firm = new List<int>();
+        readonly bool[] cut = new bool[(Side - 1) * (Side - 1)];
+
+        static float Crack(List<Chip> chips, float x0, float z0, Vector3 at)
+        {
+            var crack = 0f;
+
+            for (var i = 0; i < chips.Count; i++)
+            {
+                crack = Mathf.Max(crack, chips[i].Crack(new V3(x0 + at.x, at.y, z0 + at.z)));
+            }
+
+            return crack;
+        }
+
+        /// <summary>The square with pieces broken out of it: the cells a break comes near to are cut along its faces, the others stay as they are. False: no break here.</summary>
+        bool Broken(List<Chip> chips, float x0, float z0)
+        {
+            const int cells = Side - 1;
+            var any = false;
+            var origin = new V3(x0, 0, z0);
+            System.Array.Clear(cut, 0, cut.Length);
+            V3 Node(int v) => new V3(vertices[v].x, vertices[v].y, vertices[v].z);
+
+            foreach (var chip in chips)
+            {
+                if (!chip.Broken)
+                {
+                    continue;
+                }
+
+                var reach = chip.Reach;
+                int i0 = Mathf.Max(0, Mathf.FloorToInt((chip.At.X - reach - x0) / Soil.Step)), i1 = Mathf.Min(cells - 1, Mathf.FloorToInt((chip.At.X + reach - x0) / Soil.Step));
+                int j0 = Mathf.Max(0, Mathf.FloorToInt((chip.At.Z - reach - z0) / Soil.Step)), j1 = Mathf.Min(cells - 1, Mathf.FloorToInt((chip.At.Z + reach - z0) / Soil.Step));
+
+                for (var j = j0; j <= j1; j++)
+                {
+                    for (var i = i0; i <= i1; i++)
+                    {
+                        var v = j * Side + i;
+
+                        if (!cut[j * cells + i] && chip.Touches(origin, Node(v), Node(v + 1), Node(v + Side), Node(v + Side + 1)))
+                        {
+                            cut[j * cells + i] = any = true;
+                        }
+                    }
+                }
+            }
+
+            if (!any)
+            {
+                return false;
+            }
+
+            FaceCorner Corner(int v) => new FaceCorner
+            {
+                At = new V3(vertices[v].x, vertices[v].y, vertices[v].z), Lies = new V3(normals[v].x, normals[v].y, normals[v].z), Deep = states[v].x, Burnt = states[v].y, Wet = states[v].z, Frozen = states[v].w,
+                Trodden = more[v].x, Crack = more[v].w, Open = more[v].y, Second = beds[v].z,
+            };
+            var pieces = new List<FacePiece>();
+            shown.Clear();
+            firm.Clear();
+
+            for (var t = 0; t < face.Length; t += 3)
+            {
+                var c = t / 6;
+
+                if (cut[c])
+                {
+                    pieces.Add(new FacePiece { Ring = new List<FaceCorner> { Corner(face[t]), Corner(face[t + 1]), Corner(face[t + 2]) } });
+                }
+                else
+                {
+                    for (var k = 0; k < 3; k++)
+                    {
+                        shown.Add(face[t + k]);
+                        firm.Add(face[t + k]);
+                    }
+                }
+            }
+
+            // The edge's curtains, but where a break runs over the edge: there they would stand in the hollow.
+            for (var t = face.Length; t < folded.Length; t += 3)
+            {
+                var strip = (t - face.Length) / 24;
+                int e = strip / (Side - 1), k = strip % (Side - 1);
+                var c = e == 0 ? k : e == 1 ? (cells - 1) * cells + k : e == 2 ? k * cells : k * cells + cells - 1;
+
+                if (!cut[c])
+                {
+                    shown.Add(folded[t]);
+                    shown.Add(folded[t + 1]);
+                    shown.Add(folded[t + 2]);
+                }
+            }
+
+            foreach (var chip in chips)
+            {
+                if (chip.Broken)
+                {
+                    FaceCut.Break(pieces, chip, origin);
+                }
+            }
+
+            FaceCut.Mend(pieces);
+            places.Clear();
+            ways.Clear();
+            places.AddRange(vertices);
+            ways.AddRange(normals);
+
+            foreach (var piece in pieces)
+            {
+                var ring = piece.Ring;
+                var first = places.Count;
+                var rock = piece.Of == Matter.RockLight ? Beds.RockLight : Beds.RockDark;
+
+                void Put(in FaceCorner c)
+                {
+                    places.Add(new Vector3(c.At.X, c.At.Y, c.At.Z));
+                    ways.Add(new Vector3(c.Lies.X, c.Lies.Y, c.Lies.Z));
+                    states.Add(new Vector4(c.Deep, c.Burnt, c.Wet, c.Frozen));
+                    more.Add(piece.Fresh ? new Vector4(0, 1, 0, c.Crack * 0.45f) : new Vector4(c.Trodden, c.Open, 0, c.Crack));
+                    beds.Add(piece.Fresh ? new Vector3(rock, rock, 0) : new Vector3(beds[0].x, beds[0].y, c.Second));
+                }
+
+                void Side_(int a, int b, int c)
+                {
+                    shown.Add(a);
+                    shown.Add(b);
+                    shown.Add(c);
+                    firm.Add(a);
+                    firm.Add(b);
+                    firm.Add(c);
+                }
+
+                foreach (var corner in ring)
+                {
+                    Put(corner);
+                }
+
+                if (ring.Count == 3)
+                {
+                    Side_(first, first + 1, first + 2);
+                    continue;
+                }
+
+                // A fan from the middle: then every side, with the corners set into it, belongs to a triangle of its own.
+                var middle = ring[0];
+
+                for (var k = 1; k < ring.Count; k++)
+                {
+                    middle = FaceCorner.Between(middle, ring[k], 1f / (k + 1));
+                }
+
+                Put(middle);
+
+                for (var k = 0; k < ring.Count; k++)
+                {
+                    Side_(first + ring.Count, first + k, first + (k + 1) % ring.Count);
+                }
+            }
+
+            return true;
         }
 
         static int Edge(int e, int k) => e == 0 ? k : e == 1 ? (Side - 1) * Side + k : e == 2 ? k * Side : k * Side + Side - 1;

@@ -70,23 +70,6 @@ Shader "GuWorld/Grass"
             float4 _GuGrassEnd;
             // The wind now, metres a second (x, z), and how far it has blown so far (x, z): the gusts go with it.
             float4 _GuWind;
-            // What has become of the ground: burnt, wet, frozen, trodden; the picture's corner (x, z), its size, 1 if there is one.
-            TEXTURE2D(_GuGround);
-            SAMPLER(sampler_GuGround);
-            float4 _GuGroundAt;
-
-            half4 GroundAt(float3 foot)
-            {
-                float2 uv = (foot.xz - _GuGroundAt.xy) / max(1, _GuGroundAt.z);
-
-                if (_GuGroundAt.w < 0.5 || any(abs(uv - 0.5) > 0.49))
-                {
-                    return 0;
-                }
-
-                return SAMPLE_TEXTURE2D_LOD(_GuGround, sampler_GuGround, uv, 0);
-            }
-
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -105,8 +88,22 @@ Shader "GuWorld/Grass"
                 // The sky's light; the sun that comes past the clouds and the mountain.
                 half4 ambient : TEXCOORD3;
                 half3 colour : COLOR;
+                #if defined(_ALPHATEST_ON)
+                // What lies over the leaves of a sheet: soot, rime, snow (its colour by its share; its share). The sheet's own green would eat it.
+                half4 over : TEXCOORD4;
+                #endif
                 UNITY_VERTEX_OUTPUT_STEREO
             };
+
+            // One more layer over the plant: black, white, whatever grows under it.
+            void Lay(inout half3 colour, inout half4 over, half3 with, half much)
+            {
+                #if defined(_ALPHATEST_ON)
+                over = half4(lerp(over.rgb, with, much), over.a + (1 - over.a) * much);
+                #else
+                colour = lerp(colour, with, much);
+                #endif
+            }
 
             // Where a point of the tuft is now: `foot` is its root, `free` how far the wind takes it.
             float3 Bowed(float3 at, float3 foot, half free, half trodden)
@@ -150,8 +147,11 @@ Shader "GuWorld/Grass"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
                 float3 foot = TransformObjectToWorld(float3(0, 0, 0));
-                half4 ground = GroundAt(foot);
-                output.positionWS = Bowed(TransformObjectToWorld(input.positionOS.xyz), foot, input.colour.a * (1 - 0.8 * ground.b), ground.a);
+                half4 ground = GuGroundAt(foot.xz);
+                float3 stands = TransformObjectToWorld(input.positionOS.xyz);
+                // The nearer the fire came, the less of a stem is left.
+                stands.y = foot.y + (stands.y - foot.y) * lerp(1, 0.38, smoothstep(0.35, 0.75, ground.r));
+                output.positionWS = Bowed(stands, foot, input.colour.a * (1 - 0.8 * ground.b), ground.a);
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 half3 normal = normalize(TransformObjectToWorldDir(input.normalOS) * (1 - _Upward) + half3(0, _Upward, 0));
                 output.normalWS = half4(normal, GuFar(foot, output.positionCS.z));
@@ -171,13 +171,19 @@ Shader "GuWorld/Grass"
                     colour = lerp(colour, land * (dot(colour, half3(0.3, 0.59, 0.11)) / max(0.01, dot(land, half3(0.3, 0.59, 0.11)))), (0.45 + 0.30 * rich) * green);
                 }
 
-                // Singed, soaked, white with rime from the tips down.
-                colour = lerp(colour, half3(0.030, 0.024, 0.018), saturate(ground.r * 3));
+                // Singed to rust, black from the tips down; soaked, white with rime.
+                half4 over = 0;
+                colour = lerp(colour, half3(0.200, 0.130, 0.055) * (0.5 + 2.2 * dot(colour, half3(0.3, 0.59, 0.11))), saturate(ground.r * 4));
+                Lay(colour, over, half3(0.0130, 0.0108, 0.0092), saturate(ground.r * 2.4 - 0.75 + 0.5 * input.colour.a));
                 colour *= 1 - 0.25 * ground.g;
-                colour = lerp(colour, half3(0.60, 0.69, 0.78), saturate(ground.b * 1.3) * (0.3 + 0.55 * input.colour.a));
+                Lay(colour, over, half3(0.56, 0.64, 0.73), saturate(ground.b * 1.3) * (0.3 + 0.55 * input.colour.a));
                 colour *= 1 - 0.22 * _GuCover.z;
                 half buried;
-                output.colour = lerp(colour, half3(0.74, 0.79, 0.86), GuSnowLand(foot, 1, buried) * (0.35 + 0.6 * input.colour.a));
+                Lay(colour, over, half3(0.74, 0.79, 0.86), GuSnowLand(foot, 1, buried) * (0.35 + 0.6 * input.colour.a));
+                output.colour = colour;
+                #if defined(_ALPHATEST_ON)
+                output.over = over;
+                #endif
 
                 return output;
             }
@@ -193,6 +199,8 @@ Shader "GuWorld/Grass"
                 albedo *= texel.rgb;
                 // The mountain's ferns and fallen leaves are duller than their sheets.
                 albedo = _GuCover.x == 0 ? albedo : lerp(dot(albedo, half3(0.3, 0.59, 0.11)), albedo, 0.62) * half3(1.03, 0.90, 0.72);
+                // The veins of the leaves still show in it.
+                albedo = albedo * (1 - input.over.a) + input.over.rgb * (0.72 + 1.6 * dot(texel.rgb, half3(0.3, 0.59, 0.11)));
                 #endif
 
                 half3 normal = normalize(input.normalWS.xyz);

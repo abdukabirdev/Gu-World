@@ -16,6 +16,49 @@ namespace GuWorld.Core.Living
         public bool Dead;
         /// <summary>Which way it leans.</summary>
         public V3 Lean;
+        /// <summary>Its trunk and limbs in its own space (null: a plain pole), and how that space lies in the world: its axes, how big a metre of it is.</summary>
+        public TreeShape Shape;
+        public V3 East, Up, North;
+        public float Scale;
+
+        public float Size => Scale > 0 ? Scale : 1;
+
+        /// <summary>A direction of its own space in the world, and back.</summary>
+        public V3 Turned(V3 own) => Scale > 0 ? East * own.X + Up * own.Y + North * own.Z : own;
+        public V3 Back(V3 way) => Scale > 0 ? new V3(V3.Dot(way, East), V3.Dot(way, Up), V3.Dot(way, North)) : way;
+        public V3 World(V3 own) => Foot + Turned(own) * Size;
+        public V3 Own(V3 at) => Back(at - Foot) * (1 / Size);
+
+        public float ThickAt(float height) => Radius * Math.Max(0.12f, 1 - 0.85f * height / Math.Max(1, Height));
+
+        /// <summary>How far a point is from its bark; at what height that is and how thick the trunk is there.</summary>
+        public float Gap(V3 at, out float height, out float thick)
+        {
+            if (Shape == null)
+            {
+                var flat = new V3(at.X - Foot.X, 0, at.Z - Foot.Z).Length;
+                height = Math.Max(0.12f, Math.Min(Height * 0.9f, at.Y - Foot.Y));
+                thick = ThickAt(height);
+
+                return Math.Max(0, new V3(flat - Radius, Math.Max(0, at.Y - Foot.Y - Height), 0).Length * (flat > Radius || at.Y - Foot.Y > Height ? 1 : 0));
+            }
+
+            var gap = Shape.Trunk.Gap(Own(at), out var share) * Size;
+            height = Math.Max(0.12f, Math.Min(Height * 0.95f, Shape.Trunk.At(share, out _, out _).Y * Size));
+            thick = ThickAt(height);
+
+            return Math.Max(0, gap - Math.Max(thick, height < 1 ? Radius * 1.3f : 0));
+        }
+
+        /// <summary>How far a point is from the bark of a limb, and where along it.</summary>
+        public float LimbGap(int limb, V3 at, out float share)
+        {
+            var own = Shape.Limbs[limb];
+            var gap = own.Gap(Own(at), out share);
+            own.At(share, out var thick, out _);
+
+            return Math.Max(0, gap - thick) * Size;
+        }
     }
 
     /// <summary>A stone near a force.</summary>
@@ -33,16 +76,24 @@ namespace GuWorld.Core.Living
         float Land(float x, float z);
         void TreesNear(V3 at, float radius, List<TreeNear> into);
         void StonesNear(V3 at, float radius, List<StoneNear> into);
+        /// <summary>The bushes whose dome comes within reach of a point.</summary>
+        void BushesNear(V3 at, float radius, List<BushNear> into);
         /// <summary>What grows on a metre of ground: grass, flowers, a bush.</summary>
         Fuel Growth(float x, float z);
         /// <summary>The height of a stream's water within reach of a point, or null.</summary>
         float? Stream(float x, float z, float reach);
+        /// <summary>The number of the bed under a place: what lies there, from the top down (<see cref="Beds.All"/>).</summary>
+        int Bed(float x, float z);
     }
 
     /// <summary>Something that happened, for the engine to show: it draws, throws and sounds what the rules decided.</summary>
     public struct Happening
     {
-        public enum What { Dug, Cut, TreeShook, TreeNotched, TreeFell, TreeLit, StoneMoved, StoneCracked, StoneSplit, GrassGone, Splash, Steam, PuddleFroze, Quenched, StreamFroze }
+        public enum What { Dug, Cut, TreeShook, TreeNotched, TreeFell, TreeLit, StoneMoved, StoneCracked, StoneSplit, GrassGone, Splash, Steam, PuddleFroze, Quenched, StreamFroze, RockBroke, RockCracked,
+            /// <summary>A bush: struck (what came of it is in <see cref="Bush"/>), caught fire, burnt out, the ground gone from under it.</summary>
+            BushStruck, BushLit, BushBurnt, BushSlid,
+            /// <summary>Of a tree: limbs came off (from number <see cref="Count"/> on in its wounds' list, flying at <see cref="Amount"/>); its top was split, and it stands; it settled and leans.</summary>
+            TreeLimbs, TreeSplit, TreeLeans }
 
         public What Kind;
         public V3 At, Dir;
@@ -50,6 +101,10 @@ namespace GuWorld.Core.Living
         public long Key;
         public int Count;
         public Impact By;
+        /// <summary>What it is of: the earth that lay on top, the rock.</summary>
+        public Matter Of;
+        /// <summary>What came of a bush that was struck.</summary>
+        public BushAnswer Bush;
     }
 
     /// <summary>
@@ -61,13 +116,17 @@ namespace GuWorld.Core.Living
     public sealed class LivingWorld
     {
         public readonly Soil Soil;
+        public readonly Rocks Rocks = new Rocks();
         public readonly Ice Ice;
         public readonly Fire Fire;
         public readonly Dictionary<long, TreeWounds> Trees = new Dictionary<long, TreeWounds>();
         public readonly Dictionary<long, StoneWounds> Stones = new Dictionary<long, StoneWounds>();
+        public readonly Dictionary<long, BushWounds> Bushes = new Dictionary<long, BushWounds>();
         public readonly List<Puddle> Puddles = new List<Puddle>();
         /// <summary>The trees that burn now.</summary>
         public readonly List<long> Alight = new List<long>();
+        /// <summary>The bushes that burn now.</summary>
+        public readonly List<long> BushesAlight = new List<long>();
         /// <summary>Metres of ground where the growth is gone: the key of the metre and the day it is back.</summary>
         public readonly Dictionary<long, int> Bare = new Dictionary<long, int>();
         /// <summary>What happened since the engine last took it.</summary>
@@ -75,6 +134,7 @@ namespace GuWorld.Core.Living
         readonly ILivingPlace place;
         readonly List<TreeNear> trees = new List<TreeNear>();
         readonly List<StoneNear> stones = new List<StoneNear>();
+        readonly List<BushNear> bushes = new List<BushNear>();
         /// <summary>A chain of causes goes no deeper than this.</summary>
         const int DeepestChain = 4;
         /// <summary>The most trees, stones and metres of grass the save remembers.</summary>
@@ -85,17 +145,35 @@ namespace GuWorld.Core.Living
         public LivingWorld(ILivingPlace place, float landHalf)
         {
             this.place = place;
-            Soil = new Soil(-landHalf);
+            Soil = new Soil(-landHalf, place.Bed) { Broken = (x, z) => Rocks.Over(x, z, Soil.Side).Count > 0 };
             Ice = new Ice(-landHalf);
             Fire = new Fire(Growth);
             Fire.BurntOut += cell =>
             {
                 var at = new V3(cell.X + 0.5f, cell.Y, cell.Z + 0.5f);
-                Soil.Strike(new Impact(ImpactKind.Fire, 4, at, new V3(0, -1, 0), 0.85f));
+                Soil.Scorch(at, 1.45f, 1);
                 Mow(cell.X + 0.5f, cell.Z + 0.5f, Matters.Of(Matter.Ash).Regrows);
+
+                if (Smoulders.Count < MostSmoulders)
+                {
+                    Smoulders.Add(new Smoulder { At = at, Left = Smoulder.Long });
+                }
             };
             Fire.Caught += Under;
         }
+
+        /// <summary>A metre that has burnt out: coals glow in it for a while, and it smokes.</summary>
+        public sealed class Smoulder
+        {
+            public const float Long = 90;
+            public V3 At;
+            public float Left;
+            /// <summary>How its coals glow, 0–1: they are out in forty seconds.</summary>
+            public float Glow => Math.Max(0, Math.Min(1, (Left - Long + 40) / 25));
+        }
+
+        const int MostSmoulders = 700;
+        public readonly List<Smoulder> Smoulders = new List<Smoulder>();
 
         public int Day
         {
@@ -108,7 +186,15 @@ namespace GuWorld.Core.Living
         }
 
         /// <summary>The ground as it is now: the land and what was done to it.</summary>
-        public float Ground(float x, float z) => place.Land(x, z) + Soil.Height(x, z);
+        public float Ground(float x, float z)
+        {
+            var land = place.Land(x, z);
+
+            return land + Dug(x, z, land);
+        }
+
+        /// <summary>How much lower (or higher) the ground is than the land's own height.</summary>
+        public float Dug(float x, float z, float land) => Soil.Height(x, z) + Rocks.Drop(x, z, land);
 
         /// <summary>A tree's or a stone's name: where it stands, to ten centimetres (stems of bamboo stand closer than a metre).</summary>
         public static long KeyOf(float x, float z) => ((long)(int)Math.Round(x * 10) << 32) ^ (uint)(int)Math.Round(z * 10);
@@ -167,8 +253,8 @@ namespace GuWorld.Core.Living
             return tree;
         }
 
-        void Say(Happening.What what, V3 at, V3 dir, float radius, float amount, Impact by, long key = 0, int count = 0) =>
-            Happenings.Add(new Happening { Kind = what, At = at, Dir = dir, Radius = radius, Amount = amount, By = by, Key = key, Count = count });
+        void Say(Happening.What what, V3 at, V3 dir, float radius, float amount, Impact by, long key = 0, int count = 0, Matter of = Matter.Turf) =>
+            Happenings.Add(new Happening { Kind = what, At = at, Dir = dir, Radius = radius, Amount = amount, By = by, Key = key, Count = count, Of = of });
 
         // ------------------------------------------------------------------ A force
 
@@ -193,15 +279,26 @@ namespace GuWorld.Core.Living
                 var left = force;
                 Trees_(ref left);
                 Stones_(ref left);
+                Bushes_(ref left);
                 on = left.Power;
                 Growth_(force);
+                caught = 0;
+
+                if (force.Kind == ImpactKind.Fire)
+                {
+                    // The grass burns first and blackens the ground as it burns out.
+                    Fires_(force);
+                }
 
                 if (ground)
                 {
                     Ground_(left.Power > 0 ? left : force.With(force.Power * 0.2f));
                 }
 
-                Fires_(force);
+                if (force.Kind != ImpactKind.Fire)
+                {
+                    Fires_(force);
+                }
             }
             finally
             {
@@ -220,39 +317,137 @@ namespace GuWorld.Core.Living
                 return;
             }
 
-            tree.Alight = Matters.Of(tree.Wood).BurnsFor;
+            Timber.Kindle(tree);
             tree.Day = day;
             Trees[tree.Key] = tree;
             Alight.Add(tree.Key);
             Fire.Kindle(foot, 1.2f, 4);
         }
 
-        /// <summary>The ground has caught fire under a tree's foot: its trunk gathers the heat.</summary>
-        void Under(Fire.Cell cell) => Warm(new V3(cell.X + 0.5f, cell.Y, cell.Z + 0.5f), 1.1f, 0.8f + 1.6f * cell.Much * (cell.Matter == Matter.Bush ? 1.8f : 1));
+        /// <summary>The metres of ground that burn beside a trunk, and how close: as long as they burn they warm it.</summary>
+        readonly List<(Fire.Cell cell, TreeNear tree, float share)> beside = new List<(Fire.Cell, TreeNear, float)>();
+        readonly Dictionary<long, (float sum, float hot)> warmth = new Dictionary<long, (float, float)>();
+        readonly List<TreeNear> standing = new List<TreeNear>();
 
+        /// <summary>A metre of the ground has caught fire: the bushes over it take the heat at once, the trunks beside it little by little.</summary>
+        void Under(Fire.Cell cell)
+        {
+            var at = new V3(cell.X + 0.5f, cell.Y, cell.Z + 0.5f);
+            Twigs(at, 1.1f, 0.8f + 1.6f * cell.Much * (cell.Matter == Matter.Bush ? 1.8f : 1));
+            standing.Clear();
+            place.TreesNear(at, 2.6f, standing);
+
+            foreach (var near in standing)
+            {
+                var gap = new V3(at.X - near.Foot.X, 0, at.Z - near.Foot.Z).Length - near.Radius;
+
+                if (gap < 1.5f)
+                {
+                    beside.Add((cell, near, Math.Min(1, 1.5f - gap)));
+                }
+            }
+        }
+
+        /// <summary>A fire that burns at a tree's foot long enough lights it (<see cref="Timber.Habit.Takes"/>); one that only runs by blackens it.</summary>
+        void Beside(float dt)
+        {
+            if (beside.Count == 0)
+            {
+                return;
+            }
+
+            warmth.Clear();
+            standing.Clear();
+
+            for (var i = beside.Count - 1; i >= 0; i--)
+            {
+                var (cell, near, share) = beside[i];
+
+                if (!cell.Lit || cell.Left <= 0)
+                {
+                    beside[i] = beside[beside.Count - 1];
+                    beside.RemoveAt(beside.Count - 1);
+                    continue;
+                }
+
+                if (!warmth.TryGetValue(near.Key, out var sum))
+                {
+                    standing.Add(near);
+                }
+
+                // Low fire over fallen leaves warms half as much as tall grass aflame.
+                share *= Math.Min(1, cell.Flame / Math.Max(0.05f, cell.Much));
+                warmth[near.Key] = (sum.sum + share, sum.hot + share * (0.2f + 0.8f * cell.Much));
+            }
+
+            foreach (var near in standing.ToArray())
+            {
+                var tree = Tree(near);
+                var (sum, hot) = warmth[near.Key];
+
+                if (!tree.Down && tree.Alight <= 0)
+                {
+                    Heat(tree, near, dt * hot / Math.Max(1, sum) * Matters.Of(tree.Wood).Catches / Timber.Takes(near.Kind, tree.Wood, near.Radius), near.Foot, 1);
+                }
+            }
+        }
+
+        /// <summary>A trunk takes some heat; enough of it, and it burns. A stem no fire feeds cools again.</summary>
+        void Heat(TreeWounds tree, in TreeNear near, float heat, V3 from, float reach)
+        {
+            tree.Heat = Math.Max(0, tree.Heat - (float)(clock - tree.HeatAt) * 0.06f) + heat;
+            tree.HeatAt = clock;
+            Trees[near.Key] = tree;
+
+            if (Matters.Lights(tree.Wood, tree.Heat, tree.State))
+            {
+                Light(tree, near.Foot);
+                Say(Happening.What.TreeLit, near.Foot, new V3(0, 1, 0), near.Radius, near.Height, new Impact(ImpactKind.Fire, heat, from, new V3(0, 1, 0), reach), near.Key);
+            }
+        }
+
+        /// <summary>Heat comes to whatever stands about a place.</summary>
         void Warm(V3 at, float reach, float heat)
         {
             var found = new List<TreeNear>();
             place.TreesNear(at, reach, found);
+            Twigs(at, reach, heat);
 
             foreach (var near in found)
             {
                 var tree = Tree(near);
 
-                if (tree.Down || tree.Alight > 0)
+                if (!tree.Down && tree.Alight <= 0)
+                {
+                    // A thick trunk warms slowly, one full of resin sooner.
+                    Heat(tree, near, heat / (1 + (tree.Wood == Matter.Pine ? 3.5f : 8) * near.Radius), at, reach);
+                }
+            }
+        }
+
+        void Twigs(V3 at, float reach, float heat)
+        {
+            bushes.Clear();
+            place.BushesNear(at, reach, bushes);
+
+            foreach (var near in bushes.ToArray())
+            {
+                var bush = BushOf(near);
+
+                if (bush.Alight > 0 || !bush.Stands)
                 {
                     continue;
                 }
 
-                // A thick trunk warms slowly; a stem no fire feeds cools again.
-                tree.Heat = Math.Max(0, tree.Heat - (float)(clock - tree.HeatAt) * 0.06f) + heat / (1 + 8 * near.Radius);
-                tree.HeatAt = clock;
-                Trees[near.Key] = tree;
+                // Dry twigs close to the ground: they catch sooner than any trunk.
+                bush.Heat = Math.Max(0, bush.Heat - (float)(clock - bush.HeatAt) * 0.10f) + heat * Math.Min(1, 2 - 2 * Shrubs.Gap(near, at) / reach);
+                bush.HeatAt = clock;
+                Bushes[near.Key] = bush;
 
-                if (Matters.Lights(tree.Wood, tree.Heat, tree.State))
+                if (Matters.Lights(Matter.Bush, bush.Heat, bush.State))
                 {
-                    Light(tree, near.Foot);
-                    Say(Happening.What.TreeLit, near.Foot, new V3(0, 1, 0), near.Radius, near.Height, new Impact(ImpactKind.Fire, heat, at, new V3(0, 1, 0), reach), near.Key);
+                    Light(bush, near.Foot);
+                    Say(Happening.What.BushLit, near.Foot, new V3(0, 1, 0), near.Width, near.Height, new Impact(ImpactKind.Fire, heat, at, new V3(0, 1, 0), reach), near.Key);
                 }
             }
         }
@@ -262,7 +457,7 @@ namespace GuWorld.Core.Living
 
         void Burn(float dt, float windX, float windZ, float rain)
         {
-            if (Alight.Count == 0)
+            if (Alight.Count == 0 && BushesAlight.Count == 0)
             {
                 return;
             }
@@ -273,6 +468,33 @@ namespace GuWorld.Core.Living
             if (jump)
             {
                 sparks = 0;
+            }
+
+            for (var i = BushesAlight.Count - 1; i >= 0; i--)
+            {
+                if (!Bushes.TryGetValue(BushesAlight[i], out var bush) || bush.Alight <= 0)
+                {
+                    BushesAlight.RemoveAt(i);
+                    continue;
+                }
+
+                var (x, z) = bush.Form == BushForm.Uprooted ? (bush.Lies.X, bush.Lies.Z) : PlaceOf(bush.Key);
+                var foot = new V3(x, Ground(x, z), z);
+
+                if (Shrubs.Burn(bush, dt, rain))
+                {
+                    BushesAlight.RemoveAt(i);
+                    bush.Day = day;
+                    Mow(x, z, Matters.Of(Matter.Ash).Regrows);
+                    Soil.Strike(new Impact(ImpactKind.Fire, 4, foot, new V3(0, -1, 0), Math.Max(0.6f, bush.Width * 0.5f)));
+                    Say(Happening.What.BushBurnt, foot, new V3(0, 1, 0), bush.Width, bush.Height, new Impact(ImpactKind.Fire, 1, foot, new V3(0, 1, 0), 1), bush.Key);
+                }
+                else if (jump)
+                {
+                    // Its sparks and falling twigs light the grass under it, and what stands close beside it or down the wind.
+                    Fire.Kindle(foot, bush.Width * 0.45f + 0.3f, 0.7f * (1 - rain));
+                    Warm(new V3(x + windX * 0.25f, foot.Y, z + windZ * 0.25f), bush.Width * 0.5f + 0.9f, 0.5f * (1 - rain));
+                }
             }
 
             for (var i = Alight.Count - 1; i >= 0; i--)
@@ -286,7 +508,7 @@ namespace GuWorld.Core.Living
                 var (x, z) = PlaceOf(tree.Key);
                 var foot = new V3(x, Ground(x, z), z);
 
-                if (Timber.Burn(tree, dt, rain, tree.Height))
+                if (Timber.Burn(tree, dt, rain, tree.Height, (float)Math.Sqrt(windX * windX + windZ * windZ)))
                 {
                     var wind = new V3(windX, 0, windZ);
                     tree.Fell = wind.Length > 0.3f ? wind.Normalized : new V3((tree.Key & 1) == 0 ? 1 : -1, 0, 0);
@@ -311,10 +533,228 @@ namespace GuWorld.Core.Living
             }
         }
 
+        /// <summary>A bush's wounds, those it has or new ones (kept only if something comes of them).</summary>
+        public BushWounds BushOf(in BushNear near)
+        {
+            if (!Bushes.TryGetValue(near.Key, out var bush))
+            {
+                bush = new BushWounds { Key = near.Key, Kind = near.Kind, Height = near.Height, Width = near.Width, Day = day };
+            }
+
+            return bush;
+        }
+
+        void Light(BushWounds bush, V3 foot)
+        {
+            if (bush.Alight > 0 || bush.Form == BushForm.Burnt || bush.Form == BushForm.Gone || BushesAlight.Count >= MostAlight)
+            {
+                return;
+            }
+
+            bush.Alight = Shrubs.BurnsFor(bush.Kind) * (bush.Form == BushForm.Stump ? 0.6f : 1);
+            bush.Day = day;
+            Bushes[bush.Key] = bush;
+            BushesAlight.Add(bush.Key);
+            Fire.Kindle(foot, bush.Width * 0.5f, 3);
+        }
+
+        /// <summary>The bushes in a force's way or within its reach: bowed, stripped, broken, cut, set alight, torn out by the roots.</summary>
+        void Bushes_(ref Impact force)
+        {
+            if (force.Power <= 0 || force.Kind == ImpactKind.Weight)
+            {
+                return;
+            }
+
+            bushes.Clear();
+            place.BushesNear(force.At, Math.Max(1, force.Radius) + 0.5f, bushes);
+
+            if (bushes.Count == 0)
+            {
+                return;
+            }
+
+            var from = force.At;
+            var way = new V3(force.Dir.X, 0, force.Dir.Z);
+            bushes.Sort((a, b) => V3.Dot(a.Foot - from, way).CompareTo(V3.Dot(b.Foot - from, way)));
+
+            foreach (var one in bushes.ToArray())
+            {
+                var near = one;
+                var bush = BushOf(near);
+
+                if (bush.Form == BushForm.Gone)
+                {
+                    continue;
+                }
+
+                if (bush.Form == BushForm.Uprooted)
+                {
+                    near.Foot = bush.Lies;
+                    near.Height = near.Width * 0.6f;
+                }
+
+                var gap = Shrubs.Gap(near, force.At);
+                var share = force.Kind == ImpactKind.Cut ? (gap <= Math.Max(0.35f, force.Radius) ? 1 : 0) : gap < 0.15f ? 1 : force.Fades(gap);
+
+                if (share <= 0.02f)
+                {
+                    continue;
+                }
+
+                var by = force;
+                var middle = near.Foot + new V3(0, near.Height * 0.4f, 0);
+
+                if (force.Kind == ImpactKind.Blast && !force.Round)
+                {
+                    // A blast goes out from its middle: one that went off under it throws it up.
+                    by.Dir = (middle - force.At).Length > 0.05f ? (middle - force.At).Normalized : new V3(0, 1, 0);
+                }
+
+                var answer = Shrubs.Strike(bush, by, share, near);
+
+                if (!answer.Any && bush.State.Wet < 0.1f && bush.State.Frozen < 0.1f && bush.Hurt < 0.05f)
+                {
+                    continue;
+                }
+
+                bush.Day = day;
+                Bushes[near.Key] = bush;
+
+                if (answer.Now == BushForm.Uprooted && answer.Was != BushForm.Uprooted)
+                {
+                    // Thrown at some forty degrees: where that comes down.
+                    var far = Math.Max(near.Width * 0.4f, answer.Thrown * answer.Thrown * 0.1f);
+                    bush.Lies = near.Foot + bush.Way * far;
+                    bush.Lies.Y = Ground(bush.Lies.X, bush.Lies.Z);
+                }
+
+                Happenings.Add(new Happening { Kind = Happening.What.BushStruck, At = middle, Dir = by.Dir, Radius = near.Width, Amount = answer.Bows, By = by.With(force.Power * share), Key = near.Key, Bush = answer });
+
+                if (answer.Lights)
+                {
+                    Light(bush, near.Foot);
+                }
+
+                if (force.Kind == ImpactKind.Cut)
+                {
+                    force.Power = answer.Left;
+
+                    if (force.Power < 0.05f)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        /// <summary>The ground was dug: a bush at the edge of the pit sinks with it and leans over, one whose roots hang in the air slides in; a tree with a third of its roots bare goes over into it.</summary>
+        void Undermined(V3 at, float radius)
+        {
+            var near_ = new List<TreeNear>();
+            place.TreesNear(at, radius + 1.5f, near_);
+
+            foreach (var near in near_)
+            {
+                var (wide, deep) = Timber.Ball(near.Kind, near.Radius);
+                var sum = 0f;
+                var to = new V3(0, 0, 0);
+
+                for (var k = 0; k < 16; k++)
+                {
+                    var far = wide * (k % 2 == 0 ? 0.45f : 0.85f);
+                    var way = new V3((float)Math.Cos(k * Math.PI / 8), 0, (float)Math.Sin(k * Math.PI / 8));
+                    float x = near.Foot.X + way.X * far, z = near.Foot.Z + way.Z * far;
+                    var down = Math.Max(0, Math.Min(1, -Dug(x, z, Rocks.All.Count > 0 ? place.Land(x, z) : 0) / deep));
+                    sum += down / 16;
+                    to += way * down;
+                }
+
+                if (sum < 0.1f)
+                {
+                    continue;
+                }
+
+                var tree = Tree(near);
+                var was = tree.Down;
+                var answer = Timber.Undermine(tree, near.Kind, sum, to);
+
+                if (answer.Falls || answer.Tilts > 0)
+                {
+                    Told(tree, near, answer, near.Foot, new Impact(ImpactKind.Weight, 1, at, to, radius), was);
+                }
+            }
+
+            bushes.Clear();
+            place.BushesNear(at, radius, bushes);
+
+            foreach (var near in bushes.ToArray())
+            {
+                var bush = BushOf(near);
+
+                if (Settle(bush, near.Foot))
+                {
+                    bush.Day = day;
+                    Bushes[near.Key] = bush;
+                    Say(Happening.What.BushSlid, near.Foot, bush.Way, near.Width, bush.Leans, new Impact(ImpactKind.Weight, 1, at, bush.Way, radius), near.Key);
+                }
+            }
+        }
+
+        /// <summary>How deep the pit under a bush is (a ring of a third of its width and its middle), and what the bush does about it.</summary>
+        bool Settle(BushWounds bush, V3 foot)
+        {
+            const int around = 12;
+            var sum = 0f;
+            var to = new V3(0, 0, 0);
+
+            for (var k = 0; k <= around; k++)
+            {
+                var way = k == around ? new V3(0, 0, 0) : new V3((float)Math.Cos(k * Math.PI * 2 / around), 0, (float)Math.Sin(k * Math.PI * 2 / around));
+                float x = foot.X + way.X * bush.Width * 0.3f, z = foot.Z + way.Z * bush.Width * 0.3f;
+                var down = Math.Max(0, -Dug(x, z, Rocks.All.Count > 0 ? place.Land(x, z) : 0));
+                sum += down;
+                to += way * down;
+            }
+
+            var was = bush.Form;
+
+            if (!Shrubs.Undermine(bush, sum / (around + 1), to))
+            {
+                return false;
+            }
+
+            if (bush.Form == BushForm.Uprooted && was != BushForm.Uprooted)
+            {
+                bush.Lies = foot + bush.Way * (bush.Width * 0.35f);
+                bush.Lies.Y = Ground(bush.Lies.X, bush.Lies.Z);
+            }
+
+            return true;
+        }
+
         /// <summary>Water, cold or a great wind over burning trees.</summary>
         int Douse(V3 at, float radius)
         {
             var n = 0;
+
+            for (var i = BushesAlight.Count - 1; i >= 0; i--)
+            {
+                if (Bushes.TryGetValue(BushesAlight[i], out var bush))
+                {
+                    var (x, z) = bush.Form == BushForm.Uprooted ? (bush.Lies.X, bush.Lies.Z) : PlaceOf(bush.Key);
+
+                    if ((x - at.X) * (x - at.X) + (z - at.Z) * (z - at.Z) <= radius * radius)
+                    {
+                        bush.Alight = 0;
+                        bush.Heat = 0;
+                        // What is half burnt has no leaf left to save.
+                        bush.Form = bush.State.Burnt > 0.55f && bush.Stands ? BushForm.Burnt : bush.Form;
+                        BushesAlight.RemoveAt(i);
+                        n++;
+                    }
+                }
+            }
 
             for (var i = Alight.Count - 1; i >= 0; i--)
             {
@@ -332,6 +772,9 @@ namespace GuWorld.Core.Living
             return n;
         }
 
+        /// <summary>The tree that has just come down: it does not strike its own stump.</summary>
+        long fallen;
+
         void Trees_(ref Impact force)
         {
             if (force.Kind == ImpactKind.Weight)
@@ -340,7 +783,9 @@ namespace GuWorld.Core.Living
             }
 
             trees.Clear();
-            place.TreesNear(force.At, Math.Max(1, force.Radius) + 2.5f, trees);
+            var high = force.At.Y - Ground(force.At.X, force.At.Z);
+            // Up in the crowns limbs reach far from their foot.
+            place.TreesNear(force.At, Math.Max(1, force.Radius) + (high > 1.6f ? 8 : 2.5f), trees);
 
             if (trees.Count == 0)
             {
@@ -356,59 +801,17 @@ namespace GuWorld.Core.Living
             {
                 var tree = Tree(near);
 
-                if (tree.Down && force.At.Y - near.Foot.Y > tree.Stump)
+                if (tree.Uprooted || near.Key == fallen)
                 {
                     continue;
                 }
 
-                var dx = near.Foot.X - force.At.X;
-                var dz = near.Foot.Z - force.At.Z;
-                var gap = Math.Max(0, (float)Math.Sqrt(dx * dx + dz * dz) - near.Radius);
-                var share = force.Kind == ImpactKind.Cut ? (gap <= Math.Max(0.4f, force.Radius) ? 1 : 0) : gap < 0.25f ? 1 : force.Fades(gap);
-
-                if (share <= 0.02f)
-                {
-                    continue;
-                }
-
-                var height = Math.Max(0.12f, Math.Min(near.Height * 0.9f, force.At.Y - near.Foot.Y));
-                var thick = near.Radius * Math.Max(0.12f, 1 - 0.85f * height / Math.Max(1, near.Height));
-                var by = force.With(force.Power * share);
-
-                if (force.Kind == ImpactKind.Blast)
-                {
-                    // A blast goes out from its middle.
-                    by.Dir = (new V3(dx, 0, dz) + new V3(0, 0.1f, 0)).Normalized;
-                }
-
-                var answer = Timber.Strike(tree, by, height, thick, near.Lean);
-                var at = new V3(near.Foot.X, near.Foot.Y + height, near.Foot.Z);
-
-                if (tree.Notches.Count > 0 || tree.Down || tree.State.Burnt > 0.05f || tree.State.Frozen > 0.2f || tree.Leaves < 0.95f)
-                {
-                    tree.Day = day;
-                    Trees[near.Key] = tree;
-                }
-
-                if (answer.Shaken > 0.05f)
-                {
-                    Say(Happening.What.TreeShook, at, by.Dir, near.Radius, answer.Shaken, by, near.Key);
-                }
-
-                if (answer.Falls)
-                {
-                    Say(Happening.What.TreeFell, at, answer.Fell, thick, near.Height - height, by, near.Key);
-                }
-                else if (answer.Notched > 0.02f)
-                {
-                    Say(Happening.What.TreeNotched, at, by.Dir, thick, answer.Notched, by, near.Key);
-                }
-
-                if (answer.Lights)
-                {
-                    Say(Happening.What.TreeLit, at, by.Dir, near.Radius, near.Height, by, near.Key);
-                    Light(tree, near.Foot);
-                }
+                var was = tree.Down;
+                var state = Soil.StateAt(near.Foot.X, near.Foot.Z, out _);
+                var answer = Timber.Hit(tree, near, force, high, (state.Frozen > 0.5f ? 3 : 1) * (1 - 0.4f * Math.Max(wet, state.Wet)));
+                var height = answer.Height > 0 || tree.Uprooted ? answer.Height : Math.Max(0.12f, Math.Min(near.Height * 0.9f, force.At.Y - near.Foot.Y));
+                var at = near.Foot + new V3(0, height, 0);
+                Told(tree, near, answer, at, force, was);
 
                 if (force.Kind == ImpactKind.Cut)
                 {
@@ -419,6 +822,64 @@ namespace GuWorld.Core.Living
                         break;
                     }
                 }
+            }
+        }
+
+        /// <summary>What came of a tree that was struck: remembered, and told to the engine.</summary>
+        void Told(TreeWounds tree, in TreeNear near, in TreeAnswer answer, V3 at, Impact by, bool was)
+        {
+            if (tree.Notches.Count > 0 || tree.Down || tree.State.Burnt > 0.05f || tree.State.Frozen > 0.2f || tree.Leaves < 0.95f || tree.LimbsGone.Count > 0 || tree.Split > 0 || tree.RootsHurt > 0.1f || tree.Tilt > 0)
+            {
+                tree.Day = day;
+                Trees[near.Key] = tree;
+            }
+
+            if (answer.Shaken > 0.05f)
+            {
+                Say(Happening.What.TreeShook, at, by.Dir, near.Radius, answer.Shaken, by, near.Key);
+            }
+
+            if (tree.LimbsGone.Count > answer.First)
+            {
+                Say(Happening.What.TreeLimbs, at, by.Dir, near.Radius, answer.Thrown, by, near.Key, answer.First);
+            }
+
+            if (answer.Falls)
+            {
+                Say(Happening.What.TreeFell, at, answer.Fell, answer.Thick > 0 ? answer.Thick : near.Radius, near.Height - tree.Stump, by, near.Key);
+
+                if (tree.Uprooted)
+                {
+                    // Its roots bring their ball of earth with them.
+                    var (wide, deep) = Timber.Ball(near.Kind, near.Radius);
+
+                    if (!Beds.EarthOf(Soil.MatterAt(near.Foot.X, near.Foot.Z)).Rock)
+                    {
+                        var hole = Soil.Pit(near.Foot, wide * 0.8f, Math.Min(1.1f, deep * 0.9f), (int)(near.Key & 255));
+                        hole.At = new V3(near.Foot.X, Ground(near.Foot.X, near.Foot.Z), near.Foot.Z);
+                        Say(Happening.What.Dug, hole.At, answer.Fell, hole.Radius, hole.Depth, new Impact(ImpactKind.Blow, by.Power, near.Foot, answer.Fell, wide), 0, 0, hole.Top);
+                        Undermined(hole.At, hole.Radius + 0.4f);
+                    }
+                }
+            }
+            else if (answer.Split > 0)
+            {
+                Say(Happening.What.TreeSplit, at, tree.SplitWay, near.Radius, answer.Split, by, near.Key);
+            }
+            else if (answer.Notched > 0.02f)
+            {
+                Say(Happening.What.TreeNotched, at, by.Dir, answer.Thick > 0 ? answer.Thick : near.Radius, answer.Notched, by, near.Key);
+            }
+
+            if (answer.Tilts > 0)
+            {
+                Say(Happening.What.TreeLeans, near.Foot, tree.Fell, near.Radius, answer.Tilts, by, near.Key);
+            }
+
+            if (answer.Lights)
+            {
+                Say(Happening.What.TreeLit, at, by.Dir, near.Radius, near.Height, by, near.Key);
+                Light(tree, near.Foot);
             }
         }
 
@@ -505,6 +966,13 @@ namespace GuWorld.Core.Living
 
                     var fuel = place.Growth(x, z);
 
+                    if (fuel.Matter == Matter.Bush)
+                    {
+                        // The bush answers for itself; under it grows grass.
+                        fuel.Matter = Matter.Grass;
+                        fuel.Much *= 0.5f;
+                    }
+
                     if (fuel.Much < 0.05f || force.At.Y - Ground(x, z) > (fuel.Matter == Matter.Bush ? 1.6f : fuel.Matter == Matter.Reeds ? 2.2f : 0.9f))
                     {
                         continue;
@@ -539,7 +1007,8 @@ namespace GuWorld.Core.Living
 
             var stream = place.Stream(force.At.X, force.At.Z, 0);
 
-            if (stream != null)
+            // The gravel beside a river lies within its bed too, and is dry.
+            if (stream != null && land + Soil.Height(force.At.X, force.At.Z) < stream.Value + 0.03f)
             {
                 Stream_(force, stream.Value);
 
@@ -584,7 +1053,24 @@ namespace GuWorld.Core.Living
                 Ice.Thin(force.At, force.Radius, 0.05f + force.Power * 0.02f, force.Kind == ImpactKind.Blast ? 1 : 0);
             }
 
-            var hole = Soil.Strike(new Impact(force.Kind, force.Power * Math.Max(0.15f, 1 - Math.Max(0, high) / Math.Max(1.2f, force.Radius * 1.6f)), new V3(force.At.X, land, force.At.Z), force.Dir, force.Radius) { Edge = force.Edge }, (int)(force.At.X * 7 + force.At.Z * 13));
+            var reaches = force.Power * Math.Max(0.15f, 1 - Math.Max(0, high) / Math.Max(1.2f, force.Radius * 1.6f));
+            var top = Soil.MatterAt(force.At.X, force.At.Z);
+
+            if ((top == Matter.RockLight || top == Matter.RockDark) && Soil.Height(force.At.X, force.At.Z) > -0.3f && force.Kind != ImpactKind.Weight && Matters.Of(top).Share(force.Kind) > 0)
+            {
+                Rock_(force.With(reaches), top, high);
+
+                return;
+            }
+
+            if (force.Kind == ImpactKind.Fire && caught > 2)
+            {
+                Soil.Scorch(force.At, force.Radius, 0.35f);
+
+                return;
+            }
+
+            var hole = Soil.Strike(new Impact(force.Kind, reaches, new V3(force.At.X, land, force.At.Z), force.Dir, force.Radius) { Edge = force.Edge }, (int)(force.At.X * 7 + force.At.Z * 13));
             hole.At = new V3(force.At.X, Ground(force.At.X, force.At.Z), force.At.Z);
 
             if (!hole.Any || force.Kind == ImpactKind.Weight)
@@ -592,7 +1078,8 @@ namespace GuWorld.Core.Living
                 return;
             }
 
-            Say(force.Kind == ImpactKind.Cut ? Happening.What.Cut : Happening.What.Dug, hole.At, force.Dir, hole.Radius, hole.Depth, force, 0, (int)hole.Reached);
+            Say(force.Kind == ImpactKind.Cut ? Happening.What.Cut : Happening.What.Dug, hole.At, force.Dir, hole.Radius, hole.Depth, force, 0, 0, hole.Top);
+            Undermined(hole.At, hole.Radius + 0.4f);
 
             // Nothing grows on thrown earth for a while.
             if (force.Kind != ImpactKind.Cut)
@@ -630,6 +1117,36 @@ namespace GuWorld.Core.Living
                     old.Radius = Math.Max(old.Radius, hole.Radius);
                     old.At = new V3(old.At.X, Ground(old.At.X, old.At.Z), old.At.Z);
                 }
+            }
+        }
+
+        /// <summary>The way out of the land at a place.</summary>
+        V3 OutOf(float x, float z)
+        {
+            const float d = 0.6f;
+
+            return new V3(place.Land(x - d, z) - place.Land(x + d, z), 2 * d, place.Land(x, z - d) - place.Land(x, z + d)).Normalized;
+        }
+
+        /// <summary>Bare rock is not dug: it cracks, then pieces come off it, inward from the face of the wall.</summary>
+        void Rock_(Impact force, Matter rock, float high)
+        {
+            var out_ = OutOf(force.At.X, force.At.Z);
+            // What went off over it reaches the nearest of the wall.
+            var at = high > 0.02f ? force.At - out_ * (high * out_.Y) : force.At;
+            var chip = Rocks.Strike(force, at, out_, rock, day);
+
+            if (chip == null)
+            {
+                return;
+            }
+
+            Soil.Mark(at.X, at.Z, chip.Reach);
+            Say(chip.Broken ? Happening.What.RockBroke : Happening.What.RockCracked, at, out_, chip.Radius, chip.Broken ? chip.Depth : chip.Crack(at), force, 0, 0, rock);
+
+            if (force.Kind == ImpactKind.Lightning)
+            {
+                Soil.Strike(new Impact(ImpactKind.Fire, force.Power, at, force.Dir, Math.Max(0.8f, chip.Radius * 1.8f)));
             }
         }
 
@@ -713,7 +1230,7 @@ namespace GuWorld.Core.Living
         {
             var stream = place.Stream(x, z, 0.35f);
 
-            if (stream != null)
+            if (stream != null && Ground(x, z) < stream.Value + 0.15f)
             {
                 return stream;
             }
@@ -723,12 +1240,15 @@ namespace GuWorld.Core.Living
             return pool == null || pool.Level < 0.03f || Ground(x, z) > pool.At.Y + pool.Level + 0.15f ? (float?)null : pool.At.Y + pool.Level;
         }
 
+        /// <summary>How many metres of grass the fire that is thrown now has lit.</summary>
+        int caught;
+
         void Fires_(Impact force)
         {
             switch (force.Kind)
             {
                 case ImpactKind.Fire:
-                    Fire.Kindle(force.At, Math.Max(0.8f, force.Radius), force.Power * 1.2f);
+                    caught = force.At.Y - Ground(force.At.X, force.At.Z) < Math.Max(1.2f, force.Radius) ? Fire.Kindle(force.At, Math.Max(0.8f, force.Radius), force.Power * 1.2f) : 0;
                     break;
                 case ImpactKind.Lightning:
                     Fire.Kindle(force.At, 1.3f, 2 + force.Power);
@@ -736,7 +1256,8 @@ namespace GuWorld.Core.Living
                 case ImpactKind.Water:
                 case ImpactKind.Cold:
                 {
-                    var out_ = Fire.Quench(force.At, Math.Max(1, force.Radius * 1.2f)) + Douse(force.At, Math.Max(1, force.Radius * 1.2f));
+                    var wide = Math.Max(1, force.Radius * 1.2f);
+                    var out_ = Fire.Quench(force.At, wide) + Douse(force.At, wide) + Smoulders.RemoveAll(one => (one.At.X - force.At.X) * (one.At.X - force.At.X) + (one.At.Z - force.At.Z) * (one.At.Z - force.At.Z) < wide * wide);
 
                     if (out_ > 0)
                     {
@@ -765,9 +1286,11 @@ namespace GuWorld.Core.Living
             return null;
         }
 
-        /// <summary>A tree has struck the ground along its length: it dents it, treads the grass, knocks stones.</summary>
-        public void Landed(V3 foot, V3 way, float length, float radius, float speed, Matter wood)
+        /// <summary>A tree has struck the ground along its length: it dents it, treads the grass, knocks stones, and takes limbs off its neighbours or breaks the thin ones.</summary>
+        /// <param name="key">The tree itself: it does not strike its own stump.</param>
+        public void Landed(V3 foot, V3 way, float length, float radius, float speed, Matter wood, long key = 0)
         {
+            fallen = key;
             var tons = Matters.Of(wood).Density * (float)Math.PI * radius * radius * length * 0.5f / 1000;
 
             for (var s = length * 0.25f; s <= length; s += Math.Max(1.5f, length / 6))
@@ -776,6 +1299,31 @@ namespace GuWorld.Core.Living
                 at.Y = Ground(at.X, at.Z);
                 Strike(new Impact(ImpactKind.Blow, Math.Min(60, tons * speed * 0.16f * s / length), at, new V3(0, -1, 0), Math.Max(0.6f, radius * 3)));
             }
+
+            // What stands in its way, as high as it swept past.
+            var beside = new List<TreeNear>();
+            place.TreesNear(foot + way * (length * 0.55f), length * 0.5f, beside);
+
+            foreach (var near in beside)
+            {
+                var to = near.Foot - foot;
+                var along = V3.Dot(new V3(to.X, 0, to.Z), way);
+                var off = new V3(to.X, 0, to.Z) - way * along;
+
+                if (near.Key == key || along < 1 || along > length || off.Length > near.Radius + radius + 1.2f)
+                {
+                    continue;
+                }
+
+                var tree = Tree(near);
+                var was = tree.Down;
+                var high = Math.Min(near.Height * 0.8f, Math.Max(1.5f, along * 0.6f));
+                var by = new Impact(ImpactKind.Blow, Math.Min(60, tons * speed * 0.35f * along / length), new V3(near.Foot.X, near.Foot.Y + high, near.Foot.Z) - off * 0.3f, way, 1.4f);
+                var answer = Timber.Brushed(tree, near, by, high);
+                Told(tree, near, answer, near.Foot + new V3(0, Math.Max(answer.Height, 0.1f), 0), by, was);
+            }
+
+            fallen = 0;
         }
 
         // ------------------------------------------------------------------ Time
@@ -790,7 +1338,20 @@ namespace GuWorld.Core.Living
             clock += dt;
             wet = Math.Max(0, Math.Min(1, wet + (rain > 0.05f ? rain * dt * 0.06f : -dt * 0.004f)));
             Fire.Step(dt, windX, windZ, rain);
+            Beside(dt);
             Burn(dt, windX, windZ, rain);
+
+            for (var i = Smoulders.Count - 1; i >= 0; i--)
+            {
+                Smoulders[i].Left -= dt * (1 + rain * 5);
+
+                if (Smoulders[i].Left <= 0)
+                {
+                    Smoulders[i] = Smoulders[Smoulders.Count - 1];
+                    Smoulders.RemoveAt(Smoulders.Count - 1);
+                }
+            }
+
             slow += hours;
 
             if (slow < 0.05f)
@@ -837,6 +1398,20 @@ namespace GuWorld.Core.Living
                 tree.Leaves = Math.Min(1, tree.Leaves + slow / 24 / Matters.Of(Matter.Leaves).Regrows);
             }
 
+            foreach (var bush in Bushes.Values)
+            {
+                bush.State.Wet = Math.Max(0, bush.State.Wet - slow * 0.5f);
+                bush.State.Frozen = Math.Max(0, bush.State.Frozen - (frost > 0.05f ? 0 : slow * 0.5f));
+                bush.Leaves = bush.Stands ? Math.Min(1, bush.Leaves + slow / 24 / 8) : bush.Leaves;
+
+                if (bush.Sunk > 0)
+                {
+                    // The pit under it closes, and it stands up again.
+                    var (x, z) = PlaceOf(bush.Key);
+                    Settle(bush, new V3(x, place.Land(x, z), z));
+                }
+            }
+
             foreach (var stone in Stones.Values)
             {
                 stone.State.Wet = Math.Max(0, stone.State.Wet - slow * 0.3f);
@@ -871,6 +1446,29 @@ namespace GuWorld.Core.Living
 
             var count = gone.Count;
             gone.Clear();
+
+            foreach (var bush in Bushes)
+            {
+                var (x, z) = PlaceOf(bush.Key);
+
+                if (day - bush.Value.Day > Shrubs.Days(bush.Value.Form) && bush.Value.Sunk < 0.05f && !seen(x, z))
+                {
+                    gone.Add(bush.Key);
+                }
+            }
+
+            foreach (var key in gone)
+            {
+                Bushes.Remove(key);
+            }
+
+            count += gone.Count;
+            gone.Clear();
+
+            foreach (var chip in Rocks.Forget(day, seen))
+            {
+                Soil.Mark(chip.At.X, chip.At.Z, chip.Reach);
+            }
 
             foreach (var stone in Stones)
             {
@@ -911,7 +1509,7 @@ namespace GuWorld.Core.Living
 
                 foreach (var n in t.Notches)
                 {
-                    text.Append(';').Append(string.Join(",", N(n.Height), N(n.Share), N(n.Dir.X), N(n.Dir.Y), N(n.Dir.Z), N(n.Plane.X), N(n.Plane.Y), N(n.Plane.Z)));
+                    text.Append(';').Append(string.Join(",", N(n.Height), N(n.Share), N(n.Dir.X), N(n.Dir.Y), N(n.Dir.Z), N(n.Plane.X), N(n.Plane.Y), N(n.Plane.Z), n.Torn ? 1 : 0));
                 }
 
                 text.Append('|');
@@ -945,6 +1543,38 @@ namespace GuWorld.Core.Living
                 text.Append(string.Join(",", N(p.At.X), N(p.At.Y), N(p.At.Z), N(p.Radius), N(p.Depth), N(p.Level), "0")).Append('|');
             }
 
+            text.Append('\n').Append(Rocks.Save()).Append('\n');
+            kept = 0;
+
+            foreach (var b in Bushes.Values)
+            {
+                if (kept++ < MostRemembered)
+                {
+                    text.Append(string.Join(";", b.Key, b.Kind, N(b.Height), N(b.Width), (int)b.Form, N(b.State.Burnt), N(b.Leaves), N(b.Hurt), N(b.Way.X), N(b.Way.Z), N(b.Cut), N(b.Plane.X), N(b.Plane.Y), N(b.Plane.Z),
+                        N(b.Leans), N(b.Sunk), b.Flat ? 1 : 0, N(b.Lies.X), N(b.Lies.Y), N(b.Lies.Z), b.Day)).Append('|');
+                }
+            }
+
+            text.Append('\n');
+            kept = 0;
+
+            foreach (var t in Trees.Values)
+            {
+                if (kept++ >= MostRemembered || t.LimbsGone.Count == 0 && t.Split <= 0 && !t.Uprooted && t.Tilt <= 0 && t.FireHigh <= 0)
+                {
+                    continue;
+                }
+
+                text.Append(string.Join(";", t.Key, t.Kind, N(t.Split), N(t.SplitWay.X), N(t.SplitWay.Z), t.Halves ? 1 : 0, t.Uprooted ? 1 : 0, N(t.RootsHurt), N(t.Tilt), N(t.FireLow), N(t.FireHigh), N(t.CrownBase), N(t.SplitFrom)));
+
+                foreach (var gone in t.LimbsGone)
+                {
+                    text.Append(';').Append(gone.Number).Append(',').Append(N(gone.From)).Append(',').Append(gone.Clean ? 1 : 0);
+                }
+
+                text.Append('|');
+            }
+
             return text.ToString();
         }
 
@@ -953,11 +1583,15 @@ namespace GuWorld.Core.Living
         {
             Trees.Clear();
             Stones.Clear();
+            Bushes.Clear();
             Bare.Clear();
             Puddles.Clear();
+            Rocks.Clear();
             Ice.Clear();
             Alight.Clear();
+            BushesAlight.Clear();
             Fire.Clear();
+            beside.Clear();
             Happenings.Clear();
             var lines = (saved ?? "").Split('\n');
             Soil.Load(lines.Length > 1 && lines[0] == "1" ? lines[1] : "");
@@ -982,7 +1616,7 @@ namespace GuWorld.Core.Living
                     for (var i = 16; i < v.Length; i++)
                     {
                         var n = v[i].Split(',');
-                        t.Notches.Add(new Notch { Height = F(n[0]), Share = F(n[1]), Dir = new V3(F(n[2]), F(n[3]), F(n[4])), Plane = new V3(F(n[5]), F(n[6]), F(n[7])) });
+                        t.Notches.Add(new Notch { Height = F(n[0]), Share = F(n[1]), Dir = new V3(F(n[2]), F(n[3]), F(n[4])), Plane = new V3(F(n[5]), F(n[6]), F(n[7])), Torn = n.Length > 8 && n[8] == "1" });
                     }
 
                     Trees[t.Key] = t;
@@ -1005,9 +1639,50 @@ namespace GuWorld.Core.Living
                     var v = one.Split(',');
                     Puddles.Add(new Puddle { At = new V3(F(v[0]), F(v[1]), F(v[2])), Radius = F(v[3]), Depth = F(v[4]), Level = F(v[5]) });
                 }
+
+                // Saves from before rock could be broken have no such line.
+                Rocks.Load(lines.Length > 6 ? lines[6] : "");
+
+                foreach (var chip in Rocks.All)
+                {
+                    Soil.Mark(chip.At.X, chip.At.Z, chip.Reach);
+                }
+
+                foreach (var one in (lines.Length > 7 ? lines[7] : "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var v = one.Split(';');
+                    var b = new BushWounds
+                    {
+                        Key = long.Parse(v[0]), Kind = v[1], Height = F(v[2]), Width = F(v[3]), Form = (BushForm)int.Parse(v[4]), Leaves = F(v[6]), Hurt = F(v[7]), Way = new V3(F(v[8]), 0, F(v[9])), Cut = F(v[10]),
+                        Plane = new V3(F(v[11]), F(v[12]), F(v[13])), Leans = F(v[14]), Sunk = F(v[15]), Flat = v[16] == "1", Lies = new V3(F(v[17]), F(v[18]), F(v[19])), Day = int.Parse(v[20]),
+                    };
+                    b.State.Burnt = F(v[5]);
+                    Bushes[b.Key] = b;
+                }
+
+                foreach (var one in (lines.Length > 8 ? lines[8] : "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var v = one.Split(';');
+
+                    if (!Trees.TryGetValue(long.Parse(v[0]), out var t))
+                    {
+                        continue;
+                    }
+
+                    (t.Kind, t.Split, t.SplitWay, t.Halves, t.Uprooted) = (v[1], F(v[2]), new V3(F(v[3]), 0, F(v[4])), v[5] == "1", v[6] == "1");
+                    (t.RootsHurt, t.Tilt, t.FireLow, t.FireHigh, t.CrownBase, t.SplitFrom) = (F(v[7]), F(v[8]), F(v[9]), F(v[10]), F(v[11]), F(v[12]));
+
+                    for (var i = 13; i < v.Length; i++)
+                    {
+                        var n = v[i].Split(',');
+                        t.LimbsGone.Add(new BoughGone { Number = int.Parse(n[0]), From = F(n[1]), Clean = n[2] == "1" });
+                    }
+                }
             }
             catch (Exception)
             {
+                Rocks.Clear();
+                Bushes.Clear();
                 Trees.Clear();
                 Stones.Clear();
                 Bare.Clear();

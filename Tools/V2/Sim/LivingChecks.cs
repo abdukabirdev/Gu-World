@@ -20,14 +20,28 @@ static partial class Program
     {
         public readonly List<TreeNear> Grove = new List<TreeNear>();
         public readonly List<StoneNear> Rocks = new List<StoneNear>();
+        public readonly List<BushNear> Hedge = new List<BushNear>();
         public Func<float, float, float> Shape = (x, z) => 100;
         public Func<float, float, Fuel> Grass = (x, z) => new Fuel { Matter = Matter.Grass, Much = 0.8f, Y = 100 };
-        public float Land(float x, float z) => Shape(x, z);
+        // A brook runs through it: its water stands a hand below the banks, its bed half a metre lower.
+        public float Land(float x, float z) => Math.Abs(z - 40) < 1 ? Math.Min(99.4f, Shape(x, z)) : Shape(x, z);
         public Fuel Growth(float x, float z) => Grass(x, z);
         public float? Stream(float x, float z, float reach) => Math.Abs(z - 40) < 1 + reach ? 99.9f : (float?)null;
+        public Func<float, float, int> Under = (x, z) => Beds.Meadow;
+        public int Bed(float x, float z) => Under(x, z);
 
         public void TreesNear(V3 at, float radius, List<TreeNear> into) => into.AddRange(Grove.Where(t => Flat(t.Foot, at) < radius + t.Radius));
         public void StonesNear(V3 at, float radius, List<StoneNear> into) => into.AddRange(Rocks.Where(s => (s.At - at).Length < radius + s.Size));
+
+        public void BushesNear(V3 at, float radius, List<BushNear> into) => into.AddRange(Hedge.Where(b => Shrubs.Gap(b, at) <= radius));
+
+        public BushNear Bush(string kind, float x, float z, float height, float width)
+        {
+            var bush = new BushNear { Key = LivingWorld.KeyOf(x, z), Kind = kind, Foot = new V3(x, Shape(x, z), z), Height = height, Width = width };
+            Hedge.Add(bush);
+
+            return bush;
+        }
 
         static float Flat(V3 a, V3 b) => (float)Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Z - b.Z) * (a.Z - b.Z));
 
@@ -53,11 +67,14 @@ static partial class Program
             }
         }
 
-        Part("soil", Forces, SoilRules);
+        Part("soil", Forces, SoilRules, BedRules, RockRules);
         Part("wood", TimberRules, FallRules, CutRules);
-        Part("chain", StoneRules, FireRules, ChainRules);
+        Part("trees", () => TreeChecks.Run(Check, notes));
+        Part("chain", StoneRules, BushRules, FireRules, ChainRules);
         Part("authored", () => AuthoredChecks.Run(Check, notes));
         Part("beasts", () => BeastChecks.Run(Check, notes));
+        Part("water", () => WaterChecks.Run(Check, notes));
+        Part("climate", () => ClimateChecks.Run(Check, notes));
     }
 
     static void Forces()
@@ -92,7 +109,7 @@ static partial class Program
         Check(rim > 0.02f && rim < first.Depth * 0.5f, $"soil: earth lies round its edge ({rim:0.00} m)");
         Check(soil.Height(at.X + 12, at.Z) == 0, "soil: far from it nothing moved");
         var depths = new List<float> { first.Depth };
-        var layers = new List<SoilLayer> { first.Reached };
+        var layers = new List<Matter> { first.Reached };
 
         for (var i = 0; i < 60; i++)
         {
@@ -102,8 +119,8 @@ static partial class Program
         }
 
         Check(depths[30] < depths[1] * 0.6f, $"soil: rock gives less than earth ({depths[1]:0.00} m at first, {depths[30]:0.00} at the thirtieth)");
-        Check(layers.Contains(SoilLayer.Clay) || layers.Contains(SoilLayer.Bedrock), "soil: digging goes through the layers");
-        Check(layers.Last() == SoilLayer.Bedrock && -soil.Height(at.X, at.Z) <= Soil.DeepestCrater + 1e-3f, $"soil: never deeper than {Soil.DeepestCrater} m ({-soil.Height(at.X, at.Z):0.0})");
+        Check(layers.Contains(Matter.Clay) || layers.Contains(Matter.Bedrock), "soil: digging goes through the layers");
+        Check(layers.Last() == Matter.Bedrock && -soil.Height(at.X, at.Z) <= Soil.DeepestCrater + 1e-3f, $"soil: never deeper than {Soil.DeepestCrater} m ({-soil.Height(at.X, at.Z):0.0})");
 
         // The hollows run on across the squares without a step.
         var worst = 0f;
@@ -166,6 +183,314 @@ static partial class Program
         var text = many.Save();
         Check(ms < 400 && text.Length < 420000, $"soil: a hundred craters in {ms} ms, {text.Length / 1024} KB in the save");
         notes.Add($"living: a hundred craters take {ms} ms and {text.Length / 1024} KB in the save");
+    }
+
+    /// <summary>Every place has its own layers, and the same force makes of each what the design's table says (Claude/together/design/soil.md, 6).</summary>
+    static void BedRules()
+    {
+        foreach (var earth in Beds.Earths)
+        {
+            Check(Matters.Of(earth.Matter).Matter == earth.Matter && Beds.EarthOf(earth.Matter) == earth, $"beds: {earth.Matter} has its passport and its look");
+        }
+
+        for (var i = 0; i < Beds.All.Length; i++)
+        {
+            var bed = Beds.All[i];
+            Check(bed.Number == i && bed.Of.Length == bed.To.Length + 1 && bed.Of.Length <= 5 && bed.To.SequenceEqual(bed.To.OrderBy(t => t)), $"beds: {bed.Name} ({i}) is in order");
+        }
+
+        Impact Of(ImpactKind kind) => kind == ImpactKind.Cut ? new Impact(kind, 14, new V3(0, 0, 0), new V3(1, -0.3f, 0), 1.2f) : kind == ImpactKind.Blow ? new Impact(kind, 40, new V3(0, 0, 0), Down, 1.2f)
+            : kind == ImpactKind.Blast ? new Impact(kind, 18, new V3(0, 0, 0), Down, 5) : kind == ImpactKind.Water ? new Impact(kind, 8, new V3(0, 0, 0), Down, 2.6f) : new Impact(kind, 8, new V3(0, 0, 0), Down, 2);
+
+        // Place; how deep a cut, a blow, a blast, water and lightning go, metres.
+        var table = new (int bed, float[] deep)[]
+        {
+            (Beds.Meadow, new[] { 0.64f, 0.26f, 0.92f, 0.27f, 0.69f }), (Beds.Forest, new[] { 0.64f, 0.26f, 1.12f, 0.28f, 0.70f }), (Beds.Bank, new[] { 0.27f, 0.26f, 1.25f, 0.27f, 0.69f }),
+            (Beds.Flood, new[] { 0.50f, 0.26f, 1.02f, 0.39f, 0.65f }), (Beds.Marsh, new[] { 0.78f, 0.26f, 1.30f, 0.31f, 0.79f }), (Beds.Slope, new[] { 0.29f, 0.26f, 0.55f, 0.25f, 0.40f }),
+            (Beds.Scree, new[] { 0.21f, 0.26f, 0.82f, 0.23f, 0.42f }),
+        };
+        var kinds = new[] { ImpactKind.Cut, ImpactKind.Blow, ImpactKind.Blast, ImpactKind.Water, ImpactKind.Lightning };
+        var far = "";
+
+        foreach (var (number, deep) in table)
+        {
+            for (var k = 0; k < kinds.Length; k++)
+            {
+                var soil = new Soil(-1000, (x, z) => number);
+                var got = soil.Strike(Of(kinds[k])).Depth;
+
+                // The layers lie a quarter deeper or shallower than in the table: so may the pit.
+                if (got < deep[k] * 0.72f - 0.03f || got > deep[k] * 1.28f + 0.03f)
+                {
+                    far += $" {Beds.All[number].Name}/{kinds[k]} {got:0.00} for {deep[k]:0.00};";
+                }
+            }
+        }
+
+        Check(far == "", "beds: the pits are as deep as in the design's table" + far);
+
+        // Sand runs down into a funnel, clay stands in walls.
+        float Steepest(int number)
+        {
+            var soil = new Soil(-1000, (x, z) => number);
+            soil.Strike(new Impact(ImpactKind.Blast, 14, new V3(0, 0, 0), Down, 6));
+            var most = 0f;
+
+            for (var x = -6f; x < 6; x += Soil.Step)
+            {
+                most = Math.Max(most, Math.Abs(soil.Height(x + Soil.Step, 0) - soil.Height(x, 0)) / Soil.Step);
+            }
+
+            return most;
+        }
+
+        float sand = Steepest(Beds.Flood), meadow = Steepest(Beds.Meadow);
+        Check(sand < meadow && sand < 1.3f, $"beds: a pit in sand is flatter than one in a meadow ({sand:0.00} < {meadow:0.00})");
+        var place = new Soil(-1000, (x, z) => x < 0 ? Beds.Meadow : Beds.Marsh);
+        Check(place.MatterAt(-20, 0) == Matter.Turf && place.MatterAt(20, 0) == Matter.Peat && place.MatterAt(-20, 0, 0.4f) == Matter.Soil && place.MatterAt(20, 0, 1.9f) == Matter.Silt, "beds: a meadow here, a marsh there");
+    }
+
+    /// <summary>Bare rock cracks, then breaks inward by flat faces, and no light comes through the break.</summary>
+    static void RockRules()
+    {
+        // A wall of some 70 degrees that looks to the west.
+        var wall = new Meadow { Shape = (x, z) => 500 + 2.7f * x + 0.2f * (float)Math.Sin(z * 0.9f), Under = (x, z) => x > -60 ? Beds.RockDark : Beds.RockLight };
+        var world = new LivingWorld(wall, 1000);
+        V3 On(float x, float z) => new V3(x, wall.Land(x, z), z);
+        world.Strike(new Impact(ImpactKind.Blow, 1, On(0, 0), new V3(1, 0, 0), 0.5f));
+        var first = world.Rocks.All[0];
+        Check(world.Rocks.All.Count == 1 && !first.Broken && first.Crack(first.At) > 0.3f && world.Happenings.Any(h => h.Kind == Happening.What.RockCracked), "rock: a man's blow only cracks it");
+        world.Strike(new Impact(ImpactKind.Blow, 1, On(0, 0.05f), new V3(1, 0, 0), 0.5f));
+        Check(world.Rocks.All.Count == 1 && first.Broken && world.Happenings.Any(h => h.Kind == Happening.What.RockBroke), $"rock: the second breaks a piece off ({first.Radius * 200:0} cm wide, {first.Depth * 100:0} deep)");
+        world.Strike(new Impact(ImpactKind.Blast, 18, On(-5, 20), new V3(1, 0, 0), 5));
+        var dark = world.Rocks.All.Last();
+        world.Strike(new Impact(ImpactKind.Blast, 18, On(-80, 20), new V3(1, 0, 0), 5));
+        var pale = world.Rocks.All.Last();
+        Check(dark.Depth > 0.2f && dark.Depth < 0.45f && pale.Depth > dark.Depth && dark.Out.X < -0.8f, $"rock: a blast breaks {dark.Depth:0.00} m into dark rock, {pale.Depth:0.00} into pale, out of the wall's side");
+        world.Strike(new Impact(ImpactKind.Cut, 14, On(-5, 60), new V3(1, 0, 0), 1.2f) { Edge = new V3(0, 0.3f, 1) });
+        var slit = world.Rocks.All.Last();
+        Check(slit.Broken && slit.Long > slit.Radius * 8 && slit.Depth > 0.04f && slit.Depth < 0.2f && Math.Abs(slit.Along.Z) > 0.8f, $"rock: a blade leaves a slit {slit.Long * 2:0.0} m long, {slit.Depth * 100:0} cm deep");
+        Check(world.Soil.Height(-5, 20) == 0 && world.Soil.Squares.Count > 0, "rock: it is not dug, but its squares are opened");
+
+        // The face of the wall, a net of triangles as the game has it, with three breaks that overlap.
+        world.Strike(new Impact(ImpactKind.Blast, 30, On(-5.3f, 21.1f), new V3(1, 0, 0), 5));
+        world.Strike(new Impact(ImpactKind.Lightning, 12, On(-4.7f, 19.6f), new V3(1, 0, 0), 3));
+        List<FacePiece> pieces = null;
+        var origin = new V3(-9, 480, 16);
+        const float step = Soil.Step;
+        FaceCorner Node(int i, int j) => new FaceCorner { At = On(origin.X + i * step, origin.Z + j * step) - origin, Lies = new V3(-0.93f, 0.35f, 0) };
+
+        var ms = 0.0;
+
+        // The first time the code itself is still being read in.
+        for (var again = 0; again < 3; again++)
+        {
+            pieces = new List<FacePiece>();
+
+            for (var j = 0; j < 36; j++)
+            {
+                for (var i = 0; i < 32; i++)
+                {
+                    pieces.Add(new FacePiece { Ring = new List<FaceCorner> { Node(i, j), Node(i, j + 1), Node(i + 1, j + 1) } });
+                    pieces.Add(new FacePiece { Ring = new List<FaceCorner> { Node(i, j), Node(i + 1, j + 1), Node(i + 1, j) } });
+                }
+            }
+
+            var watch = Stopwatch.StartNew();
+
+            foreach (var chip in world.Rocks.Over(origin.X, origin.Z, 9))
+            {
+                if (chip.Broken)
+                {
+                    FaceCut.Break(pieces, chip, origin);
+                }
+            }
+
+            FaceCut.Mend(pieces);
+            ms = watch.Elapsed.TotalMilliseconds;
+        }
+
+        var deepest = pieces.Where(p => p.Fresh).SelectMany(p => p.Ring).Max(c => c.Deep);
+        // Every side is met by its opposite, but for the net's own border.
+        var sides = new Dictionary<(int, int), int>();
+        var welded = new Dictionary<(int, int, int), List<int>>();
+        var points = new List<V3>();
+
+        // One point with any other nearer than half a millimetre.
+        int Id(V3 p)
+        {
+            int a = (int)Math.Floor(p.X * 500), b = (int)Math.Floor(p.Y * 500), c = (int)Math.Floor(p.Z * 500);
+
+            for (var k = 0; k < 27; k++)
+            {
+                if (welded.TryGetValue((a + k % 3 - 1, b + k / 3 % 3 - 1, c + k / 9 - 1), out var there))
+                {
+                    foreach (var i in there)
+                    {
+                        if ((points[i] - p).Length < 5e-4f)
+                        {
+                            return i;
+                        }
+                    }
+                }
+            }
+
+            points.Add(p);
+
+            if (!welded.TryGetValue((a, b, c), out var list))
+            {
+                welded[(a, b, c)] = list = new List<int>();
+            }
+
+            list.Add(points.Count - 1);
+
+            return points.Count - 1;
+        }
+
+        foreach (var ring in pieces.Select(p => p.Ring))
+        {
+            for (var k = 0; k < ring.Count; k++)
+            {
+                var side = (Id(ring[k].At), Id(ring[(k + 1) % ring.Count].At));
+
+                if (side.Item1 != side.Item2)
+                {
+                    sides[side] = sides.TryGetValue(side, out var n) ? n + 1 : 1;
+                }
+            }
+        }
+
+        // The net's own border does not count.
+        bool Border(V3 p) => p.X < 1e-3f || p.Z < 1e-3f || p.X > 32 * step - 1e-3f || p.Z > 36 * step - 1e-3f;
+        var lone = sides.Keys.Where(s => !sides.ContainsKey((s.Item2, s.Item1)) && !(Border(points[s.Item1]) && Border(points[s.Item2]))).ToList();
+        var open = lone.Count;
+
+        foreach (var (p, q) in lone.Take(6))
+        {
+            notes.Add($"  open: {points[p].X:0.0000} {points[p].Y:0.0000} {points[p].Z:0.0000} to {points[q].X:0.0000} {points[q].Y:0.0000} {points[q].Z:0.0000}, {(points[p] - points[q]).Length * 1000:0.0} mm");
+        }
+
+        Check(pieces.Count(p => p.Fresh) > 12 && deepest > 0.3f && deepest < 1.2f, $"rock: the break has {pieces.Count(p => p.Fresh)} flat faces and is {deepest:0.00} m deep ({pieces.Count - 2304} pieces more, {ms:0} ms)");
+        Check(open <= 6, $"rock: no gaps between its faces ({open} sides without a neighbour)");
+        notes.Add($"living: three breaks that overlap are cut into the wall in {ms:0.0} ms, {pieces.Count(p => p.Fresh)} faces, {open} open sides");
+
+        // And none where a break runs over the border of two squares, each of which cuts only the cells the break touches.
+        var gaps = 0;
+
+        for (var t = 0; t < 30; t++)
+        {
+            gaps += Apart(t);
+        }
+
+        Check(gaps == 0, $"rock: nor over the border of two squares ({gaps} sides open in thirty breaks)");
+
+        // On level rock the ground is lower there.
+        var flat = new Meadow { Under = (x, z) => Beds.RockLight };
+        var level = new LivingWorld(flat, 1000);
+        level.Strike(new Impact(ImpactKind.Blast, 18, new V3(10, 100, 10), Down, 5));
+        var hollow = level.Rocks.All[0];
+        Check(Math.Abs(level.Ground(10, 10) - (100 - hollow.Depth)) < 0.15f && level.Ground(20, 10) == 100, $"rock: on level rock one stands lower in the break ({level.Ground(10, 10):0.00})");
+
+        var read = new LivingWorld(wall, 1000);
+        read.Load(world.Save());
+        Check(read.Rocks.All.Count == world.Rocks.All.Count && Math.Abs(read.Rocks.All[1].Depth - world.Rocks.All[1].Depth) < 0.002f && read.Soil.Squares.Count > 0, "rock: the save brings the breaks back");
+        world.Day = 90;
+        world.Forget((x, z) => false);
+
+        for (var d = 0; d < 60; d++)
+        {
+            world.Live(1, 24, 0, 0, 0, 0);
+        }
+
+        Check(world.Rocks.All.Count == 0 && world.Soil.Squares.Count == 0, $"rock: in two months it has weathered ({world.Soil.Squares.Count} squares left)");
+    }
+
+    /// <summary>Breaks over the border of two opened squares of a rough wall, as the game cuts them; how many sides of their faces have no neighbour.</summary>
+    static int Apart(int trial)
+    {
+        const float step = Soil.Step;
+        var random = new Random(trial);
+        float R(float from, float to) => from + (to - from) * (float)random.NextDouble();
+        float a = R(-2.4f, 2.4f), b = R(-2.4f, 2.4f), w = R(0, 6);
+        float Land(float x, float z) => 500 + a * x + b * z + (trial % 4) * 0.35f * (float)Math.Sin(x * 0.7f + w) * (float)Math.Cos(z * 0.9f);
+        var rocks = new Rocks();
+        var out_ = new V3(-a, 1, -b).Normalized;
+
+        for (var k = 0; k < 1 + trial % 5; k++)
+        {
+            float x = R(-1.2f, 1.2f), z = R(2, 6);
+            var cut = trial % 3 != 0;
+            var at = new V3(x, Land(x, z), z);
+            rocks.Strike(new Impact(cut ? ImpactKind.Cut : ImpactKind.Blast, cut ? 14 : 18, at, new V3(R(-1, 1), R(-0.3f, 0), R(-1, 1)), cut ? 1.2f : 3), at, out_, trial % 2 == 0 ? Matter.RockDark : Matter.RockLight, 1);
+        }
+
+        var sides = new List<(V3 p, V3 q)>();
+
+        for (var s = 0; s < 2; s++)
+        {
+            var origin = new V3(s == 0 ? -Soil.Side : 0, 0, 0);
+            FaceCorner Node(int i, int j) => new FaceCorner { At = new V3(i * step, Land(origin.X + i * step, j * step), j * step), Lies = out_ };
+            List<FacePiece> cut = new List<FacePiece>(), whole = new List<FacePiece>();
+            var over = rocks.Over(origin.X, 0, Soil.Side).Where(c => c.Broken).ToList();
+
+            for (var j = 0; j < 32; j++)
+            {
+                for (var i = 0; i < 32; i++)
+                {
+                    var to = over.Exists(c => c.Touches(origin, Node(i, j).At, Node(i + 1, j).At, Node(i, j + 1).At, Node(i + 1, j + 1).At)) ? cut : whole;
+                    to.Add(new FacePiece { Ring = new List<FaceCorner> { Node(i, j), Node(i, j + 1), Node(i + 1, j + 1) } });
+                    to.Add(new FacePiece { Ring = new List<FaceCorner> { Node(i, j), Node(i + 1, j + 1), Node(i + 1, j) } });
+                }
+            }
+
+            over.ForEach(c => FaceCut.Break(cut, c, origin));
+            FaceCut.Mend(cut);
+
+            foreach (var piece in cut.Concat(whole))
+            {
+                for (var k = 0; k < piece.Ring.Count; k++)
+                {
+                    sides.Add((piece.Ring[k].At + origin, piece.Ring[(k + 1) % piece.Ring.Count].At + origin));
+                }
+            }
+        }
+
+        // By the cells they are in: a side longer than two centimetres, away from the border of the two squares, has one that runs the other way over it.
+        var cells = new Dictionary<(int, int), List<(V3 p, V3 q)>>();
+
+        foreach (var side in sides)
+        {
+            for (var x = (int)Math.Floor(Math.Min(side.p.X, side.q.X) * 4 - 0.02f); x <= (int)Math.Floor(Math.Max(side.p.X, side.q.X) * 4 + 0.02f); x++)
+            {
+                for (var z = (int)Math.Floor(Math.Min(side.p.Z, side.q.Z) * 4 - 0.02f); z <= (int)Math.Floor(Math.Max(side.p.Z, side.q.Z) * 4 + 0.02f); z++)
+                {
+                    if (!cells.TryGetValue((x, z), out var list))
+                    {
+                        cells[(x, z)] = list = new List<(V3 p, V3 q)>();
+                    }
+
+                    list.Add(side);
+                }
+            }
+        }
+
+        bool Met(V3 p, V3 q)
+        {
+            var m = (p + q) * 0.5f;
+            var d = (q - p).Normalized;
+
+            return cells[((int)Math.Floor(m.X * 4), (int)Math.Floor(m.Z * 4))].Exists(f =>
+            {
+                var g = f.q - f.p;
+                var t = Math.Max(0, Math.Min(1, V3.Dot(m - f.p, g) / Math.Max(1e-9f, V3.Dot(g, g))));
+
+                return V3.Dot(g.Normalized, d) < -0.98f && (m - f.p - g * t).Length < 3e-3f;
+            });
+        }
+
+        bool Within(V3 p) => Math.Abs(p.X) < 7.6f && p.Z > 0.2f && p.Z < 7.6f;
+
+        return sides.Count(s => (s.p - s.q).Length > 0.02f && Within(s.p) && Within(s.q) && !Met(s.p, s.q));
     }
 
     static void TimberRules()
@@ -448,6 +773,103 @@ static partial class Program
         Check(icy.Cracked > 0.3f, "stones: fire on frozen stone cracks it");
     }
 
+    static void BushRules()
+    {
+        var meadow = new Meadow();
+        var world = new LivingWorld(meadow, 1000);
+        var n = 0;
+
+        // Each bush on its own ground, ten metres from the last.
+        (BushWounds bush, List<Happening> told) Hit(string kind, float width, float height, Func<V3, Impact> force, int times = 1)
+        {
+            var near = meadow.Bush(kind, 10 * ++n, 10, height, width);
+            var told = new List<Happening>();
+
+            for (var k = 0; k < times; k++)
+            {
+                world.Strike(force(near.Foot));
+                told.AddRange(world.Happenings);
+                world.Happenings.Clear();
+            }
+
+            world.Bushes.TryGetValue(near.Key, out var bush);
+
+            return (bush, told);
+        }
+
+        var side = new V3(1, -0.25f, 0);
+        var (cut, said) = Hit("Shrub_Tall", 2.77f, 1.97f, at => new Impact(ImpactKind.Cut, 14, at + new V3(-1.3f, 0.8f, 0), new V3(1, 0, 0), 1.2f));
+        Check(cut != null && cut.Form == BushForm.Stump && Math.Abs(cut.Cut - 0.8f) < 0.15f && said.Any(h => h.Kind == Happening.What.BushStruck && h.Bush.Cut), $"bush: a blade cuts it off clean at the height it flies ({cut?.Cut:0.00} m)");
+        var (split, _) = Hit("Shrub_Round", 1.93f, 1.16f, at => new Impact(ImpactKind.Cut, 14, at + new V3(0, 1, 0), new V3(0, -1, 0), 1.2f));
+        Check(split != null && split.Split && split.Form == BushForm.Stump, "bush: a chop from above splits it in two");
+        var (blown, blownTold) = Hit("Shrub_Tall", 2.77f, 1.97f, at => new Impact(ImpactKind.Blow, 40, at + new V3(0, 0.8f, 0), side, 1.2f));
+        Check(blown.Form == BushForm.Stump && !blown.Flat && blown.Way.X > 0.9f && blownTold.First(h => h.Kind == Happening.What.BushStruck).Bush.Sprigs >= 4, $"bush: a heavy blow breaks its stems ({blown.Form})");
+        var (light, _) = Hit("Shrub_Tall", 2.77f, 1.97f, at => new Impact(ImpactKind.Blow, 12, at + new V3(0, 0.8f, 0), side, 1.2f));
+        var (weak, _) = Hit("Shrub_Tall", 2.77f, 1.97f, at => new Impact(ImpactKind.Blow, 2, at + new V3(0, 0.8f, 0), side, 1.2f));
+        Check(light.Form == BushForm.Broken && weak.Form == BushForm.Whole, $"bush: a lighter one only breaks one side of it, a man's kick bows it ({light.Form}, {weak.Form})");
+        var (again, _) = Hit("Shrub_Tall", 2.77f, 1.97f, at => new Impact(ImpactKind.Blow, 2, at + new V3(0, 0.8f, 0), side, 1.2f), 6);
+        Check(again.Form == BushForm.Broken, "bush: six kicks do what one blow does");
+        var (flat, _) = Hit("Azalea", 1.91f, 1.2f, at => new Impact(ImpactKind.Blow, 40, at + new V3(0, 0.6f, 0), Down, 1.2f));
+        Check(flat.Form == BushForm.Stump && flat.Flat, "bush: from above it is pressed into a rosette");
+        var (out_, outTold) = Hit("Azalea", 1.91f, 1.2f, at => new Impact(ImpactKind.Blast, 18, at, Down, 3));
+        Check(out_.Form == BushForm.Uprooted && (out_.Lies - new V3(10 * n, 100, 10)).Length > 1.5f, $"bush: a blast under it throws it out with its roots, {(out_.Lies - new V3(10 * n, 100, 10)).Length:0.0} m away");
+        Check(outTold.Any(h => h.Kind == Happening.What.Dug), "bush: and the ground is dug there");
+        var (edge, _) = Hit("Azalea", 1.91f, 1.2f, at => new Impact(ImpactKind.Blast, 18, at + new V3(3.1f, 0, 0), Down, 3));
+        Check(edge.Form == BushForm.Broken || edge.Form == BushForm.Stump || edge.Leans > 0, $"bush: at the blast's edge it is only broken ({edge.Form}, leans {edge.Leans:0.00})");
+        var (cold, _) = Hit("Azalea", 1.91f, 1.2f, at => new Impact(ImpactKind.Cold, 12, at + new V3(0, 0.3f, 0), Down, 4));
+        Check(cold.Form == BushForm.Whole && cold.State.Frozen > 0.8f && cold.Leaves < 0.8f, "bush: cold whitens it and some of the leaves fall");
+        var (wet, wetTold) = Hit("Azalea", 1.91f, 1.2f, at => new Impact(ImpactKind.Water, 8, at + new V3(0, 0.5f, 0), side, 2.6f));
+        Check(wet.Form == BushForm.Whole && wet.State.Wet > 0.5f && wetTold.First(h => h.Kind == Happening.What.BushStruck).Bush.Bows > 0.9f, "bush: a jet of water lays it down, it stands up again");
+        var (gale, _) = Hit("Azalea", 1.91f, 1.2f, at => new Impact(ImpactKind.Wind, 14, at + new V3(0, 0.5f, 0), new V3(1, 0, 0), 9), 3);
+        Check(gale.Form == BushForm.Broken && gale.Leaves < 0.9f, $"bush: a gale breaks it at the third gust ({gale.Form}, hurt {gale.Hurt:0.0})");
+
+        // The pit under the roots.
+        var pit = meadow.Bush("Wild_Rose", 10 * ++n, 10, 1.1f, 2.47f);
+
+        for (var k = 0; k < 6 && !(world.Bushes.TryGetValue(pit.Key, out var p) && p.Form == BushForm.Uprooted); k++)
+        {
+            // A spade's work beside it: the blow itself does not reach the bush.
+            world.Soil.Strike(new Impact(ImpactKind.Blast, 5, pit.Foot + new V3(0.5f, 0, 0), Down, 1.3f));
+            world.Strike(new Impact(ImpactKind.Blast, 2, pit.Foot + new V3(1.9f, 0, 0), Down, 0.8f));
+            world.Happenings.Clear();
+        }
+
+        Check(world.Bushes.TryGetValue(pit.Key, out var hung) && (hung.Form == BushForm.Uprooted || hung.Leans > 0.4f), $"bush: it does not hang over a pit ({hung?.Form}, leans {hung?.Leans:0.00})");
+
+        // Fire.
+        var near1 = meadow.Bush("Shrub_Round", 0, 300, 1.16f, 1.93f);
+        var beside = meadow.Bush("Shrub_Round", 2.4f, 300, 1.16f, 1.93f);
+        meadow.Grass = (x, z) => default;
+        world.Strike(new Impact(ImpactKind.Fire, 6, near1.Foot + new V3(0, 0.4f, 0), Down, 0.8f));
+        Check(world.BushesAlight.Count >= 1, "bush: fire sets it alight");
+        var both = false;
+
+        for (var s = 0; s < 40 * 20; s++)
+        {
+            world.Live(0.05f, 0.0008f, 1.5f, 0, 0, 0);
+            both |= world.BushesAlight.Count == 2;
+        }
+
+        Check(world.Bushes[near1.Key].Form == BushForm.Burnt && world.BushesAlight.Count == 0 && world.Happenings.Any(h => h.Kind == Happening.What.BushBurnt), "bush: it burns out and stands black");
+        Check(both && world.Bushes[beside.Key].Form == BushForm.Burnt, "bush: the one beside it caught from it");
+        world.Happenings.Clear();
+        meadow.Grass = (x, z) => new Fuel { Matter = Matter.Grass, Much = 0.8f, Y = 100 };
+
+        // The save and the days.
+        var read = new LivingWorld(meadow, 1000);
+        read.Load(world.Save());
+        Check(read.Bushes.Count == world.Bushes.Count && read.Bushes[cut.Key].Form == BushForm.Stump && Math.Abs(read.Bushes[cut.Key].Cut - cut.Cut) < 0.01f && (read.Bushes[out_.Key].Lies - out_.Lies).Length < 0.01f, "bush: the save brings them back");
+        world.Day = 30;
+
+        for (var d = 0; d < 29; d++)
+        {
+            world.Live(1, 24, 0, 0, 0, 0);
+        }
+
+        world.Forget((x, z) => false);
+        Check(!world.Bushes.ContainsKey(light.Key) && !world.Bushes.ContainsKey(cut.Key) && world.Bushes.ContainsKey(out_.Key), "bush: broken in ten days, a stump in twenty it is whole again; torn out it is not yet");
+    }
+
     static void FireRules()
     {
         Fire Field(Func<float, float, Fuel> fuel, float wind, float rain, float seconds, out int most, out int burnt, out float head)
@@ -482,6 +904,68 @@ static partial class Program
         Check(held > 10 && held <= 9 * 130, $"fire: bare ground stops it ({held} m²)");
         var f = Field(Dry, 0, 0, 6, out _, out _, out _);
         Check(f.Burning > 0 && f.Quench(new V3(0, 100, 0), 40) > 0 && f.Burning == 0, "fire: water puts it out");
+
+        // The same as the one who walks the mountain throws it: on a meadow in the breeze of a clear day.
+        var meadow = new LivingWorld(new Meadow { Grass = (x, z) => new Fuel { Matter = Matter.Grass, Much = 0.95f, Y = 100 } }, 10000);
+        meadow.Strike(new Impact(ImpactKind.Fire, 6, new V3(0, 100, 0), Down, 1.7f));
+        var story = new List<string>();
+        var first = meadow.Fire.Burning;
+
+        // By the game's own frames, sixty a second.
+        for (var frame = 0; frame <= 3600; frame++)
+        {
+            if (frame % 600 == 0)
+            {
+                story.Add($"{frame / 60} s {meadow.Fire.Burning}+{meadow.Bare.Count}");
+            }
+
+            meadow.Live(1 / 60f, 0, 1.8f, 0, 0, 0);
+        }
+
+        // And until it dies of itself, in calm, in the breeze, in a strong wind, up a slope.
+        string Whole(float wind, float slope, out int metres, out float seconds, out float with)
+        {
+            var place = new Meadow { Shape = (x, z) => 100 + x * slope };
+            place.Grass = (x, z) => new Fuel { Matter = Matter.Grass, Much = 0.95f, Y = place.Shape(x, z) };
+            var world = new LivingWorld(place, 10000);
+            world.Strike(new Impact(ImpactKind.Fire, 6, new V3(0, 100, 0), Down, 1.7f));
+            var most = 0;
+
+            for (seconds = 0; seconds < 400 && world.Fire.Burning > 0; seconds += 0.05f)
+            {
+                world.Live(0.05f, 0, wind, 0, 0, 0);
+                most = Math.Max(most, world.Fire.Burning);
+            }
+
+            var gone = world.Bare.Keys.Select(key => ((float)(int)(key >> 32), (float)(int)(uint)key)).ToList();
+            metres = gone.Count;
+            with = gone.Max(p => p.Item1);
+            var back = gone.Min(p => p.Item1);
+            var side = gone.Max(p => Math.Abs(p.Item2));
+            // Green metres with burnt ones on all four sides.
+            var has = new HashSet<(float, float)>(gone);
+            var isles = 0;
+
+            for (var z = -side; z <= side; z++)
+            {
+                for (var x = back; x <= with; x++)
+                {
+                    isles += !has.Contains((x, z)) && has.Any(p => p.Item2 == z && p.Item1 < x) && has.Any(p => p.Item2 == z && p.Item1 > x) && has.Any(p => p.Item1 == x && p.Item2 < z) && has.Any(p => p.Item1 == x && p.Item2 > z) ? 1 : 0;
+                }
+            }
+
+            return $"{metres} m² in {seconds:0} s, {with:0} m ahead, {-back:0} back, {side:0} aside, {100f * isles / (metres + isles):0} % left green, {most} alight at most";
+        }
+
+        notes.Add($"fire on a meadow, metres alight + burnt out: {string.Join("; ", story)}");
+        notes.Add($"fire dies of itself: calm {Whole(0, 0, out var still, out var long_, out var far0)}");
+        notes.Add($"fire dies of itself: breeze {Whole(1.8f, 0, out var breeze, out _, out _)}");
+        notes.Add($"fire dies of itself: wind 5 m/s {Whole(5, 0, out var blown, out _, out var far5)}");
+        notes.Add($"fire dies of itself: up a slope of 27° {Whole(0, 0.5f, out var uphill, out _, out var farUp)}");
+        Check(first >= 6, $"fire: thrown on a meadow it catches at once ({first} m²)");
+        Check(meadow.Bare.Count > 60, $"fire: and runs on over the grass ({meadow.Bare.Count} m² in a minute)");
+        Check(still > 150 && still < 2500 && long_ < 300, $"fire: on green grass it dies of itself ({still} m² in {long_:0} s)");
+        Check(far5 > far0 * 1.3f && farUp > far0 * 1.1f, $"fire: it goes farther down the wind and up the slope ({far0:0}, {far5:0}, {farUp:0} m)");
     }
 
     static void ChainRules()

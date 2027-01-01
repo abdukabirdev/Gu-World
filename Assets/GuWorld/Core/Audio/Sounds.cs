@@ -71,6 +71,29 @@ namespace GuWorld.Core.Audio
             ["hit_wood"] = v => Struck(Modes.Wood, 170 + 9 * v, 0.32f, v, 0.35f).Normalise(0.75f),
             ["hit_stone"] = v => Struck(Modes.Stone, 250 + 14 * v, 0.24f, v, 0.5f).Normalise(0.75f),
 
+            // ---------------------------------------------------------------- Each earth under a blow and under the foot (Claude/together/design/soil.md, 5)
+            ["dig_turf"] = v => Both(Thud(v, 70, 0.22f), Step(v, 1400, 0.5f, 0.10f), 1).Normalise(0.7f),
+            ["dig_litter"] = v => Step(v, 2400, 1, 0.16f).Normalise(0.5f),
+            ["dig_soil"] = v => Thud(v, 58, 0.28f).Normalise(0.75f),
+            ["dig_clay"] = v => Both(Thud(v, 46, 0.20f), Step(v, 420, 0.8f, 0.12f), 1).Normalise(0.75f),
+            ["dig_sand"] = v => Step(v, 4600, 1.2f, 0.35f).Normalise(0.5f),
+            ["dig_pebble"] = v => Clicks(v, 4 + v % 4, 0.4f, 900, 1500, 0.05f).Normalise(0.65f),
+            ["dig_silt"] = v => Step(v, 380, 1, 0.22f).Normalise(0.6f),
+            ["dig_peat"] = v => Both(Thud(v, 40, 0.30f), Splash(v), 0.3f).Normalise(0.7f),
+            ["dig_scree"] = v => Both(Clicks(v, 6 + v * 2 % 7, 1.2f, 420, 800, 0.08f), Struck(Modes.Stone, 250 + 14 * v, 0.24f, v, 0.5f), 1).Normalise(0.75f),
+            ["dig_rubble"] = v => Struck(Modes.Stone, 180 + 8 * v, 0.18f, v, 0.8f).Normalise(0.75f),
+            ["dig_rocklight"] = v => Struck(Modes.Stone, 310 + 16 * v, 0.26f, v, 0.45f).Normalise(0.8f),
+            ["dig_rockdark"] = v => Struck(Modes.Stone, 190 + 9 * v, 0.30f, v, 0.55f).Normalise(0.85f),
+            ["dig_frost"] = v => Struck(Modes.Stone, 420 + 20 * v, 0.16f, v, 0.6f).Normalise(0.7f),
+            ["step_litter"] = v => Step(v, 2600, 0.9f, 0.09f),
+            ["step_soil"] = v => Step(v, 900, 0.5f, 0.08f),
+            ["step_clay"] = v => Step(v, 480, 0.7f, 0.13f),
+            ["step_sand"] = v => Step(v, 5200, 0.7f, 0.14f),
+            ["step_silt"] = v => Step(v, 520, 0.9f, 0.16f),
+            ["step_peat"] = v => Step(v, 380, 0.8f, 0.20f),
+            ["step_rubble"] = v => Step(v, 2200, 0.6f, 0.07f),
+            ["step_frost"] = v => Step(v, 3600, 0.4f, 0.05f),
+
             // ---------------------------------------------------------------- Beasts
             ["howl"] = Howl,
             ["growl"] = Growl,
@@ -583,6 +606,28 @@ namespace GuWorld.Core.Audio
                 var heel = low.Run(noise.White()) * Envelope.Strike(t, 0.03f) * 2;
                 var knock = body != null ? Modes.At(body, colour * 0.25f, t, seconds) * 0.6f : 0;
                 b.Data[i] = scuff + heel + knock;
+            }
+
+            return b;
+        }
+
+        /// <summary>Two sounds at once, the second so loud.</summary>
+        static Wave Both(Wave one, Wave other, float share)
+        {
+            one.Mix(other, 0, share);
+
+            return one;
+        }
+
+        /// <summary>Stones clicking one against another, a few of them in so many seconds.</summary>
+        static Wave Clicks(int v, int count, float seconds, float low, float high, float each)
+        {
+            var b = new Wave(seconds + each + 0.05f);
+            var random = new Random(7300 + v);
+
+            for (var i = 0; i < count; i++)
+            {
+                b.Mix(Struck(Modes.Stone, low + (high - low) * (float)random.NextDouble(), each, v + i, 0.3f), seconds * i / count + 0.06f * (float)random.NextDouble(), 0.5f + 0.5f * (float)random.NextDouble());
             }
 
             return b;

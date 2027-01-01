@@ -12,6 +12,7 @@ Shader "GuWorld/Sky"
         [MainColor] _BaseColor ("Colour", Color) = (1, 1, 1, 1)
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Source blend", Float) = 5
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Destination blend", Float) = 10
+        [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest ("Drawn where it is (4: nearer than what is there, 5: behind it)", Float) = 4
         _Near ("Gone this near to the eye (metres, 0 never)", Float) = 0
         _Soft ("Fades so many metres before what it runs into (0 not)", Float) = 0
     }
@@ -21,6 +22,7 @@ Shader "GuWorld/Sky"
         Tags { "RenderType" = "Transparent" "Queue" = "Transparent" "RenderPipeline" = "UniversalPipeline" "IgnoreProjector" = "True" }
         Blend [_SrcBlend] [_DstBlend]
         ZWrite Off
+        ZTest [_ZTest]
         Cull Off
 
         Pass
@@ -43,6 +45,7 @@ Shader "GuWorld/Sky"
                 half4 _BaseColor;
                 float _SrcBlend;
                 float _DstBlend;
+                float _ZTest;
                 float _Near;
                 float _Soft;
             CBUFFER_END

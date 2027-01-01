@@ -1,8 +1,8 @@
 // GU World's opened ground: the fine squares laid over the land where a force dug, cut, burnt, soaked or
-// froze it (Scripts/World/Living/SoilPatches). Its unbroken face is the terrain's own ten layers, by the
-// same weights, tiles and light as URP's Terrain Lit gives them (its layers are all rough and unmetalled),
-// so no seam shows. Where the ground was opened it shows what lies there: turf, then the blue-black
-// soil of Qing Mao, then clay with roots, then rock.
+// froze it, or broke a piece out of bare rock (Scripts/World/Living/SoilPatches). Its unbroken face is the terrain's own
+// layers, by the same weights, tiles and light, so no seam shows. Where the ground was opened it shows what lies there, by
+// the bed of the place (Earth.hlsl, Core/Living/Beds): turf and blue-black soil over clay in a meadow, sand and pebbles by
+// the water, peat in the marsh, the fresh break of rock on a wall.
 Shader "GuWorld/Soil"
 {
     Properties
@@ -24,9 +24,6 @@ Shader "GuWorld/Soil"
         _Sizes1("Tile sizes 4-7 (m)", Vector) = (5, 5, 5, 5)
         _Sizes2("Tile sizes 8-9 (m)", Vector) = (5, 5, 5, 5)
         _Tile("The terrain's corner (x, z), its side", Vector) = (0, 0, 500, 0)
-        _SoilTint("Soil", Color) = (0.115, 0.125, 0.165, 1)
-        _ClayTint("Clay", Color) = (0.33, 0.25, 0.19, 1)
-        _RootTint("Roots", Color) = (0.42, 0.31, 0.20, 1)
     }
 
     SubShader
@@ -42,9 +39,6 @@ Shader "GuWorld/Soil"
             float4 _Sizes2;
             float4 _Tile;
             float4 _Control0_TexelSize;
-            half4 _SoilTint;
-            half4 _ClayTint;
-            half4 _RootTint;
         CBUFFER_END
 
         #include "Living.hlsl"
@@ -73,6 +67,7 @@ Shader "GuWorld/Soil"
             #define _ENVIRONMENTREFLECTIONS_OFF
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Mountain.hlsl"
+            #include "Earth.hlsl"
 
             TEXTURE2D(_Control0);
             TEXTURE2D(_Control1);
@@ -89,22 +84,20 @@ Shader "GuWorld/Soil"
             TEXTURE2D(_Splat8);
             TEXTURE2D(_Splat9);
 
-            // On the bare mountain the first layer's picture is not read, and a sampler lives only with its picture.
-            #if defined(GU_MOUNTAIN)
-            #define sampler_Under sampler_GuM0
-            #else
+            #if !defined(GU_MOUNTAIN)
             SAMPLER(sampler_Splat0);
-            #define sampler_Under sampler_Splat0
             #endif
 
             struct Attributes
             {
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
-                // How deep below the land's own face (metres; above it: negative), burnt, wet, frozen.
+                // How far down its bed one sees here (metres; a heap is of what lay under the turf), burnt, wet, frozen.
                 float4 state : TEXCOORD1;
-                // Trodden, how steep the opened ground is, one of the patch's edge.
-                float3 more : TEXCOORD2;
+                // Trodden, how far the ground is opened, one of the patch's edge, how cracked the rock is.
+                float4 more : TEXCOORD2;
+                // The two beds of this square, and how much of the second it is here.
+                float3 beds : TEXCOORD3;
             };
 
             struct Varyings
@@ -114,8 +107,8 @@ Shader "GuWorld/Soil"
                 float3 away : TEXCOORD0;
                 half3 normalWS : TEXCOORD1;
                 float4 state : TEXCOORD2;
-                float2 more : TEXCOORD3;
-                half fog : TEXCOORD4;
+                float4 more : TEXCOORD3;
+                nointerpolation half2 beds : TEXCOORD5;
             };
 
             Varyings Vertex(Attributes input)
@@ -128,8 +121,8 @@ Shader "GuWorld/Soil"
                 output.positionCS = TransformWorldToHClip(positionWS);
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 output.state = input.state;
-                output.more = input.more.xy;
-                output.fog = ComputeFogFactor(output.positionCS.z);
+                output.more = float4(input.more.xy, input.more.w, input.beds.z);
+                output.beds = input.beds.xy;
 
                 return output;
             }
@@ -161,89 +154,185 @@ Shader "GuWorld/Soil"
             }
             #endif
 
-            // A texture from three sides, for walls the flat tiles would smear on.
-            half3 Sides(TEXTURE2D_PARAM(map, take), float3 at, half3 normal, float size)
-            {
-                half3 w = pow(abs(normal), 4);
-                w /= w.x + w.y + w.z;
+            #define GU_SLITS 16
+            // Blades' cuts in bare rock (SoilPatches.Slits): the middle, half the groove's width; along it, one over half its length; out of the rock, how much is chipped off its lips.
+            float4 _GuSlitAt[GU_SLITS];
+            float4 _GuSlitAlong[GU_SLITS];
+            float4 _GuSlitOut[GU_SLITS];
+            float _GuSlits;
 
-                return SAMPLE_TEXTURE2D(map, take, at.zy / size).rgb * w.x + SAMPLE_TEXTURE2D(map, take, at.xz / size).rgb * w.y + SAMPLE_TEXTURE2D(map, take, at.xy / size).rgb * w.z;
-            }
-
-            half Grey(half3 c)
+            // A groove a finger wide, dark at the bottom, its lips chipped pale; it runs over the stone as the blade went, whatever the stone's relief.
+            void Slits(float3 at, float3 px, float3 py, inout half3 albedo, inout half3 risen, inout half smooth)
             {
-                return dot(c, half3(0.3, 0.59, 0.11));
+                int many = (int)_GuSlits;
+
+                for (int i = 0; i < many; i++)
+                {
+                    float3 to = at - _GuSlitAt[i].xyz;
+                    float3 side = cross(_GuSlitAlong[i].xyz, _GuSlitOut[i].xyz);
+                    float run = dot(to, _GuSlitAlong[i].xyz) * _GuSlitAlong[i].w;
+                    float aside = dot(to, side);
+
+                    [branch] if (abs(run) < 1 && abs(aside) < 0.25 && abs(dot(to, _GuSlitOut[i].xyz)) < 1.5)
+                    {
+                        aside += (GuNoise(at * 2.1) - 0.5) * 0.030 + (GuNoise(at * 14) - 0.5) * 0.008;
+                        float off = abs(aside);
+                        // It thins out to its ends.
+                        float thin = sqrt(1 - run * run);
+                        float wide = max(0.0012, max(abs(dot(px, side)), abs(dot(py, side))));
+                        float groove = _GuSlitAt[i].w * thin;
+                        half dark = saturate((groove - off) / wide + 0.5) * saturate(2 * groove / wide);
+                        // Chips of a finger's or a palm's breadth have come off along it.
+                        half chips = GuNoise(at * 7 + 5) * 0.6 + GuNoise(at * 19) * 0.4;
+                        float lip = groove + (0.010 + 0.085 * saturate(chips * 1.9 - 0.55)) * thin * _GuSlitOut[i].w;
+                        half pale = saturate((lip - off) / max(0.004, wide) + 0.5) * saturate(2 * lip / wide) * (1 - dark);
+                        albedo = lerp(albedo, albedo * 1.30 + 0.045, pale * 0.9);
+                        albedo *= 1 - dark * lerp(0.60, 0.92, saturate(1 - off / max(1e-4, groove)));
+                        risen = normalize(risen - side * (sign(aside) * (1.2 * dark + 0.45 * pale)));
+                        smooth *= 1 - 0.7 * max(dark, pale);
+                    }
+                }
             }
 
             half4 Fragment(Varyings input) : SV_Target
             {
                 float3 at = input.away + _WorldSpaceCameraPos;
                 float2 flat = at.xz - _Tile.xy;
+                float3 px = ddx(input.away), py = ddy(input.away);
                 half3 normal = normalize(input.normalWS);
+                half4 state = half4(input.state.yzw, 0);
+
+                // The edges of what is opened are torn; the spoil thins out in lumps with grass between them; a break in rock is sharp (there it is 1 to the very edge).
+                float rough = GuNoise(at * 3.3) * 0.55 + GuNoise(at * 11) * 0.45;
+                half4 marks = SAMPLE_TEXTURE2D_GRAD(_GuMarks, sampler_GuEarths, at.xz * 0.5, px.xz * 0.5, py.xz * 0.5);
+                half bare = smoothstep(marks.r - 0.09, marks.r + 0.09, input.more.y * 1.2) * step(0.001, input.more.y);
+                half3 albedo = 0;
+                half smooth = 0;
+                half gleam = 1;
+                half3 risen = normal;
+                half sunk = 0;
 
                 #if defined(GU_MOUNTAIN)
                 // The bare mountain's ground (MountainGround.shader), to the last dot.
-                half sunk = GuSunk(at);
-                half3 risen;
+                sunk = GuSunk(at);
                 GuFace own = GuLandFace(at, input.away, normal, _Control0, _Control1, sampler_Control0, (flat / _Tile.z * (_Control0_TexelSize.zw - 1) + 0.5) * _Control0_TexelSize.xy, risen);
-                half3 albedo = own.albedo;
-                half smooth = own.smooth;
-                half gleam = lerp(own.gleam, 1, saturate(_GuCover.z));
+                albedo = own.albedo;
+                smooth = own.smooth;
+                gleam = lerp(own.gleam, 1, saturate(_GuCover.z));
                 #else
-                half4 face = Face(flat, ddx(input.away.xz), ddy(input.away.xz));
-                half3 albedo = face.rgb;
-                half smooth = face.a;
-                half gleam = 1;
-                half3 risen = normal;
+                half4 face = Face(flat, px.xz, py.xz);
+                albedo = face.rgb;
+                smooth = face.a;
                 #endif
 
-                // The layers' edges wander, and roots hang into the soil from the turf.
-                float rough = GuNoise(at * 3.3) * 0.6 + GuNoise(at * 11) * 0.4;
-                float deep = input.state.x;
-                // Between the rim and the pit the ground passes the height it had before: it is told for opened by how steep it was made too, or a ring of grass stayed there.
-                float opened = max(max(deep, -deep * 0.8), 0.14 * smoothstep(0.16, 0.50, input.more.y));
-                float bare = smoothstep(0.03, 0.10, opened + (rough - 0.5) * 0.07);
-
-                if (bare > 0.004)
-                {
-                    half earth = Grey(Sides(TEXTURE2D_ARGS(_Splat7, sampler_Under), at, normal, _Sizes1.w * 0.55));
-                    half dirt = Grey(Sides(TEXTURE2D_ARGS(_Splat9, sampler_Under), at, normal, _Sizes2.y * 0.6));
-                    half3 rock = Sides(TEXTURE2D_ARGS(_Splat4, sampler_Under), at, normal, _Sizes1.x * 0.6);
-                    half3 soil = _SoilTint.rgb * (0.45 + 2.1 * earth);
-                    half3 clay = _ClayTint.rgb * (0.5 + 1.7 * dirt);
-
-                    // Roots: thin lines where a stretched noise crosses its middle, thinning with depth.
-                    float2 along = float2(at.x + at.z, at.y);
-                    float root = abs(GuNoise(float3(along.x * 5.1, along.y * 2.2, at.x * 0.7)) - 0.5);
-                    float fine = abs(GuNoise(float3(along.x * 13, along.y * 6, at.z * 2.1)) - 0.5);
-                    float roots = (1 - smoothstep(0.012, 0.035, root)) + 0.6 * (1 - smoothstep(0.01, 0.03, fine));
-                    float wall = saturate(input.more.y * 1.4);
-                    float wander = (rough - 0.5) * 0.35;
-                    half3 under = lerp(soil, _RootTint.rgb * 0.75, saturate(roots) * wall * (1 - smoothstep(0.35, 0.75, deep)) * 0.7);
-                    under = lerp(under, lerp(clay, _RootTint.rgb, saturate(roots) * wall * 0.75), smoothstep(0.60, 0.80, deep + wander));
-                    under = lerp(under, rock, smoothstep(1.95, 2.25, deep + wander));
-
-                    // Pebbles in the soil.
-                    float pebble = smoothstep(0.80, 0.86, GuNoise(at * 7.7 + 31));
-                    under = lerp(under, half3(0.34, 0.35, 0.37) * (0.6 + earth), pebble * 0.6);
-
-                    // A torn fringe of turf at the lip.
-                    float lip = smoothstep(0.02, 0.05, opened) * (1 - smoothstep(0.08, 0.16, opened));
-                    under *= 1 - 0.3 * lip;
-                    albedo = lerp(albedo, under, bare);
-                    smooth *= 1 - bare;
-                }
-
-                half trodden = input.more.x;
-                albedo = lerp(albedo, albedo * 0.72, trodden);
-                half4 state = half4(input.state.yzw, 0);
-
-                // Soaked ground shines in its hollows.
+                // Its own face: trodden, burnt, soaked, frosted.
+                albedo *= 1 - 0.28 * input.more.x;
                 smooth = lerp(smooth, 0.62, saturate(state.y * 1.5 - rough * 0.7));
                 smooth = lerp(smooth, 0.45, saturate(state.z * 1.4 - rough * 0.5));
-                albedo = GuTouched(albedo, state, at);
+                albedo *= 1 - 0.38 * state.y;
+                // Hoarfrost: the grass and the stones show through it, and it ends in patches, not in a line.
+                half rime = saturate((state.z * 1.8 - 0.30 - GuNoise(at * 0.55 + 9) * 0.75 - GuNoise(at * 2.1 + 3) * 0.55) * 2.2);
+                albedo = lerp(albedo, half3(0.50, 0.58, 0.66) * (0.75 + 0.5 * GuNoise(at * 71)), rime * (0.20 + 0.46 * GuNoise(at * 27)));
+                float deep = input.state.x;
+                half hollow = 0;
+                half burnt = 0;
+                half ash = 0;
+
+                [branch] if (state.x > 0.004)
+                {
+                    int top, under;
+                    half past;
+                    GuLayers(input.more.w + (rough - 0.5) * 0.7 > 0.5 ? input.beds.y : input.beds.x, 0, rough, top, under, past);
+
+                    top = past < 0.5 ? top : under;
+
+                    // What lies bare here is rock: fire leaves only soot on it, thinning out by degrees.
+                    [branch] if (top == 10 || top == 11)
+                    {
+                        burnt = smoothstep(0.08, 1.02, state.x * 1.15 + (GuNoise(at * 1.3 + 5) - 0.5) * 0.55 + (rough - 0.5) * 0.30) * 0.92;
+                        albedo *= lerp(half3(1, 1, 1), half3(0.20, 0.18, 0.165), burnt);
+                        smooth = lerp(smooth, 0.05, burnt);
+                        gleam = lerp(gleam, 0.4, burnt);
+                    }
+                    // Coal in the middle with ash in drifts, scorched earth with stubble round it, its edge in tongues, and last the grass singed to rust.
+                    else
+                    {
+                        half heat = state.x * 1.30;
+                        burnt = smoothstep(marks.r - 0.10, marks.r + 0.06, heat);
+                        half scorched = smoothstep(marks.r * 0.72 - 0.16, marks.r * 0.72 + 0.08, heat);
+                        half singed = smoothstep(marks.r * 0.50 - 0.25, marks.r * 0.50 + 0.18, heat);
+                        albedo = lerp(albedo, half3(0.150, 0.098, 0.043) * (0.5 + 3.5 * dot(albedo, half3(0.3, 0.59, 0.11))), singed * 0.8);
+                        albedo = lerp(albedo, half3(0.046, 0.031, 0.019) * (0.55 + 0.9 * rough), scorched * 0.9);
+                        albedo = lerp(albedo, half3(0.0125, 0.0108, 0.0096) * (0.5 + 0.9 * rough), burnt);
+                        // Ash lies thin as a veil, drifted by the wind, thicker here and there by degrees: wherever it had an edge it looked like peeling paint
+                        // or like spots of sunlight. The rain washes it away.
+                        half lies = GuNoise(float3(at.x, 3, at.z) * 0.55) * 0.5 + GuNoise(float3(at.x + at.z * 0.35, 11, at.z) * 1.6) * 0.3 + GuNoise(float3(at.x + at.z * 0.5, 19, at.z * 0.6) * 5.3) * 0.2;
+                        half dusty = 0.72 + 0.56 * GuNoise(float3(at.x, 5, at.z) * 34);
+                        ash = smoothstep(0.40, 0.86, lies) * smoothstep(0.55, 0.95, state.x) * (1 - 0.8 * state.y) * 0.62 * dusty;
+                        albedo = lerp(albedo, half3(0.205, 0.185, 0.166) * (0.72 + 0.35 * lies), saturate(ash));
+                        smooth = lerp(smooth, 0.06, max(burnt, ash));
+                        gleam = lerp(gleam, 0.4, burnt);
+                    }
+                }
+
+                [branch] if (bare > 0.004)
+                {
+                    int bed = input.more.w + (rough - 0.5) * 0.7 > 0.5 ? input.beds.y : input.beds.x;
+                    bool rock;
+                    // The pictures are laid from the side the ground truly faces: by its smoothed normal they ran down the walls of a pit in streaks.
+                    half3 wall = normalize(cross(py, px));
+                    wall = normalize(normal * 0.35 + wall * (dot(wall, normal) < 0 ? -1 : 1));
+                    // Fresh earth is damp, a fresh break of rock dry.
+                    GuEarth earth = GuBedAt(bed, deep, rough, at, px, py, wall, 1, half3(burnt, state.y, state.z), rock);
+
+                    #if defined(GU_MOUNTAIN)
+                    // A fresh break is the same rock as round it, a little lighter: the weather has not been at it.
+                    [branch] if (rock)
+                    {
+                        earth.albedo = lerp(earth.albedo, own.albedo * 1.15 * (0.70 + 0.55 * earth.high), 0.65 * (1 - burnt));
+                    }
+                    #endif
+
+                    // Near by one sees its grain and the small steps it broke by: the wall's own picture is a blur there.
+                    half near = rock ? saturate(1.5 - length(input.away) / 12) : 0;
+
+                    [branch] if (near > 0.01)
+                    {
+                        GuEarth grain = GuEarthAt(10, at * 5.7 + 3.1, px * 5.7, py * 5.7, wall, 0, 0);
+                        earth.albedo *= lerp(1, 0.62 + 0.76 * grain.high, near);
+                        earth.bump += grain.bump * (0.9 * near);
+                        earth.high = lerp(earth.high, grain.high, 0.5 * near);
+                    }
+
+                    earth.albedo = lerp(earth.albedo, half3(0.205, 0.185, 0.166) * 0.9, saturate(ash) * 0.9);
+                    // No cut is one flat colour: lumps stand out of it, damp and dry by turns, darker the farther down.
+                    earth.albedo *= rock ? 0.80 + 0.35 * earth.high : (0.58 + 0.75 * earth.high) * (0.80 + 0.40 * GuNoise(at * 1.9 + 7)) * (1 - 0.30 * saturate(deep * 0.6) * saturate(1.3 - normal.y));
+                    earth.albedo *= 1 - 0.22 * input.more.x;
+                    albedo = lerp(albedo, earth.albedo, bare);
+                    // What is charred is dull: wet earth shines, soot does not.
+                    smooth = lerp(smooth, lerp(earth.smooth, 0.05, burnt), bare);
+                    gleam = lerp(gleam, 1 - 0.7 * burnt, bare);
+                    risen = normalize(lerp(risen, normalize(normal + earth.bump), bare));
+                    hollow = bare * (1 - 0.35 * earth.high);
+
+                    // Rime on what is frozen hard.
+                    albedo = lerp(albedo, half3(0.60, 0.69, 0.78), bare * saturate(state.z * 1.3 - 0.55) * smoothstep(0.50, 0.72, GuNoise(at * 23) * 0.6 + earth.high * 0.4) * saturate(normal.y));
+                }
+
+                [branch] if (input.more.z > 0.01)
+                {
+                    half crack = GuCracks(at, px, py, normal, input.more.z);
+                    albedo *= 1 - 0.74 * crack;
+                    smooth *= 1 - crack;
+                }
+
+                [branch] if (_GuSlits > 0.5)
+                {
+                    Slits(at, px, py, albedo, risen, smooth);
+                }
+
                 half3 facing = normal;
-                normal = normalize(lerp(risen, normal, bare));
+                normal = risen;
 
                 #if defined(GU_MOUNTAIN)
                 half snow = GuWeather(at, facing, bare, albedo, smooth);
@@ -263,7 +352,7 @@ Shader "GuWorld/Soil"
                 surface.albedo = albedo;
                 surface.smoothness = smooth;
                 surface.specular = 0.04 * lerp(gleam, 1, saturate(state.y * 1.5));
-                surface.occlusion = 1 - 0.45 * saturate(deep * 0.7) * bare;
+                surface.occlusion = 1 - 0.55 * saturate(deep * 0.8) * hollow;
                 surface.alpha = 1;
                 half4 colour = UniversalFragmentPBR(inputData, surface);
 
@@ -272,7 +361,7 @@ Shader "GuWorld/Soil"
                 colour.rgb = GuAir(lerp(min(sky, colour.rgb), colour.rgb, GuSunAt(at)), at);
                 colour.rgb = lerp(colour.rgb, half3(0.006, 0.020, 0.021), sunk);
                 #else
-                colour.rgb = MixFog(colour.rgb, input.fog);
+                colour.rgb = MixFog(colour.rgb, ComputeFogFactor(input.positionCS.z * input.positionCS.w));
                 #endif
 
                 return half4(colour.rgb, 1);

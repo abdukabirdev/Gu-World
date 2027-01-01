@@ -91,6 +91,8 @@ Shader "GuWorld/Rock"
                 half4 colour : COLOR;
                 float3 own : TEXCOORD4;
                 half3 normalOS : TEXCOORD5;
+                // What became of the ground it lies on.
+                half4 ground : TEXCOORD6;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -112,6 +114,7 @@ Shader "GuWorld/Rock"
                 output.uv = input.uv;
                 output.fog = half2(GuFar(positionWS, output.positionCS.z), GuSunAt(positionWS));
                 output.colour = input.colour;
+                output.ground = GuGroundAt(positionWS.xz);
 
                 return output;
             }
@@ -122,6 +125,7 @@ Shader "GuWorld/Rock"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
                 float3 positionWS = input.away + _WorldSpaceCameraPos;
+                half4 state = GuBeside(_State, input.ground, input.normalWS.y, 0);
                 float3 at = input.own / _Tile;
                 float3 share = pow(abs(normalize(input.normalOS)), 5);
                 share /= share.x + share.y + share.z;
@@ -162,7 +166,7 @@ Shader "GuWorld/Rock"
                 // The mountain's moss is no brighter than its meadows.
                 moss = _GuCover.x == 0 ? moss : lerp(dot(moss, half3(0.3, 0.59, 0.11)), moss, 0.58) * 0.82;
                 half shade = lerp(1, 0.2 + 0.8 * input.colour.g, _Moss);
-                half3 albedo = GuTouched(lerp(rock, moss, cover * saturate(1 - _State.x * 2)) * shade, _State, input.own);
+                half3 albedo = GuTouched(lerp(rock, moss, cover * saturate(1 - state.x * 2)) * shade, state, input.own);
                 float height = lerp(height0, 0.75, cover * 0.7) * _Bump;
 
                 // The relief: the normal turned by the height's slopes across the screen (no tangents needed).

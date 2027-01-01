@@ -100,6 +100,8 @@ namespace GuWorld.Core.Gen.Flora
         public MeshData Collision;
         /// <summary>The trunk and the limbs one can climb, for the climber.</summary>
         public List<TreeLimb> Climb = new List<TreeLimb>();
+        /// <summary>The limbs of a model whose file tells none to climb by: they are still to be broken off (Core/Living/Boughs.cs).</summary>
+        public List<TreeLimb> Boughs = new List<TreeLimb>();
         /// <summary>The way up a model made by hand, foothold by foothold, each within a jump of the last (empty when it cannot be climbed).</summary>
         public V3[] Steps = new V3[0];
         public int Limbs, Cards;

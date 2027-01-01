@@ -92,6 +92,9 @@ Shader "GuWorld/TreeBark"
                 half2 fog : TEXCOORD3;
                 half4 colour : COLOR;
                 float3 own : TEXCOORD4;
+                // What became of the ground at its foot, and how high over the foot this is.
+                half4 ground : TEXCOORD5;
+                half high : TEXCOORD6;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -113,6 +116,8 @@ Shader "GuWorld/TreeBark"
                 output.uv = input.uv;
                 output.fog = half2(GuFar(positionWS, output.positionCS.z), GuSunAt(positionWS));
                 output.colour = input.colour;
+                output.high = positionWS.y - foot.y;
+                output.ground = output.high < 3 ? GuGroundAt(positionWS.xz) : 0;
 
                 return output;
             }
@@ -123,8 +128,9 @@ Shader "GuWorld/TreeBark"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
                 float3 positionWS = input.away + _WorldSpaceCameraPos;
-                float2 uv = input.uv;
-                float2 mossUV = uv * _MossTile;
+                // Whole times round the trunk, whatever its picture: no seam.
+                float2 uv = input.uv * _BaseMap_ST.xy;
+                float2 mossUV = input.uv * _MossTile;
                 half3 bark = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uv).rgb * _BaseColor.rgb;
                 half barkHeight = SAMPLE_TEXTURE2D(_HeightMap, sampler_BaseMap, uv).r;
                 half3 moss = SAMPLE_TEXTURE2D(_MossMap, sampler_BaseMap, mossUV).rgb;
@@ -134,7 +140,7 @@ Shader "GuWorld/TreeBark"
 
                 // Moss where the vertices call for it, creeping up out of the bark's hollows first.
                 half cover = saturate((input.colour.r * 2 - 1 + (mossHeight - 0.5) * 0.9 + (0.5 - barkHeight) * 0.5) * 3 + 0.5);
-                half4 state = GuClimbed(_State, _Fire, input.own);
+                half4 state = GuBeside(GuClimbed(_State, _Fire, input.own), input.ground, input.normalWS.y, input.high);
                 half3 albedo = GuTouched(lerp(bark, moss, cover * saturate(1 - state.x * 2)) * input.colour.g, state, input.own);
                 // The relief is read a step coarser than the picture: between two dots its finest grain is only noise, and the sun made black specks of it.
                 half barkLies = SAMPLE_TEXTURE2D_BIAS(_HeightMap, sampler_BaseMap, uv, 1.6).r;
@@ -160,6 +166,7 @@ Shader "GuWorld/TreeBark"
                 float det = dot(dpx, r1);
                 half2 steps = half2(ddx(height), ddy(height));
                 float2 dx = ddx(uv), dy = ddy(uv);
+                float2 mx = ddx(mossUV), my = ddy(mossUV);
 
                 // Near by every dot of the screen asks for its own slope.
                 [branch] if (input.positionCS.w < 15)
@@ -175,14 +182,14 @@ Shader "GuWorld/TreeBark"
 
                     [branch] if (coverLies > 0.02)
                     {
-                        own += GuSteps(TEXTURE2D_ARGS(_MossHeight, sampler_BaseMap), mossUV, dx * _MossTile, dy * _MossTile, mossWide, 3) * (0.45 * coverLies);
+                        own += GuSteps(TEXTURE2D_ARGS(_MossHeight, sampler_BaseMap), mossUV, mx, my, mossWide, 3) * (0.45 * coverLies);
                     }
 
                     own *= 1 - close;
 
                     [branch] if (close > 0.02)
                     {
-                        own += GuSteps(TEXTURE2D_ARGS(_MossHeight, sampler_BaseMap), mossUV * 2.7, dx * (_MossTile * 2.7), dy * (_MossTile * 2.7), mossWide, 1.6) * (0.2 * close);
+                        own += GuSteps(TEXTURE2D_ARGS(_MossHeight, sampler_BaseMap), mossUV * 2.7, mx * 2.7, my * 2.7, mossWide, 1.6) * (0.2 * close);
                     }
 
                     steps = lerp(own * _Bump, steps, smoothstep(11, 15, input.positionCS.w));
@@ -193,6 +200,7 @@ Shader "GuWorld/TreeBark"
                 slope *= min(1, 1.3 / max(1e-4, length(slope)));
                 normal = normalize(normal - slope);
 
+                albedo = GuAshen(albedo, state, normal.y, input.own);
                 albedo = GuCovered(albedo, positionWS, normal.y, 0.35);
                 float4 shadowCoord = TransformWorldToShadowCoord(positionWS);
                 Light main = GetMainLight(shadowCoord, positionWS, half4(1, 1, 1, 1));
@@ -212,7 +220,7 @@ Shader "GuWorld/TreeBark"
                 LIGHT_LOOP_END
                 #endif
 
-                half3 colour = albedo * (light + ambient) + GuEmbers(state, _Fire, input.own, smoothstep(0.40, 0.14, barkHeight));
+                half3 colour = albedo * (light + ambient) + GuEmbers(state, _Fire, input.own, smoothstep(0.30, 0.10, barkHeight));
                 colour = GuMisted(colour, input.fog.x);
 
                 return half4(colour, 1);

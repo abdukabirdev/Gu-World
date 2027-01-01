@@ -197,6 +197,10 @@ namespace GuWorld.Core.Gen.Flora
             {
                 Pale(model, 1.5f);
             }
+            else if (kind == "shrub" && Array.Exists(Bushes, one => one.Name == model.Name))
+            {
+                Clean(model);
+            }
 
             model.Collision = Solid(data, ref at);
             var limbs = data[at++];
@@ -218,6 +222,13 @@ namespace GuWorld.Core.Gen.Flora
             }
 
             model.Limbs = limbs;
+
+            // The firs' files tell a dozen thick ones of two hundred, or none.
+            if ((limbs == 0 || model.Name.StartsWith("Fir")) && model.TrunkRadius > 0.06f && model.Height > 4 && levels > 1 && !model.Name.StartsWith("Bamboo"))
+            {
+                model.Boughs = Living.TreeCut.Find(model.Lods[0], model.Height, model.TrunkRadius);
+            }
+
             var steps = data[at++];
             model.Steps = new V3[steps];
 
@@ -231,6 +242,12 @@ namespace GuWorld.Core.Gen.Flora
                 // The trunk itself is climbed too, up to where it thins.
                 var trunk = new TreeLimb { Points = new[] { new V3(0, 0, 0), new V3(0, model.Height * 0.55f, 0) }, Radii = new[] { model.TrunkRadius, model.TrunkRadius * 0.55f } };
                 model.Climb.Insert(0, trunk);
+            }
+
+            if (species?.Models != null && model.TrunkRadius > 0.02f && Array.Exists(species.Models, one => one.Name == model.Name))
+            {
+                // While its meshes are here, and not on the thread that draws.
+                Living.TreeShape.Of(model);
             }
 
             return model;
@@ -293,6 +310,34 @@ namespace GuWorld.Core.Gen.Flora
                     for (var i = 0; i < part.Mesh.VertexCount; i++)
                     {
                         part.Mesh.Colours[i * 4 + 3] = (float)Math.Pow(Noise.Clamp01(part.Mesh.Positions[i * 3 + 1] / model.Height), 1.2);
+                    }
+                }
+            }
+        }
+
+        /// <summary>The whole bushes' stems tell their shade by the red, which the bark's shader takes for moss: it goes to the green, where it reads the shade.</summary>
+        static void Clean(TreeModel model)
+        {
+            var done = new HashSet<TreeLod>();
+
+            foreach (var level in model.Lods)
+            {
+                if (!done.Add(level))
+                {
+                    continue;
+                }
+
+                foreach (var part in level.Parts)
+                {
+                    if (!part.Material.StartsWith("bark:"))
+                    {
+                        continue;
+                    }
+
+                    for (var i = 0; i < part.Mesh.Colours.Count; i += 4)
+                    {
+                        part.Mesh.Colours[i + 1] = Noise.Clamp01(part.Mesh.Colours[i] * 1.5f);
+                        part.Mesh.Colours[i] = 0;
                     }
                 }
             }

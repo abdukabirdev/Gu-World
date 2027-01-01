@@ -21,6 +21,19 @@ namespace GuWorld.Core.Living
         /// <summary>Whether it has those two sets.</summary>
         public readonly bool Stemmed;
         public List<int>[] Parts;
+        /// <summary>Of a tree: the limb each vertex belongs to, -1 the trunk (<see cref="TreeCut.Own"/>); null where nobody asked.</summary>
+        public List<int> Owner;
+        /// <summary>Which of its parts is the faces of the cuts made in it: another cut lays its own there too. -1: it is whole yet.</summary>
+        public int Faces = -1;
+
+        /// <summary>One more part, empty; its number.</summary>
+        public int Another()
+        {
+            Array.Resize(ref Parts, Parts.Length + 1);
+            Parts[Parts.Length - 1] = new List<int>();
+
+            return Parts.Length - 1;
+        }
 
         public CutMesh(int parts, bool stemmed = false)
         {
@@ -42,6 +55,7 @@ namespace GuWorld.Core.Living
             Colour.Add(g);
             Colour.Add(b);
             Colour.Add(a);
+            Owner?.Add(-1);
 
             if (Stemmed)
             {
@@ -75,7 +89,31 @@ namespace GuWorld.Core.Living
                 Way[made * 4 + k] = from.Way[v * 4 + k];
             }
 
+            if (Owner != null && from.Owner != null)
+            {
+                Owner[made] = from.Owner[v];
+            }
+
             return made;
+        }
+
+        /// <summary>Another mesh of the same parts joins this one.</summary>
+        public void Append(CutMesh other)
+        {
+            var map = new int[other.At.Count];
+
+            for (var v = 0; v < map.Length; v++)
+            {
+                map[v] = Copy(other, v);
+            }
+
+            for (var p = 0; p < other.Parts.Length && p < Parts.Length; p++)
+            {
+                foreach (var v in other.Parts[p])
+                {
+                    Parts[p].Add(map[v]);
+                }
+            }
         }
 
         /// <summary>
@@ -104,6 +142,11 @@ namespace GuWorld.Core.Living
             {
                 Stem[made * 4 + k] = from.Stem[a * 4 + k] + (from.Stem[b * 4 + k] - from.Stem[a * 4 + k]) * t;
                 Way[made * 4 + k] = from.Way[a * 4 + k] + (from.Way[b * 4 + k] - from.Way[a * 4 + k]) * t;
+            }
+
+            if (Owner != null && from.Owner != null)
+            {
+                Owner[made] = from.Owner[a];
             }
 
             return made;
@@ -155,20 +198,25 @@ namespace GuWorld.Core.Living
 
         /// <param name="card">For each part: true for cards of foliage.</param>
         /// <param name="every">Close every ring, those inside another too (stones; in a tree they are limbs' roots inside the trunk).</param>
-        /// <returns>The piece the normal points away from (the stump), the piece it points into, and how thick the biggest cut is. Each has one more part than the mesh: the cut itself, last.</returns>
-        public static (CutMesh below, CutMesh above, float radius) Cut(CutMesh mesh, V3 at, V3 normal, bool[] card = null, bool every = false)
+        /// <param name="limbs">Of a tree: the side each of its limbs goes to whole (above 0: with the upper piece), instead of being cut by the plane; 0: it is cut.</param>
+        /// <param name="into">The part the faces of this cut go into, whatever part the others have; -1: with the others.</param>
+        /// <param name="foliage">The side all the foliage goes to, wherever it is (above 0: with the upper piece); 0: each card by its own place.</param>
+        /// <returns>The piece the normal points away from (the stump), the piece it points into, and how thick the biggest cut is. Each has one more part than the mesh (unless that has been cut before): the cut itself, last.</returns>
+        public static (CutMesh below, CutMesh above, float radius) Cut(CutMesh mesh, V3 at, V3 normal, bool[] card = null, bool every = false, float[] limbs = null, int into = -1, float foliage = 0)
         {
             normal = normal.Normalized;
             var parts = mesh.Parts.Length;
-            var below = new CutMesh(parts + 1, mesh.Stemmed);
-            var above = new CutMesh(parts + 1, mesh.Stemmed);
+            var faces = into >= 0 ? into : mesh.Faces >= 0 ? mesh.Faces : parts;
+            var known = into >= 0 ? mesh.Faces : faces;
+            var below = new CutMesh(Math.Max(parts, faces + 1), mesh.Stemmed) { Faces = known, Owner = mesh.Owner != null ? new List<int>() : null };
+            var above = new CutMesh(Math.Max(parts, faces + 1), mesh.Stemmed) { Faces = known, Owner = mesh.Owner != null ? new List<int>() : null };
             var side = new float[mesh.At.Count];
             var toBelow = new int[mesh.At.Count];
             var toAbove = new int[mesh.At.Count];
 
             for (var i = 0; i < side.Length; i++)
             {
-                side[i] = V3.Dot(mesh.At[i] - at, normal);
+                side[i] = limbs != null && mesh.Owner != null && mesh.Owner[i] >= 0 && mesh.Owner[i] < limbs.Length && limbs[mesh.Owner[i]] != 0 ? limbs[mesh.Owner[i]] : V3.Dot(mesh.At[i] - at, normal);
 
                 // A point on the plane itself is moved off it, so that no triangle is cut into slivers.
                 if (Math.Abs(side[i]) < 1e-5f)
@@ -187,6 +235,16 @@ namespace GuWorld.Core.Living
 
                 if (card != null && p < card.Length && card[p])
                 {
+                    if (foliage != 0)
+                    {
+                        foreach (var v in t)
+                        {
+                            (foliage > 0 ? above : below).Parts[p].Add(Map(mesh, foliage > 0 ? above : below, foliage > 0 ? toAbove : toBelow, v));
+                        }
+
+                        continue;
+                    }
+
                     Cards(mesh, t, side, below, above, toBelow, toAbove, p);
 
                     continue;
@@ -199,11 +257,11 @@ namespace GuWorld.Core.Living
 
                     if (up == 0 || up == 3)
                     {
-                        var into = up == 0 ? below : above;
+                        var piece = up == 0 ? below : above;
                         var map = up == 0 ? toBelow : toAbove;
-                        into.Parts[p].Add(Map(mesh, into, map, a));
-                        into.Parts[p].Add(Map(mesh, into, map, b));
-                        into.Parts[p].Add(Map(mesh, into, map, c));
+                        piece.Parts[p].Add(Map(mesh, piece, map, a));
+                        piece.Parts[p].Add(Map(mesh, piece, map, b));
+                        piece.Parts[p].Add(Map(mesh, piece, map, c));
 
                         continue;
                     }
@@ -233,7 +291,7 @@ namespace GuWorld.Core.Living
                 }
             }
 
-            var radius = Close(edges, normal, below, above, parts, every);
+            var radius = Close(edges, normal, below, above, faces, every);
 
             return (below, above, radius);
         }
@@ -505,6 +563,19 @@ namespace GuWorld.Core.Living
             return inside;
         }
 
+        /// <summary>
+        /// Where a point of a cut lies on the picture of its rings, whose bark is at the rim. A trunk is not round: its buttresses
+        /// and corners reach past the circle of its section, and would show nothing but the black of that bark; they are drawn in.
+        /// </summary>
+        public static Vec2 Rings(float x, float y, float radius)
+        {
+            var wide = Math.Max(1e-3f, radius * 1.12f);
+            var far = (float)Math.Sqrt(x * x + y * y) / wide;
+            var k = (far > 0.86f ? 0.86f / far : 1) * 0.5f / wide;
+
+            return new Vec2(0.5f + x * k, 0.5f + y * k);
+        }
+
         /// <summary>A face over a ring: cut into triangles by its ears, so that buttressed trunks and lying ends close well too. The rings of the wood run round its middle.</summary>
         static void Face(CutMesh mesh, int part, List<int> ring, List<V3> corners, V3 centre, V3 normal, V3 u, V3 w, float radius, float area, bool turned)
         {
@@ -516,7 +587,7 @@ namespace GuWorld.Core.Living
                 var p = corners[i] - centre;
                 float x = V3.Dot(p, u), y = V3.Dot(p, w);
                 points.Add(new Vec2(x, y));
-                mesh.Add(corners[i], normal, new Vec2(0.5f + 0.5f * x / Math.Max(1e-3f, radius * 1.12f), 0.5f + 0.5f * y / Math.Max(1e-3f, radius * 1.12f)), 0, 1, 0, 0.5f);
+                mesh.Add(corners[i], normal, Rings(x, y, radius), 0, 1, 0, 0.5f);
             }
 
             var left = new List<int>();
@@ -648,6 +719,7 @@ namespace GuWorld.Core.Living
             }
 
             mesh.Parts = new[] { mesh.Parts[0], mesh.Parts[1] };
+            mesh.Faces = -1;
         }
 
         static float Volume(CutMesh mesh)

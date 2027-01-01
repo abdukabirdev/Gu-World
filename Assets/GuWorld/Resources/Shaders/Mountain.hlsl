@@ -134,6 +134,9 @@ half2 GuLair(float3 at)
     return any(abs(over - 0.5) > 0.5) ? 0 : SAMPLE_TEXTURE2D_LOD(_GuDenMap, gu_trilinear_repeat_sampler, over, 0).rg;
 }
 
+// A bolt that stands these few frames in the sun's place (MountainAir): where it is, how many metres its light goes; w 0: none.
+float4 _GuBolt;
+
 // How much of the sun comes down to a place: the clouds' shadows drift over, the mountain throws its own.
 half GuSunAt(float3 at)
 {
@@ -152,7 +155,9 @@ half GuSunAt(float3 at)
         sun *= lerp(1, shade, _GuShadeIs.x);
     }
 
-    return sun;
+    float3 off = (at - _GuBolt.xyz) / max(1, _GuBolt.w);
+
+    return _GuBolt.w > 0.5 ? saturate(1.15 - dot(off, off)) : sun;
 }
 
 // The air between: near by as the engine's linear fog has it, far off it thickens ever more slowly, so the ranges stay behind one another.
@@ -267,6 +272,9 @@ struct GuFace
     half gleam;
 };
 
+// The rock of Qing Mao is grey and cold: its pictures were taken in warm light, and looked like sand.
+static const half3 GU_ROCK = half3(0.76, 0.84, 0.92);
+
 // The picture of the whole mountain, and how it lies.
 half3 GuAfar(float3 at, out half3 normal)
 {
@@ -275,6 +283,9 @@ half3 GuAfar(float3 at, out half3 normal)
     half2 rise = packed * abs(packed) * 3;
     normal = normalize(half3(-rise.x, 1, -rise.y));
     half3 c = SAMPLE_TEXTURE2D(_GuLand, sampler_GuLand, over).rgb;
+    half most = max(c.r, max(c.g, c.b));
+    // What has hardly a colour of its own there is rock.
+    c *= lerp(1, GU_ROCK, smoothstep(0.46, 0.24, (most - min(c.r, min(c.g, c.b))) / max(0.01, most)));
     float d = distance(at, _WorldSpaceCameraPos);
 
     // Its dots are eight metres: nearer than a kilometre or two the layers' own pictures, many times enlarged, give back the grain.
@@ -425,7 +436,7 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
 
         // Beds of paler and darker stone, one over another.
         half bed = GuPatch(float2(at.y * 0.23 + GuPatch(at.xz * 0.02) * 3, 0.5)) - 0.5;
-        c.rgb *= 1 + bed * 0.35;
+        c.rgb *= (1 + bed * 0.35) * GU_ROCK;
         half light = dot(c.rgb, half3(0.3, 0.59, 0.11));
         half k = a.z * (0.12 + 2.6 * light);
         sum += half4(c.rgb, 0.16) * k;

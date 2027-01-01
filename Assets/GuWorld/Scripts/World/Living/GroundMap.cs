@@ -9,7 +9,7 @@ namespace GuWorld.World
     /// </summary>
     public sealed class GroundMap
     {
-        const int Size = 128;
+        const int Size = 192;
         const float Dot = 0.5f;
         static readonly int MapId = Shader.PropertyToID("_GuGround"), AtId = Shader.PropertyToID("_GuGroundAt");
 

@@ -273,7 +273,12 @@ Shader "GuWorld/TreeLeaf"
                 [branch] if (_Fire.x > 0.01)
                 {
                     half rim = saturate(1 - (texel.a - _Cutoff) * 4) * saturate(1 - left * 9) * saturate(1.3 - far / 30);
-                    colour = lerp(colour, colour * 0.25, saturate(1 - left * 5)) + GuEmbers(half4(1, 0, 0, 0), _Fire, input.own, rim);
+                    colour *= 1 - 0.75 * saturate(1 - left * 5);
+
+                    [branch] if (rim > 0.01)
+                    {
+                        colour += GuEmbers(half4(1, 0, 0, 0), _Fire, input.own, rim);
+                    }
                 }
 
                 colour = GuMisted(colour, input.fog.x);

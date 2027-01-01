@@ -55,7 +55,10 @@ namespace GuWorld.World
 
         static readonly (Key key, Sky sky)[] skies = { (Key.Digit1, Sky.Clear), (Key.Digit2, Sky.Cloudy), (Key.Digit3, Sky.Rain), (Key.Digit4, Sky.Storm), (Key.Digit5, Sky.Fog), (Key.Digit6, Sky.Snow) };
 
-        int force, spot;
+        /// <summary>Where the blow comes from: as one looks; from above; from below; from every side at once.</summary>
+        static readonly (Side side, string name)[] sides = { (Side.Level, "прямо"), (Side.Above, "сверху"), (Side.Below, "снизу"), (Side.Round, "со всех сторон") };
+
+        int force, side, spot;
         float bolt = 6;
         bool shown = true;
         float wait;
@@ -227,11 +230,11 @@ namespace GuWorld.World
         {
             canvas = UiKit.Canvas("Empty map", 5);
             canvas.transform.SetParent(transform, false);
-            veil = Veil(canvas.transform, 0, 700, 232);
+            veil = Veil(canvas.transform, 0, 700, 262);
             where = UiKit.Label("", canvas.transform, 26, UiKit.GoldText).Shadowed();
             where.rectTransform.TopLeft(36, 30, 900, 36);
             help = UiKit.Label("", canvas.transform, 19, UiKit.Text2, TextAnchor.UpperLeft).Shadowed();
-            help.rectTransform.TopLeft(36, 72, 760, 250);
+            help.rectTransform.TopLeft(36, 72, 760, 280);
             help.lineSpacing = 1.15f;
             said = UiKit.Label("", canvas.transform, 24, UiKit.Text, TextAnchor.LowerCenter).Shadowed();
             said.rectTransform.anchorMin = said.rectTransform.anchorMax = new Vector2(0.5f, 0);
@@ -275,6 +278,7 @@ namespace GuWorld.World
                         "1–6 — погода: ясно, облачно, дождь, гроза, туман, снег · 0 — сама\n" +
                         "T — на час вперёд · N — другое место\n" +
                         $"Левая кнопка — сила: {forces[force].Name} · Q, E — другая\n" +
+                        $"R — откуда бить: {sides[side].name}\n" +
                         $"V — что грузить: {(Gaze.Only ? "перед глазами" : "круг")} · C — счётчики\n" +
                         "H — убрать подсказки · Esc — меню";
         }
@@ -375,6 +379,13 @@ namespace GuWorld.World
                 wait = 0;
             }
 
+            if (Keys.Down(Key.R))
+            {
+                side = (side + 1) % sides.Length;
+                Game.Say("Бить " + sides[side].name);
+                wait = 0;
+            }
+
             if (Keys.Down(Key.N) && !Wanderer.Instance.Held)
             {
                 spot = (spot + 1) % Spots.Length;
@@ -384,7 +395,7 @@ namespace GuWorld.World
 
             if (Keys.LeftDown && !Wanderer.Instance.Held)
             {
-                Strike(forces[force], Game.Rig.transform.position, Game.Rig.transform.forward);
+                Strike(forces[force], Game.Rig.transform.position, Game.Rig.transform.forward, sides[side].side);
             }
         }
 
@@ -425,48 +436,113 @@ namespace GuWorld.World
                 }
             }
 
-            Lightning.Strike(at + Vector3.up * (close ? 130 : 480) + new Vector3(Random.Range(-30f, 30f), 0, Random.Range(-30f, 30f)), at + Vector3.up * tall);
+            Lightning.Strike(at + Vector3.up * (close ? 130 : 480) + new Vector3(Random.Range(-30f, 30f), 0, Random.Range(-30f, 30f)), at + Vector3.up * tall, tall > 1 ? at : (Vector3?)null);
             Atmosphere.Lighten();
 
             if (close)
             {
-                LivingField.Strike(new Impact(ImpactKind.Lightning, 9, LivingField.To(at + Vector3.up * Mathf.Min(1.5f, tall)), LivingField.To(Vector3.down), 2.4f));
+                LivingField.Strike(new Impact(ImpactKind.Lightning, 9, LivingField.To(at + Vector3.up * tall * 0.97f), LivingField.To(Vector3.down), 2.4f));
             }
         }
 
         /// <summary>The left button's own strike with the force of a kind, from any eye (the autotest strikes as the player does). False: it met nothing.</summary>
-        public bool Shoot(ImpactKind kind, Vector3 eye, Vector3 way)
+        public bool Shoot(ImpactKind kind, Vector3 eye, Vector3 way, Side from = Side.Level)
         {
             foreach (var one in forces)
             {
                 if (one.Kind == kind)
                 {
-                    return Strike(one, eye, way);
+                    return Strike(one, eye, way, from);
                 }
             }
 
             return false;
         }
 
-        bool Strike(in Force with, Vector3 eye, Vector3 way)
+        bool Strike(in Force with, Vector3 eye, Vector3 way, Side from)
         {
-            if (!Physics.Raycast(eye + way * 0.4f, way, out var hit, 70, ~0, QueryTriggerInteraction.Ignore))
+            var far = 70f;
+            var solid = Physics.Raycast(eye + way * 0.4f, way, out var hit, far, ~0, QueryTriggerInteraction.Ignore);
+            far = solid ? hit.distance + 0.4f : far;
+            // Bushes have no solids: the look is held against their shapes.
+            var bush = Forest.ShrubOn(eye, way, ref far, out var shrub);
+            // So have the thin boughs and their leaves.
+            var limb = LivingField.LimbOn(eye, way, ref far, out var on);
+            bush &= !limb;
+            // A blade is wide, so is a gust: it meets the trunk it passes, not only what one looks at.
+            var wide = from != Side.Level ? 0 : with.Kind == ImpactKind.Cut ? 0.9f : with.Kind == ImpactKind.Wind ? 1.5f : with.Kind == ImpactKind.Blow ? 0.45f : 0;
+            var trunk = wide > 0 && LivingField.TrunkOn(eye, way, wide, ref far, out on);
+            limb |= trunk;
+            bush &= !trunk;
+
+            if (!solid && !bush && !limb)
             {
                 return false;
             }
 
-            var at = hit.point;
-            var ground = at.y < Ground.SampleHeight(at) + 0.6f;
+            var at = limb ? on : bush ? eye + way * far : hit.point;
+            var under = Ground.SampleHeight(at);
+            var level = Vector3.ProjectOnPlane(way, Vector3.up);
+            level = level.sqrMagnitude > 0.01f ? level.normalized : Vector3.forward;
             var goes = with.Along ? (with.Kind == ImpactKind.Cut ? new Vector3(way.x, way.y * 0.3f, way.z) : way).normalized : Vector3.down;
+
+            if (with.Kind == ImpactKind.Blast && from == Side.Level && at.y > under + 0.6f)
+            {
+                // It goes off at a trunk's side, not over it.
+                goes = level;
+            }
+
+            if (bush && !with.Along)
+            {
+                // Fire, water, cold, a blast take the bush from its foot.
+                at.y = Mathf.Min(at.y, under + shrub.Height * 0.3f);
+            }
+
+            switch (from)
+            {
+                case Side.Above:
+                    goes = (Vector3.down + level * 0.12f).normalized;
+                    break;
+                case Side.Below:
+                    goes = (Vector3.up + level * 0.25f).normalized;
+                    // It comes out of the ground under what one looks at.
+                    at.y = at.y < under + 4 ? under + 0.05f : at.y;
+                    break;
+            }
 
             if (with.Kind == ImpactKind.Lightning)
             {
-                Lightning.Strike(at + Vector3.up * 110 + way * 12, at);
+                if (from != Side.Below && LivingField.TreeAt(at, out var tree))
+                {
+                    // Of a tree it strikes the very top, and runs down the trunk.
+                    var aside = Vector3.ProjectOnPlane(eye - tree.At, Vector3.up).normalized * (tree.Radius + 0.05f);
+                    at = tree.At + tree.Turn * Vector3.up * tree.Height * 0.97f;
+                    Lightning.Strike(at + Vector3.up * 110 + way * 12, at, tree.At + aside);
+                }
+                else
+                {
+                    Lightning.Strike(at + Vector3.up * 110 + way * 12, at);
+                }
+
                 Atmosphere.Lighten();
             }
 
-            LivingField.Strike(new Impact(with.Kind, with.Power, LivingField.To(at), LivingField.To(goes), with.Radius), ground || !with.Along);
-            Game.Shake(with.Kind == ImpactKind.Blast ? 0.4f : 0.1f);
+            var blow = new Impact(with.Kind, with.Power, LivingField.To(at), LivingField.To(goes), with.Radius) { Round = from == Side.Round };
+
+            if (with.Kind == ImpactKind.Cut && from != Side.Level && from != Side.Round)
+            {
+                // A chop: the edge lies along the look, so the halves fall to the right and the left.
+                blow.Edge = LivingField.To(level);
+            }
+
+            var low = at.y < under + 0.6f || !with.Along;
+            var shake = with.Kind == ImpactKind.Blast ? 0.4f : 0.1f;
+            // One sees what one strikes with; it does its work when it is there.
+            Shots.Send(blow, eye, way, () =>
+            {
+                LivingField.Strike(blow, low);
+                Game.Shake(shake);
+            });
 
             return true;
         }

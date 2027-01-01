@@ -11,68 +11,115 @@ using UnityEngine.Rendering;
 namespace GuWorld.World
 {
     /// <summary>
-    /// Trees that were hurt. One that is cut through is cut for real: its mesh is split along the blade's plane at
-    /// the height it was hit (Core/Living/MeshCut, on a worker thread: up to a tenth of a second for a giant), the
-    /// stump stays, the rest comes down the way the rules say, strikes the ground along its length and lies there
-    /// — solid, to be walked on. A charred, frosted or bared tree is drawn by itself with its own state; a cut
-    /// that did not go through shows as a wound in the bark. Remains are made only near the hero.
+    /// Trees that were hurt. One that is cut through is cut for real: its mesh is split along the blade's plane at the height it
+    /// was hit (TreeWork, on a worker thread), the stump stays, the rest comes down the way the rules say, strikes the ground
+    /// along its length, breaks the limbs it falls on and lies there — solid, to be walked on. Limbs come off whole, with their
+    /// twigs and leaves, and lie where they fell; lightning opens a trunk from the top, far enough and it falls apart in two; a
+    /// blow from below throws it out with its roots. A charred, frosted or bared tree is drawn by itself with its own state; a
+    /// cut that did not go through shows as a wound in the bark. Remains are made only near the hero.
     /// </summary>
     public sealed class Felling
     {
         /// <summary>Remains nearer than this are there; farther ones are put away (their wounds stay in the rules).</summary>
         const float Near = 150;
 
-        /// <summary>A tree's pieces while they are cut, then as they stand and lie.</summary>
-        sealed class Felled
+        /// <summary>What of a hurt tree stands: the whole of it, charred or frosted; without some of its limbs; its stump.</summary>
+        sealed class Standing
+        {
+            public long Key;
+            public Forest.Stand Stand;
+            public GameObject Object, End;
+            public MeshFilter Filter;
+            public MeshRenderer Renderer;
+            public MeshCollider Collider;
+            /// <summary>Its own meshes, near and middle, and the looks they were made for (<see cref="Look"/>; 0: as it grew, the woods' own mesh serves).</summary>
+            public readonly Mesh[] Made = new Mesh[2];
+            public readonly Material[][] Wears = new Material[2][];
+            public readonly int[] As = new int[2];
+            public int SolidAs, Lod = -1;
+            public Vector4 State, Fire;
+            /// <summary>How far it leans now, radians.</summary>
+            public float Leans;
+        }
+
+        /// <summary>What came down of a tree: it turns about its hinge, strikes, settles, lies.</summary>
+        sealed class Fallen
         {
             public long Key;
             public Forest.Stand Stand;
             public TreeWounds Wounds;
-            public Task<Cutting> Work;
-            public GameObject Stump, Trunk;
+            /// <summary>The limbs that were off it when it fell, and from which of them on they break as it strikes.</summary>
+            public BoughGone[] Gone;
+            public int Crushed;
+            /// <summary>How high it was cut through and along what plane, and where its top was broken off before (0: it was whole).</summary>
+            public float Cut, Top;
+            public V3 Plane, TopPlane;
+            public bool Uprooted, Halves, Torn;
+            /// <summary>Of a tree split in two: 1 the half that falls the way of the split, -1 the other.</summary>
+            public int Side = 1;
+            public GameObject Trunk, Body;
             public TreeFall Fall;
             public Vector3 Hinge, Rests, Way;
             public float Length, Thick, Crown;
-            /// <summary>How high it was cut through (its wounds may be cut lower since), and where its top was broken off before (0: it was whole).</summary>
-            public float Cut, Top;
-            /// <summary>What stood of it until now, taken away when this cut is made.</summary>
-            public GameObject Was;
             public bool Falling;
-            /// <summary>It was cut lower while this cut was still being made.</summary>
-            public bool Again;
             /// <summary>Cut out of the tree's plainer mesh: it was far off then.</summary>
             public bool Plain;
-            /// <summary>The state and the fire it is painted with.</summary>
+            /// <summary>The angle it lies at, and the one it settles to when its limbs have broken under it.</summary>
+            public float Angle, Settled;
+            /// <summary>How high it was thrown, and how long it has flown.</summary>
+            public float Hop, Air;
+            public readonly List<(GameObject made, int limb)> Breaks = new List<(GameObject, int)>();
             public Vector4 State, Fire;
-            /// <summary>The trunk's own solid, given to it when it lies.</summary>
+            /// <summary>Its solid, given to it when it lies.</summary>
             public Mesh Solid;
         }
 
-        sealed class Cutting
+        /// <summary>Pieces being made on a worker.</summary>
+        sealed class Job
         {
-            public CutMesh Stump, Trunk, StumpSolid, TrunkSolid;
-            public Material[] Materials;
+            public Task<TreeWork.Cutting> Work;
+            public Forest.Stand Stand;
+            public TreeWounds Wounds;
+            public BoughGone[] Gone;
+            public Material[] Wears;
+            public int Lod, As;
+            /// <summary>What stands of it is wanted; the piece that falls; the same piece in a finer mesh.</summary>
+            public bool Stands, Finer;
+            public Fallen Falls;
+            /// <summary>The limbs that fly off now: from the first up to the last but one.</summary>
+            public int First, Until;
+            public Thrown By;
         }
 
-        /// <summary>A standing tree drawn by itself: charred, frosted, bared.</summary>
-        sealed class Dressed
+        /// <summary>Limbs the rules have just taken off: from which number on, how fast they fly, by what.</summary>
+        sealed class Thrown
         {
-            public Forest.Stand Stand;
-            public GameObject Object;
-            public MeshRenderer Renderer;
-            public int Lod = -1;
-            public Vector4 State, Fire;
+            public int First;
+            public float Fast;
+            public Impact By;
+        }
+
+        /// <summary>A model of the library (a torn end, a ball of roots) to be set on something as soon as it is read.</summary>
+        sealed class Waiting
+        {
+            public Transform On;
+            public string Name;
+            public Vector3 At, Size;
+            public Quaternion Turn;
+            public int Lod;
         }
 
         readonly LivingField field;
         readonly Transform root;
-        readonly Dictionary<long, Felled> felled = new Dictionary<long, Felled>();
-        /// <summary>Tops of trees that were cut again, lower: only what lies or still falls of them.</summary>
-        readonly List<Felled> tops = new List<Felled>();
-        readonly Dictionary<long, Dressed> dressed = new Dictionary<long, Dressed>();
-        readonly Dictionary<long, GameObject> notches = new Dictionary<long, GameObject>();
+        readonly Dictionary<long, Standing> standing = new Dictionary<long, Standing>();
+        readonly List<Fallen> fallen = new List<Fallen>();
+        readonly List<Job> jobs = new List<Job>();
+        readonly Dictionary<long, Thrown> thrown = new Dictionary<long, Thrown>();
+        readonly List<Waiting> waiting = new List<Waiting>();
         readonly Dictionary<Matter, Material> faces = new Dictionary<Matter, Material>();
         readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
+        readonly HashSet<string> breeds = new HashSet<string>();
+        readonly List<Forest.Stand> round = new List<Forest.Stand>();
         static readonly int StateId = Shader.PropertyToID("_State"), FireId = Shader.PropertyToID("_Fire");
         /// <summary>How much each of the burnt ones still glows: 1 while it burns, dying down when the fire is out.</summary>
         readonly Dictionary<long, float> hot = new Dictionary<long, float>();
@@ -93,6 +140,7 @@ namespace GuWorld.World
             var at = LivingField.From(h.At);
             field.Rules.Trees.TryGetValue(h.Key, out var wounds);
             var wood = wounds != null ? wounds.Wood : Matter.Hardwood;
+            var breed = Breed(wounds?.Kind);
 
             switch (h.Kind)
             {
@@ -113,12 +161,43 @@ namespace GuWorld.World
                     }
 
                     field.Fx.Chips(at, LivingField.From(h.Dir), 6 + (int)(h.Amount * 14), wood);
+                    Scraps(breed, at, h.By, h.Radius, h.By.Kind == ImpactKind.Cut ? 1 : 3, h.By.Kind == ImpactKind.Cut ? 0 : 2);
                     Sound.AudioDirector.Play("hit_wood", at, 1, 0.1f);
-                    Notched(h.Key);
+                    look = 0;
                     break;
 
                 case Happening.What.TreeLit:
                     Sound.AudioDirector.Play("crack", at, 0.6f, 0.15f);
+                    break;
+
+                case Happening.What.TreeLimbs:
+                    // They come off with whatever else the blow did: see Update.
+                    if (!thrown.TryGetValue(h.Key, out var off))
+                    {
+                        thrown[h.Key] = off = new Thrown { First = h.Count };
+                    }
+
+                    off.Fast = h.Amount;
+                    off.By = h.By;
+                    Sound.AudioDirector.Play("crack", at, 0.8f, 0.2f);
+                    break;
+
+                case Happening.What.TreeSplit:
+                    hot[h.Key] = h.By.Kind == ImpactKind.Lightning ? 1 : 0;
+                    Scraps(breed, at + Vector3.up * 2, h.By, h.Radius, 7, 5);
+                    Sound.AudioDirector.Play("crack", at, 1, 0.1f);
+
+                    if (!thrown.ContainsKey(h.Key) && wounds != null)
+                    {
+                        thrown[h.Key] = new Thrown { First = wounds.LimbsGone.Count, By = h.By };
+                    }
+
+                    break;
+
+                case Happening.What.TreeLeans:
+                    Sound.AudioDirector.Play("creak", at, 1, 0.1f);
+                    field.Fx.Dust(at + Vector3.up * 0.2f, 0.8f + h.Radius * 3);
+                    look = 0;
                     break;
 
                 case Happening.What.TreeFell:
@@ -128,6 +207,12 @@ namespace GuWorld.World
                     }
 
                     field.Fx.Chips(at, LivingField.From(h.Dir), 26, wood);
+
+                    if (wounds != null && wounds.Torn)
+                    {
+                        Scraps(breed, at, h.By, h.Radius, h.By.Kind == ImpactKind.Blast ? 12 : 8, h.By.Kind == ImpactKind.Lightning ? 7 : 4);
+                    }
+
                     Sound.AudioDirector.Play(wounds != null && wounds.Torn ? "crack" : "hit_wood", at, 1, 0.1f);
                     Sound.AudioDirector.Play("creak", at, 1, 0.1f);
                     Start(h.Key, true);
@@ -135,216 +220,242 @@ namespace GuWorld.World
             }
         }
 
-        // ------------------------------------------------------------------ Cutting
+        /// <summary>The name its broken parts go by in Resources/Flora.</summary>
+        static string Breed(string kind)
+        {
+            kind = (kind ?? "").ToLowerInvariant();
 
+            return kind.Contains("pine") ? "Pine" : kind.Contains("fir") ? "Fir" : kind.Contains("maple") ? "Maple" : kind.Contains("willow") ? "Willow" : kind.Contains("plum") ? "Plum"
+                : kind.Contains("bamboo") ? "Bamboo" : kind.Contains("great") || kind.Contains("ancient") ? "Giant" : kind.Contains("snag") || kind.Contains("dead") ? "Dead" : "Broad";
+        }
+
+        /// <summary>The broken parts of a kind of tree are read before they are wanted.</summary>
+        void Ready(string breed)
+        {
+            if (!breeds.Add(breed))
+            {
+                return;
+            }
+
+            foreach (var (name, count) in new[] { ("Torn_Stub", 3), ("Torn_Butt", 3), ("Splinter", 4), ("Bark", 4), ("Snag", 5) })
+            {
+                for (var i = 1; i <= count; i++)
+                {
+                    World.Remains.Has($"{breed}_{name}_{i}");
+                }
+            }
+
+            World.Remains.Has(breed + "_Root");
+        }
+
+        /// <summary>Splinters and strips of bark fly from a broken place.</summary>
+        void Scraps(string breed, Vector3 at, in Impact by, float radius, int splinters, int barks)
+        {
+            var way = LivingField.From(by.Dir);
+            var size = Mathf.Clamp(radius / 0.3f, 0.5f, 1.7f);
+            var fast = by.Kind == ImpactKind.Blast || by.Kind == ImpactKind.Lightning ? 7f : 3.5f;
+            var share = Quality.Level >= 2 ? 1 : Quality.Level == 1 ? 0.75f : 0.4f;
+
+            for (var i = 0; i < (splinters + barks) * share; i++)
+            {
+                var bark = i >= splinters * share;
+                var speed = (Random.insideUnitSphere + Vector3.up * 0.5f + way * 0.35f) * fast * Random.Range(0.4f, 1);
+                var piece = field.Fx.Loose.Throw($"{breed}_{(bark ? "Bark" : "Splinter")}_{Random.Range(1, 5)}", at + Random.insideUnitSphere * radius, Random.rotation, size * Random.Range(0.7f, 1.2f), speed, Random.Range(3, 14), bark ? 0.03f : 0.015f);
+
+                if (piece != null)
+                {
+                    piece.Drag = bark ? 1.2f : 0.3f;
+                    piece.Rests = Random.Range(60, 140);
+                    piece.Glow = by.Kind == ImpactKind.Lightning && Random.value < 0.4f ? 0.9f : 0;
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------ Orders for the worker
+
+        /// <summary>What a tree looks like by what it has lost: another number, another mesh. 0: as it grew.</summary>
+        static int Look(TreeWounds tree)
+        {
+            if (tree.LimbsGone.Count == 0 && tree.Split <= 0 && !tree.Down && tree.Notches.Count == 0)
+            {
+                return 0;
+            }
+
+            var look = tree.LimbsGone.Count * 8 + 1;
+            look = look * 397 ^ (int)(tree.Split * 16);
+
+            foreach (var notch in tree.Notches)
+            {
+                look = look * 397 ^ (int)(notch.Height * 64) * 41 + (int)(notch.Share * 64);
+            }
+
+            return tree.Down ? look * 397 ^ ((int)(tree.Stump * 64) + 7) | 1 : look | 1;
+        }
+
+        /// <summary>Of a trunk hacked all over only so many cuts are cut out of its mesh, the deepest.</summary>
+        const int MostNotches = 5;
+
+        /// <summary>Nearer than this a tree is cut out of its finest mesh.</summary>
+        static float Fine => Quality.Level >= 1 ? 45 : 16;
+
+        static Vector3 Eye(Vector3 otherwise) => Game.Rig != null ? Game.Rig.transform.position : otherwise;
+
+        TreeShape ShapeOf(in Forest.Stand stand) => TreeShape.Of(stand.Tree.Model);
+
+        /// <summary>Asks for the pieces of a tree as its wounds are now.</summary>
+        Job Ask(in Forest.Stand stand, TreeWounds wounds, BoughGone[] gone, int wanted, int lod, bool solid, Fallen piece)
+        {
+            var back = Quaternion.Inverse(stand.Turn);
+            var own = 1 / Mathf.Max(0.01f, stand.Scale);
+            V3 Own(V3 way) => LivingField.To(back * LivingField.From(way));
+            var materials = stand.Tree.Materials[lod];
+            var order = new TreeWork.Order
+            {
+                Whole = TreeWork.Taken(stand.Tree.Lods[lod]), Solid = solid && stand.Tree.Solid != null ? TreeWork.Taken(stand.Tree.Solid) : null, Cards = new bool[materials.Length], Shape = ShapeOf(stand),
+                Gone = gone, Wanted = wanted, SplitFrom = wounds.Split > 0 ? wounds.SplitFrom * own : 0, SplitWay = Own(wounds.SplitWay),
+                Down = wounds.Down, Uprooted = wounds.Uprooted, Halves = wounds.Halves, Cut = wounds.Stump * own, Plane = Own(wounds.Plane), Gape = 0.55f * own,
+            };
+            var deepest = new List<Notch>(wounds.Notches);
+            deepest.RemoveAll(n => wounds.Down && !wounds.Uprooted && n.Height > wounds.Stump - 0.05f);
+            deepest.Sort((a, b) => b.Share.CompareTo(a.Share));
+            order.Notches = new Wedge[Mathf.Min(MostNotches, deepest.Count)];
+
+            for (var i = 0; i < order.Notches.Length; i++)
+            {
+                order.Notches[i] = new Wedge { Height = deepest[i].Height * own, Share = deepest[i].Share, Way = Own(deepest[i].Dir), Plane = Own(deepest[i].Plane), Torn = deepest[i].Torn, Seed = (int)(wounds.Key % 9973) + (int)(deepest[i].Height * 31) };
+            }
+
+            if (piece != null)
+            {
+                (order.Uprooted, order.Halves, order.Cut, order.Plane, order.Top, order.TopPlane) = (piece.Uprooted, piece.Halves, piece.Cut * own, Own(piece.Plane), piece.Top * own, Own(piece.TopPlane));
+                order.Down = true;
+            }
+
+            for (var i = 0; i < order.Cards.Length; i++)
+            {
+                order.Cards[i] = Leaves(materials[i]);
+            }
+
+            var job = new Job { Stand = stand, Wounds = wounds, Gone = gone, Wears = materials, Lod = lod, As = Look(wounds), Falls = piece, First = wanted, Until = gone.Length };
+            job.Work = Task.Run(() => TreeWork.Do(order));
+            jobs.Add(job);
+
+            return job;
+        }
+
+        /// <summary>A tree comes down (or lies as it fell, when the hero comes back to it).</summary>
         void Start(long key, bool falling)
         {
+            thrown.TryGetValue(key, out var off);
+            thrown.Remove(key);
+
             if (!field.Rules.Trees.TryGetValue(key, out var wounds) || !Forest.Find(key, true, out var stand))
             {
                 return;
             }
 
-            if (felled.TryGetValue(key, out var old))
-            {
-                if (falling && wounds.Stump < old.Cut - 0.05f)
-                {
-                    // Its turn comes when the first cut is made.
-                    old.Again = old.Work != null;
+            var far = (Eye(stand.At) - stand.At).sqrMagnitude > Fine * Fine;
+            var piece = new Fallen { Key = key, Stand = stand, Wounds = wounds, Cut = wounds.Stump, Plane = wounds.Plane, Uprooted = wounds.Uprooted, Halves = wounds.Halves, Torn = wounds.Torn, Falling = falling, Plain = far, Hop = falling ? wounds.Hop : 0 };
+            var first = wounds.LimbsGone.Count;
 
-                    if (old.Work == null && old.Stump != null)
+            if (falling)
+            {
+                first = off != null ? Mathf.Min(off.First, first) : first;
+
+                foreach (var before in fallen)
+                {
+                    // What was left standing of a broken tree comes down as a log; what fell before lies where it lay.
+                    if (before.Key == key && before.Side > 0 && before.Cut > piece.Cut + 0.05f)
                     {
-                        Lower(old);
+                        (piece.Top, piece.TopPlane) = (before.Cut, before.Plane);
                     }
                 }
 
+                // The limbs that will break under it are known beforehand: they are pieces of their own from the start.
+                piece.Crushed = wounds.LimbsGone.Count;
+                var length = Mathf.Max(0.5f, (piece.Top > 0 ? piece.Top : stand.Height) - piece.Cut);
+                Timber.Crush(wounds, LivingField.NearOf(stand), Timber.SpinAt(length, Mathf.Min(6, stand.Height * 0.16f), 1.5f));
+            }
+            else
+            {
+                piece.Crushed = first;
+            }
+
+            piece.Gone = wounds.LimbsGone.ToArray();
+            fallen.Add(piece);
+            var job = Ask(stand, wounds, piece.Gone, first, far ? 1 : 0, true, piece);
+            job.Stands = true;
+            job.Until = piece.Crushed;
+            job.By = off;
+        }
+
+        /// <summary>A tree that stands lost some limbs, or its top was riven: it is made anew, and they fly.</summary>
+        void Restand(long key, Thrown off)
+        {
+            if (!field.Rules.Trees.TryGetValue(key, out var wounds) || wounds.Uprooted || !Forest.Find(key, true, out var stand))
+            {
                 return;
             }
 
-            var one = new Felled { Key = key, Stand = stand, Wounds = wounds, Falling = falling, Cut = wounds.Stump };
-            felled[key] = one;
-
-            // The finest mesh close by only; from afar the next one, and the finest when the walker comes up to it (Finer).
-            var camera = Game.Rig != null ? Game.Rig.transform.position : stand.At;
-            one.Plain = (camera - stand.At).sqrMagnitude > Fine * Fine;
-            var lod = one.Plain ? 1 : 0;
-            var tree = stand.Tree;
-            Cut(one, tree.Lods[lod], tree.Solid, tree.Materials[lod]);
+            var one = Stands(stand, wounds);
+            var far = (Eye(stand.At) - stand.At).sqrMagnitude > Fine * Fine;
+            var job = Ask(stand, wounds, wounds.LimbsGone.ToArray(), Mathf.Min(off.First, wounds.LimbsGone.Count), far ? 1 : 0, true, null);
+            job.Stands = true;
+            job.By = off;
+            one.Lod = one.Lod < 0 ? 0 : one.Lod;
         }
 
-        /// <summary>Nearer than this a tree is cut out of its finest mesh.</summary>
-        static float Fine => Quality.Level >= 1 ? 45 : 16;
-
-        /// <summary>A tree that lies and was cut out of its plainer mesh is cut again, the same way, out of the finest; until that is made the plain one lies there.</summary>
-        void Finer(Felled one)
+        /// <summary>The object of a tree that stands by itself.</summary>
+        Standing Stands(in Forest.Stand stand, TreeWounds wounds)
         {
-            one.Was = new GameObject("Plain pieces");
-            one.Was.transform.SetParent(root, false);
-            one.Stump.transform.SetParent(one.Was.transform, true);
-            one.Trunk.transform.SetParent(one.Was.transform, true);
-
-            if (one.Solid != null && one.Trunk.GetComponentInChildren<MeshCollider>() == null)
+            if (standing.TryGetValue(stand.Key, out var one))
             {
-                Object.Destroy(one.Solid);
+                return one;
             }
 
-            one.Stump = one.Trunk = null;
-            one.Solid = null;
-            one.Plain = false;
-            var tree = one.Stand.Tree;
-            Cut(one, tree.Lods[0], tree.Solid, tree.Materials[0]);
+            var made = new GameObject("Hurt tree");
+            made.transform.SetParent(root, false);
+            made.transform.SetPositionAndRotation(stand.At, stand.Turn);
+            made.transform.localScale = Vector3.one * stand.Scale;
+            one = new Standing { Key = stand.Key, Stand = stand, Object = made, Filter = made.AddComponent<MeshFilter>(), Renderer = made.AddComponent<MeshRenderer>() };
+            one.Renderer.shadowCastingMode = Quality.Level >= 1 ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            standing[stand.Key] = one;
+
+            if (!wounds.Down)
+            {
+                // Until its own mesh is there it stands as the woods draw it.
+                var lod = (Eye(stand.At) - stand.At).sqrMagnitude < Fine * Fine ? 0 : 1;
+                one.Filter.sharedMesh = stand.Tree.Lods[lod];
+                one.Renderer.sharedMaterials = stand.Tree.Materials[lod];
+                Hide(stand.Key, false);
+            }
+
+            return one;
         }
 
-        /// <summary>What was left standing of a broken tree is cut once more, lower: its stump comes down as a log, and what fell before lies where it lay.</summary>
-        void Lower(Felled old)
+        static void Hide(long key, bool solid)
         {
-            var one = new Felled { Key = old.Key, Stand = old.Stand, Wounds = old.Wounds, Falling = true, Cut = old.Wounds.Stump, Top = old.Cut, Was = old.Stump };
-            var solid = old.Stump.GetComponent<MeshCollider>();
-            old.Stump = null;
-            old.Again = false;
-            tops.Add(old);
-            felled[one.Key] = one;
-            Cut(one, one.Was.GetComponent<MeshFilter>().sharedMesh, solid != null ? solid.sharedMesh : null, one.Was.GetComponent<MeshRenderer>().sharedMaterials);
+            var changed = Forest.Hidden.Add(key);
+
+            if (solid)
+            {
+                changed |= Forest.Gone.Add(key);
+            }
+
+            if (changed)
+            {
+                Forest.Again();
+            }
         }
 
-        /// <summary>Splits a mesh (and its solid) along the blade's plane, on a worker.</summary>
-        void Cut(Felled one, Mesh whole, Mesh whole_, Material[] materials)
-        {
-            var stand = one.Stand;
-            var mesh = Read(whole);
-            var solid = whole_ != null ? Read(whole_) : null;
-            var cards = new bool[materials.Length];
+        public static bool Leaves(Material material) => material != null && material.name.StartsWith("Foliage");
 
-            for (var i = 0; i < cards.Length; i++)
-            {
-                cards[i] = Leaves(materials[i]);
-            }
+        public static CutMesh Read(Mesh mesh) => TreeWork.Read(mesh);
 
-            // The blade's plane in the tree's own space.
-            var normal = LivingField.To(Quaternion.Inverse(stand.Turn) * LivingField.From(one.Wounds.Plane));
-            var height = new V3(0, one.Cut / Mathf.Max(0.01f, stand.Scale), 0);
-            one.Work = Task.Run(() =>
-            {
-                var done = new Cutting { Materials = materials };
-                (done.Stump, done.Trunk, _) = MeshCut.Cut(mesh, height, normal, cards);
-
-                if (solid != null)
-                {
-                    (done.StumpSolid, done.TrunkSolid, _) = MeshCut.Cut(solid, height, normal);
-                }
-
-                return done;
-            });
-        }
-
-        static bool Leaves(Material material) => material != null && material.name.StartsWith("Foliage");
-
-        /// <summary>A mesh's arrays as the cutter takes them (the main thread's part of the work: a copy).</summary>
-        public static CutMesh Read(Mesh mesh)
-        {
-            var parts = mesh.subMeshCount;
-            // The boughs painted on cards bring two more sets of numbers (see Forest.MeshOf): without them their corners fly apart.
-            var stemmed = mesh.HasVertexAttribute(VertexAttribute.TexCoord1) && mesh.HasVertexAttribute(VertexAttribute.TexCoord2);
-            var cut = new CutMesh(parts, stemmed);
-            var at = mesh.vertices;
-            var normals = mesh.normals;
-            var uv = mesh.uv;
-            var colours = mesh.colors32;
-            var stems = new List<Vector4>();
-            var ways = new List<Vector4>();
-            float[] stem = new float[4], way = new float[4];
-
-            if (stemmed)
-            {
-                mesh.GetUVs(1, stems);
-                mesh.GetUVs(2, ways);
-            }
-
-            for (var i = 0; i < at.Length; i++)
-            {
-                var n = i < normals.Length ? normals[i] : Vector3.up;
-                var t = i < uv.Length ? uv[i] : Vector2.zero;
-                var c = i < colours.Length ? colours[i] : new Color32(255, 255, 255, 255);
-                cut.Add(LivingField.To(at[i]), LivingField.To(n), new Vec2(t.x, t.y), c.r / 255f, c.g / 255f, c.b / 255f, c.a / 255f);
-
-                if (stemmed && i < stems.Count && i < ways.Count)
-                {
-                    for (var k = 0; k < 4; k++)
-                    {
-                        stem[k] = stems[i][k];
-                        way[k] = ways[i][k];
-                    }
-
-                    cut.Stems(i, stem, way);
-                }
-            }
-
-            for (var p = 0; p < parts; p++)
-            {
-                cut.Parts[p].AddRange(mesh.GetTriangles(p));
-            }
-
-            return cut;
-        }
-
-        public static Mesh Make(CutMesh cut, string name)
-        {
-            var count = cut.At.Count;
-            var at = new Vector3[count];
-            var normals = new Vector3[count];
-            var uv = new Vector2[count];
-            var colours = new Color32[count];
-
-            for (var i = 0; i < count; i++)
-            {
-                at[i] = LivingField.From(cut.At[i]);
-                normals[i] = LivingField.From(cut.Normal[i]);
-                uv[i] = new Vector2(cut.Uv[i].X, cut.Uv[i].Z);
-                colours[i] = new Color(cut.Colour[i * 4], cut.Colour[i * 4 + 1], cut.Colour[i * 4 + 2], cut.Colour[i * 4 + 3]);
-            }
-
-            var mesh = new Mesh { name = name, indexFormat = count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
-            mesh.vertices = at;
-            mesh.normals = normals;
-            mesh.uv = uv;
-            mesh.colors32 = colours;
-
-            if (cut.Stemmed)
-            {
-                var stems = new Vector4[count];
-                var ways = new Vector4[count];
-
-                for (var i = 0; i < count; i++)
-                {
-                    stems[i] = new Vector4(cut.Stem[i * 4], cut.Stem[i * 4 + 1], cut.Stem[i * 4 + 2], cut.Stem[i * 4 + 3]);
-                    ways[i] = new Vector4(cut.Way[i * 4], cut.Way[i * 4 + 1], cut.Way[i * 4 + 2], cut.Way[i * 4 + 3]);
-                }
-
-                mesh.SetUVs(1, stems);
-                mesh.SetUVs(2, ways);
-            }
-
-            mesh.subMeshCount = cut.Parts.Length;
-
-            for (var p = 0; p < cut.Parts.Length; p++)
-            {
-                mesh.SetTriangles(cut.Parts[p], p, false);
-            }
-
-            mesh.RecalculateBounds();
-
-            if (cut.Stemmed)
-            {
-                // The cards turn to the eye: they reach out of the box of their corners.
-                var box = mesh.bounds;
-                box.Expand(2);
-                mesh.bounds = box;
-            }
-
-            return mesh;
-        }
+        public static Mesh Make(CutMesh cut, string name) => TreeWork.Make(cut, name);
 
         /// <summary>The face of a cut through this wood: rings of its own colour; bamboo is hollow.</summary>
-        Material FaceOf(Matter wood, bool torn)
+        public Material FaceOf(Matter wood, bool torn)
         {
             var key = (Matter)((int)wood + (torn ? 100 : 0));
 
@@ -360,8 +471,9 @@ namespace GuWorld.World
             {
                 var sap = wood == Matter.Bamboo ? Models.Rgb(0xC9BE7E) : wood == Matter.Pine ? Models.Rgb(0xD9B27A) : wood == Matter.OldWood ? Models.Rgb(0xB58A58) : wood == Matter.DeadWood ? Models.Rgb(0x9A8E7C) : Models.Rgb(0xCFA873);
                 var heart = wood == Matter.Bamboo ? Models.Rgb(0xA89C58) : wood == Matter.Pine ? Models.Rgb(0xA8683A) : wood == Matter.OldWood ? Models.Rgb(0x6B3F22) : wood == Matter.DeadWood ? Models.Rgb(0x5C5044) : Models.Rgb(0x8A5732);
-                material.SetColor("_BaseColor", sap);
-                material.SetColor("_Heart", heart);
+                // As light as the split side is (Forest.MaterialFor): in the sun it is not to shine.
+                material.SetColor("_BaseColor", sap * 0.84f);
+                material.SetColor("_Heart", heart * 0.84f);
                 material.SetFloat("_Years", wood == Matter.OldWood ? 46 : wood == Matter.Bamboo ? 5 : 20);
                 material.SetFloat("_Hollow", wood == Matter.Bamboo ? 0.72f : 0);
                 material.SetFloat("_Torn", torn ? 1 : 0);
@@ -372,54 +484,329 @@ namespace GuWorld.World
             return material;
         }
 
-        void Built(Felled one)
+        static Material grain;
+
+        /// <summary>Wood opened along its fibres.</summary>
+        static Material Grain => grain != null ? grain : grain = Forest.MaterialFor(Trees.WildPlum, "bark:qm_wood_split");
+
+        Material[] Worn(Job job, int parts, TreeWork.Cutting cut)
         {
-            Cutting cut;
+            var worn = new Material[parts];
+            job.Wears.CopyTo(worn, 0);
+
+            for (var p = job.Wears.Length; p < parts; p++)
+            {
+                worn[p] = cut.Grain.Contains(p) ? Grain : FaceOf(job.Wounds.Wood, job.Falls != null ? job.Falls.Torn : job.Wounds.Torn);
+            }
+
+            return worn;
+        }
+
+        // ------------------------------------------------------------------ The pieces are there
+
+        void Built(Job job)
+        {
+            TreeWork.Cutting cut;
+            var key = job.Stand.Key;
 
             try
             {
-                cut = one.Work.Result;
+                cut = job.Work.Result;
             }
             catch (System.Exception error)
             {
-                Debug.LogError($"GU World: cutting {one.Stand.Tree.Model?.Species.Id} failed: {error}");
-                one.Work = null;
-                one.Falling = false;
-                Drop(one.Was);
-                Forest.Hidden.Add(one.Key);
-                Forest.Gone.Add(one.Key);
-                Forest.Again();
+                Debug.LogError($"GU World: cutting {job.Stand.Tree.Model?.Name ?? job.Stand.Tree.Model?.Species.Id} failed: {error}");
+
+                if (job.Falls != null && !job.Finer)
+                {
+                    fallen.Remove(job.Falls);
+                    Hide(key, true);
+                }
 
                 return;
             }
 
-            one.Work = null;
-            Undress(one.Key);
-            Drop(one.Was);
-            one.Was = null;
-            Forest.Hidden.Add(one.Key);
-            Forest.Gone.Add(one.Key);
-            Forest.Again();
-            var stand = one.Stand;
-            var materials = new Material[cut.Materials.Length + 1];
-            cut.Materials.CopyTo(materials, 0);
-            materials[materials.Length - 1] = FaceOf(one.Wounds.Wood, one.Wounds.Torn);
-            one.Stump = Piece("Stump", cut.Stump, materials);
-            one.Stump.transform.SetPositionAndRotation(stand.At, stand.Turn);
-            one.Stump.transform.localScale = Vector3.one * stand.Scale;
-
-            if (cut.StumpSolid != null && one.Stand.Radius > 0.07f)
+            if (job.Finer)
             {
-                one.Stump.AddComponent<MeshCollider>().sharedMesh = Make(cut.StumpSolid, "Stump solid");
+                Refine(job, cut);
+
+                return;
             }
 
-            // The rest turns about the hinge: the cut's middle.
-            one.Hinge = stand.At + Vector3.up * one.Cut;
-            one.Way = LivingField.From(one.Wounds.Fell);
+            if (job.Stands)
+            {
+                Restood(job, cut);
+            }
+
+            if (job.Falls != null)
+            {
+                Hide(key, true);
+
+                if (job.Falls.Trunk == null)
+                {
+                    Fell(job, cut, job.Falls, cut.Falls, cut.FallsSolid);
+
+                    if (cut.Other != null)
+                    {
+                        var other = new Fallen
+                        {
+                            Key = key, Stand = job.Stand, Wounds = job.Wounds, Gone = job.Falls.Gone, Crushed = job.Falls.Gone.Length, Cut = job.Falls.Cut, Plane = job.Falls.Plane, Halves = true, Torn = true, Side = -1,
+                            Falling = job.Falls.Falling, Plain = job.Falls.Plain,
+                        };
+                        fallen.Add(other);
+                        Fell(job, cut, other, cut.Other, cut.OtherSolid);
+                        Share(job.Falls, other);
+                    }
+                }
+            }
+
+            if (job.By != null && cut.Limbs != null)
+            {
+                Fly(job, cut);
+            }
+        }
+
+        /// <summary>Of a tree that falls apart each half keeps its own limbs to break.</summary>
+        void Share(Fallen one, Fallen other)
+        {
+            var shape = ShapeOf(one.Stand);
+            var way = Quaternion.Inverse(one.Stand.Turn) * LivingField.From(one.Wounds.SplitWay);
+
+            for (var i = one.Breaks.Count - 1; i >= 0; i--)
+            {
+                var (made, number) = one.Breaks[i];
+                var limb = shape.Limbs[shape.Bough(one.Gone[number].Number)];
+
+                if (Vector3.Dot(LivingField.From(limb.Tip - limb.Start), way) < 0 && other.Body != null)
+                {
+                    made.transform.SetParent(other.Body.transform, false);
+                    other.Breaks.Add((made, number));
+                    one.Breaks.RemoveAt(i);
+                }
+            }
+        }
+
+        /// <summary>What stands gets the mesh that was made for it.</summary>
+        void Restood(Job job, TreeWork.Cutting cut)
+        {
+            var key = job.Stand.Key;
+
+            foreach (var later in jobs)
+            {
+                // One that knows more of it is on its way.
+                if (later != job && later.Stand.Key == key && later.Stands && later.Lod == job.Lod)
+                {
+                    return;
+                }
+            }
+
+            if (cut.Stands == null || cut.Stands.Parts.Length == 0)
+            {
+                Away(key);
+
+                return;
+            }
+
+            var one = Stands(job.Stand, job.Wounds);
+
+            if (one.Made[job.Lod] != null)
+            {
+                Object.Destroy(one.Made[job.Lod]);
+            }
+
+            one.Made[job.Lod] = TreeWork.Make(cut.Stands, "Hurt tree");
+            one.Wears[job.Lod] = Worn(job, cut.Stands.Parts.Length, cut);
+            one.As[job.Lod] = job.As;
+            // At once, whatever its distance is: the next look round sets it right.
+            Wear(one, job.Lod, job.Wounds);
+
+            if (cut.StandsSolid != null && one.Stand.Radius > 0.07f && one.SolidAs != job.As)
+            {
+                one.SolidAs = job.As;
+                var solid = one.Collider != null ? one.Collider.sharedMesh : null;
+                one.Collider = one.Collider != null ? one.Collider : one.Object.AddComponent<MeshCollider>();
+                one.Collider.sharedMesh = TreeWork.Make(cut.StandsSolid, "Hurt tree solid");
+
+                if (solid != null)
+                {
+                    Object.Destroy(solid);
+                }
+
+                Hide(key, true);
+            }
+
+            // A torn stump ends in splinters.
+            Drop(one.End);
+            one.End = null;
+
+            if (job.Wounds.Down && job.Wounds.Torn && !job.Wounds.Halves)
+            {
+                one.End = new GameObject("End");
+                one.End.transform.SetParent(one.Object.transform, false);
+                Ends(one.End.transform, job, cut, "Torn_Stub", job.Lod);
+            }
+        }
+
+        void Wear(Standing one, int lod, TreeWounds tree)
+        {
+            var own = Look(tree) != 0 && one.Made[lod > 1 ? 1 : lod] != null;
+            one.Lod = lod;
+            one.Filter.sharedMesh = own ? one.Made[lod > 1 ? 1 : lod] : one.Stand.Tree.Lods[lod];
+            one.Renderer.sharedMaterials = own ? one.Wears[lod > 1 ? 1 : lod] : one.Stand.Tree.Materials[lod];
+            one.State = new Vector4(-1, 0, 0, 0);
+            Paint(one, tree);
+        }
+
+        /// <summary>The torn end of a trunk where it was broken, in the tree's own space.</summary>
+        void Ends(Transform on, Job job, TreeWork.Cutting cut, string name, int lod)
+        {
+            var shape = ShapeOf(job.Stand);
+            var above = TreeCut.Foot(shape, cut.Middle.Y + 0.6f / Mathf.Max(0.01f, job.Stand.Scale));
+            var along = LivingField.From(above - cut.Middle);
+            along = along.sqrMagnitude > 1e-4f ? along.normalized : Vector3.up;
+            var turn = Quaternion.FromToRotation(Vector3.up, along) * Quaternion.Euler(0, job.Stand.Key % 360, 0);
+            waiting.Add(new Waiting { On = on, Name = $"{Breed(job.Wounds.Kind)}_{name}_{1 + (job.Stand.Key & 0xffff) % 3}", At = LivingField.From(cut.Middle), Turn = turn, Size = Vector3.one * cut.Radius, Lod = lod });
+        }
+
+        /// <summary>Sets what was waited for where it belongs.</summary>
+        void Fit()
+        {
+            for (var i = waiting.Count - 1; i >= 0; i--)
+            {
+                var one = waiting[i];
+
+                if (one.On == null || !World.Remains.Has(one.Name))
+                {
+                    waiting.RemoveAt(i);
+                    continue;
+                }
+
+                var shape = World.Remains.Get(one.Name);
+
+                if (shape == null)
+                {
+                    continue;
+                }
+
+                waiting.RemoveAt(i);
+                var made = new GameObject(Kit);
+                made.transform.SetParent(one.On, false);
+                made.transform.localPosition = one.At;
+                made.transform.localRotation = one.Turn;
+                made.transform.localScale = one.Size;
+                made.AddComponent<MeshFilter>().sharedMesh = shape.Lods[one.Lod];
+                var renderer = made.AddComponent<MeshRenderer>();
+                renderer.sharedMaterials = shape.Materials[one.Lod];
+                renderer.shadowCastingMode = Quality.Level >= 1 ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            }
+        }
+
+        /// <summary>The name of what wears the library's own mesh: that is not destroyed with it.</summary>
+        const string Kit = "Kit";
+
+        /// <summary>A limb that came off: a mesh of its own on its way, from its broken end to its tip.</summary>
+        void Loose(Mesh mesh, Material[] worn, Matrix4x4 stood, Limb limb, float from, in Forest.Stand stand, TreeWounds tree, Vector3 speed, Vector3 spin)
+        {
+            var scale = stand.Scale;
+            var start = stood.MultiplyPoint3x4(LivingField.From(limb.At(from, out var thick, out _)));
+            var tip = stood.MultiplyPoint3x4(LivingField.From(limb.Tip));
+            var leafy = tree.Leaves > 0.25f && tree.Wood != Matter.DeadWood;
+            var piece = field.Fx.Loose.Loose(mesh, worn, stood, start, tip, scale, speed, spin, Mathf.Max(0.02f, thick * scale), leafy ? 0.05f + limb.Long * scale * 0.09f : 0.05f);
+            piece.State = StateOf(tree);
+            var fire = FireOf(tree, stand);
+            piece.Glow = fire.x;
+
+            if (fire.z > fire.y)
+            {
+                // Only the boughs the fire has been at are black, and only so far; the rest came down green.
+                float low = float.MaxValue, high = float.MinValue;
+
+                foreach (var point in limb.Points)
+                {
+                    low = Mathf.Min(low, point.Y);
+                    high = Mathf.Max(high, point.Y);
+                }
+
+                if (low < fire.z && high > fire.y)
+                {
+                    piece.Burnt = fire;
+                }
+                else
+                {
+                    piece.State.x = tree.State.Burnt;
+                    piece.Glow = 0;
+                }
+            }
+
+            piece.Drag = leafy ? 1.1f : 0.35f;
+            piece.Rests = 150 + limb.Long * 30;
+        }
+
+        /// <summary>The limbs a blow has torn off fly, the great ones each by itself; of the small there are only leaves in the air.</summary>
+        void Fly(Job job, TreeWork.Cutting cut)
+        {
+            var shape = ShapeOf(job.Stand);
+            var most = Quality.Level >= 2 ? 18 : Quality.Level == 1 ? 12 : 6;
+            var order = new List<int>();
+
+            for (var i = job.First; i < job.Until && i < cut.Limbs.Length; i++)
+            {
+                if (cut.Limbs[i] != null)
+                {
+                    order.Add(i);
+                }
+            }
+
+            float Size(int i) => shape.Limbs[job.Gone[i].Number].Long * (0.03f + shape.Limbs[job.Gone[i].Number].Radius);
+            order.Sort((a, b) => Size(b).CompareTo(Size(a)));
+            var stood = job.Stand.Matrix;
+            var by = job.By.By;
+            var wood = job.Wounds.Wood;
+
+            for (var k = 0; k < order.Count; k++)
+            {
+                var limb = shape.Limbs[job.Gone[order[k]].Number];
+                var middle = stood.MultiplyPoint3x4(LivingField.From(limb.At(0.5f, out _, out _)));
+
+                if (k < 8)
+                {
+                    field.Fx.Leaves(middle, 0.25f * job.Wounds.Leaves, wood);
+                }
+
+                if (k >= most)
+                {
+                    break;
+                }
+
+                var away = by.Kind == ImpactKind.Blast || by.Kind == ImpactKind.Lightning || by.Round ? middle - LivingField.From(by.At) : LivingField.From(by.Dir);
+                away = away.sqrMagnitude > 0.01f ? away.normalized : Vector3.up;
+                var fast = job.By.Fast * Random.Range(0.5f, 1.05f) / (1 + limb.Radius * job.Stand.Scale * 8);
+                var speed = away * fast + Vector3.up * fast * 0.25f + Random.insideUnitSphere * 0.3f;
+                var arrays = cut.Limbs[order[k]];
+                Loose(TreeWork.Make(arrays, "Limb"), Worn(job, arrays.Parts.Length, cut), stood, limb, job.Gone[order[k]].From, job.Stand, job.Wounds, speed, Random.insideUnitSphere * (0.4f + fast * 0.35f));
+            }
+        }
+
+        // ------------------------------------------------------------------ Coming down
+
+        void Fell(Job job, TreeWork.Cutting cut, Fallen one, TreeWork.Arrays mesh, TreeWork.Arrays solid)
+        {
+            if (mesh == null)
+            {
+                fallen.Remove(one);
+
+                return;
+            }
+
+            var stand = job.Stand;
+            var tree = job.Wounds;
+            one.Hinge = one.Uprooted ? stand.At : stand.Matrix.MultiplyPoint3x4(LivingField.From(cut.Middle));
+            one.Way = LivingField.From(one.Halves ? tree.SplitWay : tree.Fell) * one.Side;
+            one.Way = Vector3.ProjectOnPlane(one.Way, Vector3.up);
             one.Way = one.Way.sqrMagnitude > 0.01f ? one.Way.normalized : Vector3.right;
             one.Length = Mathf.Max(0.5f, (one.Top > 0 ? one.Top : stand.Height) - one.Cut);
-            one.Thick = Mathf.Max(0.04f, stand.Radius);
-            one.Crown = Mathf.Min(6, stand.Height * (one.Wounds.Wood == Matter.Bamboo ? 0.06f : 0.16f));
+            one.Thick = Mathf.Max(0.04f, stand.Radius * (one.Halves ? 0.6f : 1));
+            one.Crown = Mathf.Min(6, stand.Height * (tree.Wood == Matter.Bamboo ? 0.06f : 0.16f)) * (one.Halves ? 0.7f : 1);
 
             if (one.Top > 0)
             {
@@ -429,171 +816,200 @@ namespace GuWorld.World
 
             one.Trunk = new GameObject("Felled trunk");
             one.Trunk.transform.SetParent(root, false);
-            var body = Piece("Body", cut.Trunk, materials);
-            body.transform.SetParent(one.Trunk.transform, false);
-            body.transform.localPosition = stand.At - one.Hinge;
-            body.transform.localRotation = stand.Turn;
-            body.transform.localScale = Vector3.one * stand.Scale;
+            Dress(job, cut, one, mesh, solid);
             one.Trunk.transform.position = one.Hinge;
-            one.Solid = cut.TrunkSolid != null ? Make(cut.TrunkSolid, "Trunk solid") : null;
+
+            if (one.Crushed < one.Gone.Length && cut.Limbs != null)
+            {
+                for (var i = one.Crushed; i < one.Gone.Length; i++)
+                {
+                    if (cut.Limbs[i] == null)
+                    {
+                        continue;
+                    }
+
+                    var limb = new GameObject("Limb to break");
+                    limb.transform.SetParent(one.Body.transform, false);
+                    limb.AddComponent<MeshFilter>().sharedMesh = TreeWork.Make(cut.Limbs[i], "Limb");
+                    var renderer = limb.AddComponent<MeshRenderer>();
+                    renderer.sharedMaterials = Worn(job, cut.Limbs[i].Parts.Length, cut);
+                    renderer.shadowCastingMode = Quality.Level >= 1 ? ShadowCastingMode.On : ShadowCastingMode.Off;
+                    one.Breaks.Add((limb, i));
+                }
+            }
+
+            one.State = Vector4.zero;
             Tint(one);
-            Notched(one.Key);
 
             // Where its butt comes to: off the stump and onto the ground if it was cut clean, still caught on it if it was torn.
-            var off = one.Wounds.Torn ? Vector3.zero : one.Way * (one.Thick * 1.6f + 0.2f);
-            one.Rests = one.Hinge + off;
+            one.Rests = one.Hinge;
 
-            if (!one.Wounds.Torn)
+            if (one.Uprooted)
             {
+                // It lies on its roots: they hold the butt up.
+                var (wide, _) = Timber.Ball(tree.Kind, stand.Radius);
+                one.Rests += one.Way * wide * 0.45f;
+                one.Rests.y = field.Rules.Ground(one.Rests.x, one.Rests.z) + Mathf.Max(one.Thick, wide * 0.42f);
+            }
+            else if (!one.Torn)
+            {
+                one.Rests += one.Way * (one.Thick * 1.6f + 0.2f);
                 one.Rests.y = field.Rules.Ground(one.Rests.x, one.Rests.z) + one.Thick * 0.85f;
             }
 
             var foot = field.Rules.Ground(one.Rests.x, one.Rests.z);
-            var rest = TreeFall.RestOver(s => field.Rules.Ground(one.Rests.x + one.Way.x * s, one.Rests.z + one.Way.z * s) - foot, one.Rests.y - foot, one.Length, one.Thick, one.Crown);
-            one.Fall = new TreeFall(one.Length, one.Crown, rest);
+            float Over(float crown) => TreeFall.RestOver(s => field.Rules.Ground(one.Rests.x + one.Way.x * s, one.Rests.z + one.Way.z * s) - foot, one.Rests.y - foot, one.Length, one.Thick, crown);
+            var rest = Over(one.Crown);
+            // With the limbs under it broken it comes to lie lower.
+            one.Settled = Mathf.Max(rest, Over(one.Crown * (one.Gone.Length > one.Crushed ? 0.35f : 0.8f)));
+            one.Fall = new TreeFall(one.Length, one.Crown, rest, one.Halves ? 0.5f : 0.12f, Mathf.Max(tree.Tilt, one.Halves ? 0.05f : 0));
 
             if (!one.Falling)
             {
-                Pose(one, one.Wounds.Lies > 0.1f ? one.Wounds.Lies : rest, 1);
+                one.Angle = one.Side > 0 && tree.Lies > 0.1f ? tree.Lies : one.Settled;
+                Pose(one, one.Angle, 1, 0);
                 Lies(one);
             }
         }
 
-        GameObject Piece(string name, CutMesh cut, Material[] materials)
+        /// <summary>The trunk's mesh, its solid, its torn end or its roots.</summary>
+        void Dress(Job job, TreeWork.Cutting cut, Fallen one, TreeWork.Arrays mesh, TreeWork.Arrays solid)
         {
-            var made = new GameObject(name);
-            made.transform.SetParent(root, false);
-            made.AddComponent<MeshFilter>().sharedMesh = Make(cut, name);
-            var renderer = made.AddComponent<MeshRenderer>();
-            renderer.sharedMaterials = materials;
+            one.Body = new GameObject("Body");
+            one.Body.transform.SetParent(one.Trunk.transform, false);
+            one.Body.transform.localPosition = job.Stand.At - one.Hinge;
+            one.Body.transform.localRotation = job.Stand.Turn;
+            one.Body.transform.localScale = Vector3.one * job.Stand.Scale;
+            one.Body.AddComponent<MeshFilter>().sharedMesh = TreeWork.Make(mesh, "Felled trunk");
+            var renderer = one.Body.AddComponent<MeshRenderer>();
+            renderer.sharedMaterials = Worn(job, mesh.Parts.Length, cut);
             renderer.shadowCastingMode = Quality.Level >= 1 ? ShadowCastingMode.On : ShadowCastingMode.Off;
 
-            return made;
-        }
-
-        /// <summary>Its stump and its trunk show what fire, water and frost have done to it.</summary>
-        void Tint(Felled one)
-        {
-            if (one.Work != null)
+            if (one.Solid == null)
             {
-                return;
+                one.Solid = solid != null ? TreeWork.Make(solid, "Trunk solid") : null;
             }
 
-            var state = new Vector4(one.Wounds.State.Burnt, one.Wounds.State.Wet, one.Wounds.State.Frozen, 1 - one.Wounds.Leaves);
-            var fire = FireOf(one.Wounds, one.Stand);
-
-            if ((state - one.State).sqrMagnitude < 1e-5f && (fire - one.Fire).sqrMagnitude < 1e-5f && one.State != Vector4.zero)
+            if (one.Uprooted)
             {
-                return;
+                var r = job.Stand.Radius / Mathf.Max(0.01f, job.Stand.Scale);
+                waiting.Add(new Waiting { On = one.Body.transform, Name = Breed(job.Wounds.Kind) + "_Root", At = Vector3.up * r * 0.2f, Turn = Quaternion.Euler(0, one.Key % 360, 0), Size = Vector3.one * r, Lod = job.Lod });
             }
-
-            one.State = state;
-            one.Fire = fire;
-
-            foreach (var made in new[] { one.Stump, one.Trunk })
+            else if (one.Torn && !one.Halves)
             {
-                if (made == null)
-                {
-                    continue;
-                }
-
-                foreach (var renderer in made.GetComponentsInChildren<MeshRenderer>())
-                {
-                    renderer.GetPropertyBlock(block);
-                    block.SetVector(StateId, state);
-                    block.SetVector(FireId, fire);
-                    renderer.SetPropertyBlock(block);
-                }
+                Ends(one.Body.transform, job, cut, "Torn_Butt", job.Lod);
             }
         }
 
-        /// <summary>A tree's fire as its shaders take it: how it glows, then from what height to what height it has burnt (its own space; nothing told: all of it).</summary>
-        Vector4 FireOf(TreeWounds tree, in Forest.Stand stand) => new Vector4(hot.TryGetValue(tree.Key, out var glow) ? glow : 0, 0, 0, 0);
-
-        /// <summary>What burns glows, and what has burnt out dies down: in half a minute, in the rain at once.</summary>
-        void Glow(float dt)
-        {
-            foreach (var key in field.Rules.Alight)
-            {
-                if (!hot.ContainsKey(key))
-                {
-                    hot[key] = 0;
-                }
-            }
-
-            if (hot.Count == 0)
-            {
-                return;
-            }
-
-            glowing.Clear();
-            glowing.AddRange(hot.Keys);
-
-            foreach (var key in glowing)
-            {
-                var known = field.Rules.Trees.TryGetValue(key, out var tree);
-                var burns = known && tree.Alight > 0;
-                var now = Mathf.MoveTowards(hot[key], burns ? 1 : 0, dt * (burns ? 0.8f : 0.035f + LivingField.RainNow * 0.5f));
-                hot[key] = now;
-
-                if (now <= 0 && !burns)
-                {
-                    hot.Remove(key);
-                }
-
-                if (!known)
-                {
-                    continue;
-                }
-
-                if (dressed.TryGetValue(key, out var one))
-                {
-                    Paint(one, tree);
-                }
-                else if (felled.TryGetValue(key, out var broken))
-                {
-                    Tint(broken);
-                }
-            }
-        }
-
-        // ------------------------------------------------------------------ Falling
-
-        void Pose(Felled one, float angle, float slid)
+        void Pose(Fallen one, float angle, float slid, float lift)
         {
             var axis = Vector3.Cross(Vector3.up, one.Way);
-            one.Trunk.transform.SetPositionAndRotation(Vector3.Lerp(one.Hinge, one.Rests, slid), Quaternion.AngleAxis(angle * Mathf.Rad2Deg, axis));
+            var from = one.Hinge;
+
+            if (!one.Uprooted && !one.Halves && !one.Torn)
+            {
+                // It turns over the edge of the stump, as on a hinge.
+                from += one.Way * (one.Thick * (1 - Mathf.Cos(angle))) + Vector3.up * (one.Thick * Mathf.Sin(angle));
+            }
+
+            one.Trunk.transform.SetPositionAndRotation(Vector3.Lerp(from, one.Rests, slid) + Vector3.up * lift, Quaternion.AngleAxis(angle * Mathf.Rad2Deg, axis));
         }
 
-        void Fall(Felled one, float dt)
+        void Fall(Fallen one, float dt)
         {
+            var lift = 0f;
+
+            if (one.Hop > 0)
+            {
+                // Thrown up with its roots; in the air it only begins to lean.
+                one.Air += dt;
+                lift = Mathf.Sqrt(2 * 9.81f * one.Hop) * one.Air - 4.905f * one.Air * one.Air;
+
+                if (lift <= 0)
+                {
+                    lift = 0;
+                    one.Hop = 0;
+                    Thud(one.Hinge, 0.9f, 1 + one.Thick * 4);
+                }
+
+                dt *= 0.45f;
+            }
+
+            if (one.Fall.Done)
+            {
+                // Settling on what is left of its limbs.
+                one.Angle = Mathf.MoveTowards(one.Angle, one.Settled, dt * 0.07f);
+                Pose(one, one.Angle, 1, 0);
+
+                if (one.Angle >= one.Settled - 0.001f)
+                {
+                    one.Falling = false;
+                    Lies(one);
+
+                    if (one.Side > 0)
+                    {
+                        one.Wounds.Lies = one.Angle;
+                    }
+                }
+
+                return;
+            }
+
             one.Fall.Step(dt);
-            // It slides off its stump in the first half of the fall.
-            var t = Mathf.Clamp01(one.Fall.Angle / (one.Fall.Rest * 0.55f));
-            Pose(one, one.Fall.Angle, t * t * (3 - 2 * t));
+            one.Angle = one.Fall.Angle;
+            // The last fibres hold it until it leans by some fifty degrees; then it slides off its stump.
+            var holds = one.Uprooted || one.Halves ? 0 : Mathf.Min(0.92f, one.Fall.Rest * 0.55f);
+            var t = Mathf.Clamp01((one.Fall.Angle - holds) / Mathf.Max(0.05f, (one.Fall.Rest - holds) * (holds > 0 ? 0.9f : 0.55f)));
+            Pose(one, one.Angle, t * t * (3 - 2 * t), lift);
 
             if (one.Fall.Struck > 0)
             {
                 Struck(one, one.Fall.Struck);
             }
 
-            if (one.Fall.Done)
+            if (one.Fall.Done && one.Settled > one.Angle + 0.02f)
             {
-                one.Falling = false;
-                Lies(one);
-
-                if (felled.TryGetValue(one.Key, out var last) && last == one)
-                {
-                    one.Wounds.Lies = one.Fall.Angle;
-                }
+                Sound.AudioDirector.Play("creak", one.Rests + one.Way * one.Length * 0.5f, 0.6f, 0.2f);
             }
         }
 
-        void Struck(Felled one, float speed)
+        void Thud(Vector3 at, float loud, float size)
+        {
+            Sound.AudioDirector.Play("slam", at, loud, 0.12f);
+            field.Fx.Dust(at + Vector3.up * 0.2f, size);
+            Game.Shake(0.25f * loud / (1 + Vector3.Distance(Eye(at), at) * 0.03f));
+        }
+
+        /// <summary>The limbs under it break off and lie about it.</summary>
+        void Break(Fallen one)
+        {
+            var shape = ShapeOf(one.Stand);
+
+            foreach (var (made, number) in one.Breaks)
+            {
+                var limb = shape.Limbs[one.Gone[number].Number];
+                var filter = made.GetComponent<MeshFilter>();
+                var worn = made.GetComponent<MeshRenderer>().sharedMaterials;
+                var beside = Vector3.Cross(Vector3.up, one.Way) * (Random.value < 0.5f ? -1 : 1);
+                var speed = beside * Random.Range(0.3f, 2.2f) + Vector3.up * Random.Range(0.4f, 1.8f) + one.Way * Random.Range(-0.4f, 1.2f);
+                Loose(filter.sharedMesh, worn, made.transform.localToWorldMatrix, limb, one.Gone[number].From, one.Stand, one.Wounds, speed, Random.insideUnitSphere * 1.6f);
+                Object.Destroy(made);
+            }
+
+            if (one.Breaks.Count > 0)
+            {
+                Sound.AudioDirector.Play("crack", one.Rests + one.Way * one.Length * 0.7f, Mathf.Clamp01(0.5f + one.Breaks.Count * 0.06f), 0.15f);
+            }
+
+            one.Breaks.Clear();
+        }
+
+        void Struck(Fallen one, float speed)
         {
             var foot = one.Rests;
             var mass = Matters.Of(one.Wounds.Wood).Density * Mathf.PI * one.Thick * one.Thick * one.Length * 0.4f;
-            field.Rules.Landed(LivingField.To(foot), LivingField.To(one.Way), one.Length, one.Thick, speed, one.Wounds.Wood);
+            Break(one);
+            field.Rules.Landed(LivingField.To(foot), LivingField.To(one.Way), one.Length, one.Thick, speed, one.Wounds.Wood, one.Key);
             var middle = foot + one.Way * one.Length * 0.6f;
             middle.y = field.Rules.Ground(middle.x, middle.z);
             var weight = Mathf.Clamp01(mass / 2500) * Mathf.Clamp01(speed / 14);
@@ -639,18 +1055,49 @@ namespace GuWorld.World
         }
 
         /// <summary>It lies: solid now, a path for the hero.</summary>
-        void Lies(Felled one)
+        void Lies(Fallen one)
         {
-            if (one.Solid == null || one.Trunk == null || one.Trunk.transform.childCount == 0 || one.Stand.Radius < 0.07f)
+            if (one.Solid == null || one.Body == null || one.Stand.Radius < 0.07f || one.Body.GetComponent<MeshCollider>() != null)
             {
                 return;
             }
 
-            var body = one.Trunk.transform.GetChild(0).gameObject;
+            one.Body.AddComponent<MeshCollider>().sharedMesh = one.Solid;
+        }
 
-            if (body.GetComponent<MeshCollider>() == null)
+        /// <summary>A tree that lies and was cut out of its plainer mesh is cut again, the same way, out of the finest; until that is made the plain one lies there.</summary>
+        void Refine(Job job, TreeWork.Cutting cut)
+        {
+            foreach (var one in fallen)
             {
-                body.AddComponent<MeshCollider>().sharedMesh = one.Solid;
+                if (one.Key != job.Stand.Key || one.Cut != job.Falls.Cut || one.Body == null || !one.Plain)
+                {
+                    continue;
+                }
+
+                var mesh = one.Side > 0 ? cut.Falls : cut.Other;
+
+                if (mesh == null)
+                {
+                    continue;
+                }
+
+                one.Plain = false;
+                var old = one.Body;
+                // The solid stays what it is: its mesh is taken over.
+                var collider = old.GetComponent<MeshCollider>();
+
+                if (collider != null)
+                {
+                    collider.sharedMesh = null;
+                    Object.DestroyImmediate(collider);
+                }
+
+                Dress(job, cut, one, mesh, null);
+                Drop(old);
+                one.State = Vector4.zero;
+                Tint(one);
+                Lies(one);
             }
         }
 
@@ -660,37 +1107,41 @@ namespace GuWorld.World
         {
             look -= Time.unscaledDeltaTime;
 
-            foreach (var one in felled.Values)
+            if (thrown.Count > 0)
             {
-                if (one.Work != null)
+                foreach (var pair in new List<KeyValuePair<long, Thrown>>(thrown))
                 {
-                    if (one.Work.IsCompleted)
-                    {
-                        Built(one);
-
-                        if (one.Again && one.Stump != null)
-                        {
-                            Lower(one);
-                        }
-
-                        // One a frame: a mesh of a hundred thousand triangles takes its time to hand over.
-                        break;
-                    }
+                    Restand(pair.Key, pair.Value);
                 }
-                else if (one.Falling && one.Trunk != null)
+
+                thrown.Clear();
+            }
+
+            for (var i = 0; i < jobs.Count; i++)
+            {
+                if (!jobs[i].Work.IsCompleted)
                 {
-                    Fall(one, dt);
+                    continue;
+                }
+
+                var job = jobs[i];
+                jobs.RemoveAt(i);
+                Built(job);
+
+                // One a frame: a mesh of a hundred thousand triangles takes its time to hand over.
+                break;
+            }
+
+            for (var i = 0; i < fallen.Count; i++)
+            {
+                if (fallen[i].Falling && fallen[i].Trunk != null)
+                {
+                    Fall(fallen[i], dt);
                 }
             }
 
-            foreach (var one in tops)
-            {
-                if (one.Falling && one.Trunk != null)
-                {
-                    Fall(one, dt);
-                }
-            }
-
+            Fit();
+            Lean(dt);
             Glow(dt);
 
             if (look > 0)
@@ -699,47 +1150,46 @@ namespace GuWorld.World
             }
 
             look = 0.7f;
-            Remains(hero);
-            Dress(hero);
+            Around(hero);
+            Upright(hero);
         }
 
         /// <summary>The remains of what was felled before, made as the hero comes near and put away as they go.</summary>
-        void Remains(Vector3 hero)
+        void Around(Vector3 hero)
         {
-            var finer = false;
+            var finer = jobs.Exists(job => job.Finer);
 
-            foreach (var key in new List<long>(felled.Keys))
+            for (var i = fallen.Count - 1; i >= 0; i--)
             {
-                var one = felled[key];
-                var far = (one.Stand.At - hero).magnitude > Near + 40;
+                var one = fallen[i];
 
-                if (one.Work == null && !one.Falling && (far || !field.Rules.Trees.ContainsKey(key)))
+                if (one.Trunk == null)
+                {
+                    continue;
+                }
+
+                var known = field.Rules.Trees.ContainsKey(one.Key);
+
+                if (!one.Falling && (!known || (one.Stand.At - hero).magnitude > Near + 40))
                 {
                     Clear(one);
-                    felled.Remove(key);
-                    Unnotch(key);
-                }
-                else
-                {
-                    Tint(one);
+                    fallen.RemoveAt(i);
 
-                    // One at a time: the finest mesh of a great tree is large.
-                    if (one.Plain && !one.Falling && one.Work == null && one.Stump != null && one.Trunk != null && !finer && (one.Stand.At - hero).sqrMagnitude < Fine * Fine * 0.7f)
+                    if (!known)
                     {
-                        finer = true;
-                        Finer(one);
+                        Away(one.Key);
                     }
+
+                    continue;
                 }
-            }
 
-            for (var i = tops.Count - 1; i >= 0; i--)
-            {
-                var one = tops[i];
+                Tint(one);
 
-                if (!one.Falling && ((one.Stand.At - hero).magnitude > Near + 40 || !field.Rules.Trees.ContainsKey(one.Key)))
+                // One at a time: the finest mesh of a great tree is large.
+                if (one.Plain && !one.Falling && !finer && one.Side > 0 && (one.Stand.At - hero).sqrMagnitude < Fine * Fine * 0.7f)
                 {
-                    Clear(one);
-                    tops.RemoveAt(i);
+                    finer = true;
+                    Ask(one.Stand, one.Wounds, one.Gone, one.Gone.Length, 0, false, one).Finer = true;
                 }
             }
 
@@ -747,7 +1197,7 @@ namespace GuWorld.World
 
             foreach (var tree in field.Rules.Trees.Values)
             {
-                if (!tree.Down || felled.ContainsKey(tree.Key))
+                if (!tree.Down || fallen.Exists(one => one.Key == tree.Key))
                 {
                     continue;
                 }
@@ -764,13 +1214,20 @@ namespace GuWorld.World
                     }
                 }
             }
+
+            // What may be broken soon is read beforehand.
+            round.Clear();
+            Forest.Near(hero, 30, true, round);
+
+            foreach (var stand in round)
+            {
+                Ready(Breed(Trees.All[stand.Thing.Species].Id));
+            }
         }
 
-        static void Clear(Felled one)
+        static void Clear(Fallen one)
         {
-            Drop(one.Stump);
             Drop(one.Trunk);
-            Drop(one.Was);
 
             if (one.Solid != null)
             {
@@ -788,7 +1245,10 @@ namespace GuWorld.World
 
             foreach (var filter in made.GetComponentsInChildren<MeshFilter>())
             {
-                Object.Destroy(filter.sharedMesh);
+                if (filter.gameObject.name != Kit)
+                {
+                    Object.Destroy(filter.sharedMesh);
+                }
             }
 
             foreach (var solid in made.GetComponentsInChildren<MeshCollider>())
@@ -799,71 +1259,67 @@ namespace GuWorld.World
             Object.Destroy(made);
         }
 
-        // ------------------------------------------------------------------ Trees that still stand
+        // ------------------------------------------------------------------ Their state
 
-        static Vector4 StateOf(TreeWounds tree) => new Vector4(tree.State.Burnt, tree.State.Wet * 0.6f, tree.State.Frozen, 1 - tree.Leaves);
-
-        bool Shows(TreeWounds tree) => !tree.Down && (tree.Alight > 0 || hot.ContainsKey(tree.Key) || tree.State.Burnt > 0.04f || tree.State.Frozen > 0.15f || tree.Leaves < 0.9f);
-
-        void Dress(Vector3 hero)
+        /// <summary>A burnt tree is black where the fire has been, from the moment it was there; its leaves are gone there, and elsewhere as they were.</summary>
+        static Vector4 StateOf(TreeWounds tree)
         {
-            foreach (var tree in field.Rules.Trees.Values)
+            var burns = tree.FireHigh > 0.01f;
+
+            return new Vector4(burns ? Mathf.Max(tree.State.Burnt, 0.85f) : tree.State.Burnt, tree.State.Wet * 0.6f, tree.State.Frozen, 1 - (burns ? Mathf.Max(tree.Before, tree.Leaves) : tree.Leaves));
+        }
+
+        /// <summary>A tree's fire as its shaders take it: how it glows, then from what height to what height it has burnt (its own space; nothing told: all of it), and whether the leaves are gone there.</summary>
+        Vector4 FireOf(TreeWounds tree, in Forest.Stand stand)
+        {
+            var glow = hot.TryGetValue(tree.Key, out var h) ? h : 0;
+
+            if (tree.FireHigh <= 0.01f)
             {
-                if (!Shows(tree) || dressed.ContainsKey(tree.Key) || felled.ContainsKey(tree.Key))
-                {
-                    continue;
-                }
-
-                var (x, z) = LivingWorld.PlaceOf(tree.Key);
-
-                if ((x - hero.x) * (x - hero.x) + (z - hero.z) * (z - hero.z) > Near * Near || !Forest.Find(tree.Key, true, out var stand))
-                {
-                    continue;
-                }
-
-                var made = new GameObject("Hurt tree");
-                made.transform.SetParent(root, false);
-                made.transform.SetPositionAndRotation(stand.At, stand.Turn);
-                made.transform.localScale = Vector3.one * stand.Scale;
-                made.AddComponent<MeshFilter>();
-                dressed[tree.Key] = new Dressed { Stand = stand, Object = made, Renderer = made.AddComponent<MeshRenderer>() };
-                Forest.Hidden.Add(tree.Key);
-                Forest.Again();
+                return new Vector4(glow, 0, 0, 0);
             }
 
-            foreach (var key in new List<long>(dressed.Keys))
+            // What is charred is a hand behind the flames.
+            var own = 1 / Mathf.Max(0.01f, stand.Scale);
+            var low = tree.FireLow < 0.1f ? -3 : tree.FireLow * own;
+
+            return new Vector4(glow, low, Mathf.Max(low + 0.02f, tree.FireHigh >= tree.Height - 0.05f ? tree.FireHigh * own + 3 : (tree.FireHigh - 0.4f) * own), tree.Leaves < 0.97f || tree.Alight > 0 ? 1 : 0);
+        }
+
+        void Paint(GameObject made, in Vector4 state, in Vector4 fire)
+        {
+            foreach (var renderer in made.GetComponentsInChildren<MeshRenderer>())
             {
-                var one = dressed[key];
-                var away = (one.Stand.At - hero).magnitude;
-
-                if (!field.Rules.Trees.TryGetValue(key, out var tree) || !Shows(tree) || away > Near + 40)
-                {
-                    Undress(key);
-
-                    if (tree == null || !tree.Down)
-                    {
-                        Forest.Hidden.Remove(key);
-                        Forest.Again();
-                    }
-
-                    continue;
-                }
-
-                var lod = away < (Quality.Level >= 1 ? 45 : 25) ? 0 : away < 110 ? 1 : 2;
-
-                if (lod != one.Lod)
-                {
-                    one.Lod = lod;
-                    one.Object.GetComponent<MeshFilter>().sharedMesh = one.Stand.Tree.Lods[lod];
-                    one.Renderer.sharedMaterials = one.Stand.Tree.Materials[lod];
-                    one.State = new Vector4(-1, 0, 0, 0);
-                }
-
-                Paint(one, tree);
+                renderer.GetPropertyBlock(block);
+                block.SetVector(StateId, state);
+                // The library's pieces have a space of their own: what their place is, they are all through.
+                block.SetVector(FireId, renderer.gameObject.name == Kit ? new Vector4(fire.x, 0, 0, 0) : fire);
+                renderer.SetPropertyBlock(block);
             }
         }
 
-        void Paint(Dressed one, TreeWounds tree)
+        /// <summary>A trunk that came down shows what fire, water and frost have done to it.</summary>
+        void Tint(Fallen one)
+        {
+            if (one.Trunk == null)
+            {
+                return;
+            }
+
+            var state = StateOf(one.Wounds);
+            var fire = FireOf(one.Wounds, one.Stand);
+
+            if ((state - one.State).sqrMagnitude < 1e-5f && (fire - one.Fire).sqrMagnitude < 1e-5f && one.State != Vector4.zero)
+            {
+                return;
+            }
+
+            one.State = state;
+            one.Fire = fire;
+            Paint(one.Trunk, state, fire);
+        }
+
+        void Paint(Standing one, TreeWounds tree)
         {
             var state = StateOf(tree);
             var fire = FireOf(tree, one.Stand);
@@ -875,283 +1331,488 @@ namespace GuWorld.World
 
             one.State = state;
             one.Fire = fire;
-            block.Clear();
-            block.SetVector(StateId, state);
-            block.SetVector(FireId, fire);
-            one.Renderer.SetPropertyBlock(block);
+            Paint(one.Object, state, fire);
         }
 
-        void Undress(long key)
+        /// <summary>What burns glows, and what has burnt out dies down: in half a minute, in the rain at once.</summary>
+        void Glow(float dt)
         {
-            if (dressed.TryGetValue(key, out var one))
+            foreach (var key in field.Rules.Alight)
             {
-                Object.Destroy(one.Object);
-                dressed.Remove(key);
+                if (!hot.ContainsKey(key))
+                {
+                    hot[key] = 0;
+                }
             }
-        }
 
-        // ------------------------------------------------------------------ Cuts that did not go through
-
-        /// <summary>The wounds in the bark: for each cut a pale lens round the side it was hit from, dark along its middle, laid on the bark as it is there (the flare of the foot, the lean of the trunk).</summary>
-        void Notched(long key)
-        {
-            Unnotch(key);
-
-            if (!field.Rules.Trees.TryGetValue(key, out var tree) || tree.Notches.Count == 0 || !Forest.Find(key, true, out var stand))
+            if (hot.Count == 0)
             {
                 return;
             }
 
-            var mesh = stand.Tree.Lods[0];
-            var materials = stand.Tree.Materials[0];
+            glowing.Clear();
+            glowing.AddRange(hot.Keys);
 
-            if (tree.Down)
+            foreach (var key in glowing)
             {
-                // Only the stump is left to bear them.
-                if (!felled.TryGetValue(key, out var one) || one.Stump == null)
+                var known = field.Rules.Trees.TryGetValue(key, out var tree);
+                var burns = known && tree.Alight > 0;
+                var now = Mathf.MoveTowards(hot[key], burns ? 1 : 0, dt * (burns ? 0.8f : 0.035f + LivingField.RainNow * 0.5f));
+                hot[key] = now;
+
+                if (now <= 0 && !burns)
                 {
-                    return;
+                    hot.Remove(key);
                 }
 
-                mesh = one.Stump.GetComponent<MeshFilter>().sharedMesh;
-                materials = one.Stump.GetComponent<MeshRenderer>().sharedMaterials;
-            }
-
-            var made = new GameObject("Wounds");
-            made.transform.SetParent(root, false);
-            made.transform.SetPositionAndRotation(stand.At, stand.Turn);
-            made.transform.localScale = Vector3.one * stand.Scale;
-
-            foreach (var notch in tree.Notches)
-            {
-                if (tree.Down && notch.Height > tree.Stump)
+                if (!known)
                 {
                     continue;
                 }
 
-                var shape = Wound(mesh, materials, stand, notch);
-
-                if (shape != null)
+                if (standing.TryGetValue(key, out var one))
                 {
-                    var mark = new GameObject("Wound");
-                    mark.transform.SetParent(made.transform, false);
-                    mark.AddComponent<MeshFilter>().sharedMesh = shape;
-                    mark.AddComponent<MeshRenderer>().sharedMaterial = Models.VertexLit(Color.white, 0);
+                    Paint(one, tree);
+                }
+
+                foreach (var piece in fallen)
+                {
+                    if (piece.Key == key)
+                    {
+                        Tint(piece);
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------ Trees that still stand
+
+        bool Shows(TreeWounds tree) => tree.Down ? !tree.Uprooted : tree.Alight > 0 || hot.ContainsKey(tree.Key) || tree.State.Burnt > 0.04f || tree.State.Frozen > 0.15f || tree.Leaves < 0.9f || tree.LimbsGone.Count > 0 || tree.Split > 0 || tree.Tilt > 0.005f || tree.Notches.Count > 0;
+
+        /// <summary>Nothing but a notch in its bark: from afar it is not seen, and the tree stays with the woods.</summary>
+        bool Slight(TreeWounds tree) => !tree.Down && tree.Notches.Count > 0 && tree.Alight <= 0 && !hot.ContainsKey(tree.Key) && tree.State.Burnt <= 0.04f && tree.State.Frozen <= 0.15f && tree.Leaves >= 0.9f && tree.LimbsGone.Count == 0 && tree.Split <= 0 && tree.Tilt <= 0.005f;
+
+        void Upright(Vector3 hero)
+        {
+            foreach (var tree in field.Rules.Trees.Values)
+            {
+                // A stump comes with its trunk (Start).
+                if (tree.Down || !Shows(tree) || standing.ContainsKey(tree.Key))
+                {
+                    continue;
+                }
+
+                var (x, z) = LivingWorld.PlaceOf(tree.Key);
+
+                var near = Slight(tree) ? 55 : Near;
+
+                if ((x - hero.x) * (x - hero.x) + (z - hero.z) * (z - hero.z) > near * near || !Forest.Find(tree.Key, true, out var stand))
+                {
+                    continue;
+                }
+
+                Stands(stand, tree).Leans = tree.Tilt > 0 && tree.Day == field.Rules.Day ? 0 : tree.Tilt;
+            }
+
+            foreach (var key in new List<long>(standing.Keys))
+            {
+                var one = standing[key];
+                var away = (one.Stand.At - hero).magnitude;
+
+                // It is being cut just now: it stands as it is until its pieces are there.
+                if (jobs.Exists(job => job.Falls != null && !job.Finer && job.Stand.Key == key))
+                {
+                    continue;
+                }
+
+                if (!field.Rules.Trees.TryGetValue(key, out var tree) || !Shows(tree) || away > (Slight(tree) ? 75 : Near + 40))
+                {
+                    Away(key);
+
+                    if (tree == null || !tree.Down)
+                    {
+                        Forest.Hidden.Remove(key);
+                        Forest.Gone.Remove(key);
+                        Forest.Again();
+                    }
+
+                    continue;
+                }
+
+                var now = Look(tree);
+                var lod = away < (Quality.Level >= 1 ? 45 : 25) ? 0 : away < 110 || now != 0 ? 1 : 2;
+
+                if (now != 0 && one.As[lod] != now)
+                {
+                    // Its mesh for this distance is not made yet: what there is serves until then.
+                    if (!jobs.Exists(job => job.Stand.Key == key && job.Stands && job.Lod == lod))
+                    {
+                        Ask(one.Stand, tree, tree.LimbsGone.ToArray(), tree.LimbsGone.Count, lod, one.SolidAs != now, null).Stands = true;
+                    }
+
+                    if (one.As[1 - lod] == now && one.Lod != 1 - lod)
+                    {
+                        Wear(one, 1 - lod, tree);
+                    }
+                }
+                else if (lod != one.Lod)
+                {
+                    Wear(one, lod, tree);
+                }
+
+                Paint(one, tree);
+            }
+        }
+
+        /// <summary>A tree whose roots gave leans over, slowly, and sinks a little.</summary>
+        void Lean(float dt)
+        {
+            foreach (var one in standing.Values)
+            {
+                if (!field.Rules.Trees.TryGetValue(one.Key, out var tree) || tree.Down || tree.Tilt <= 0 && one.Leans <= 0)
+                {
+                    continue;
+                }
+
+                var now = Mathf.MoveTowards(one.Leans, tree.Tilt, dt * 0.10f);
+
+                if (now == one.Leans && one.Object.transform.hasChanged == false)
+                {
+                    continue;
+                }
+
+                one.Leans = now;
+                var way = LivingField.From(tree.Fell);
+                way.y = 0;
+                var axis = Vector3.Cross(Vector3.up, way.sqrMagnitude > 0.01f ? way.normalized : Vector3.right);
+                one.Object.transform.SetPositionAndRotation(one.Stand.At + Vector3.down * now * 1.2f, Quaternion.AngleAxis(now * Mathf.Rad2Deg, axis) * one.Stand.Turn);
+                one.Object.transform.hasChanged = false;
+            }
+        }
+
+        void Away(long key)
+        {
+            if (!standing.TryGetValue(key, out var one))
+            {
+                return;
+            }
+
+            foreach (var mesh in one.Made)
+            {
+                if (mesh != null)
+                {
+                    Object.Destroy(mesh);
                 }
             }
 
-            notches[key] = made;
-        }
-
-        void Unnotch(long key)
-        {
-            if (notches.TryGetValue(key, out var made))
+            if (one.Collider != null && one.Collider.sharedMesh != null)
             {
-                Drop(made);
-                notches.Remove(key);
+                Object.Destroy(one.Collider.sharedMesh);
             }
+
+            Object.Destroy(one.Object);
+            standing.Remove(key);
         }
 
-        /// <summary>The trunk's middle at a height of the tree's own space.</summary>
-        static Vector2 Middle(TreeModel model, float y)
+        // ------------------------------------------------------------------ Where its flames are
+
+        /// <summary>What holds the part of a hurt tree at a height: the piece that fell with it, or what stands.</summary>
+        bool Holder(TreeWounds tree, float high, out Matrix4x4 to, out Forest.Stand stand)
         {
-            if (model != null)
+            Fallen found = null;
+
+            foreach (var piece in fallen)
             {
-                foreach (var limb in model.Climb)
+                if (piece.Key == tree.Key && piece.Body != null && high >= piece.Cut - 0.05f && (piece.Top <= 0 || high < piece.Top) && (found == null || Random.value < 0.5f))
                 {
-                    for (var i = 1; limb.Depth == 0 && i < limb.Points.Length; i++)
+                    found = piece;
+                }
+            }
+
+            if (found != null)
+            {
+                to = found.Body.transform.localToWorldMatrix;
+                stand = found.Stand;
+
+                return true;
+            }
+
+            if (standing.TryGetValue(tree.Key, out var one))
+            {
+                to = one.Object.transform.localToWorldMatrix;
+                stand = one.Stand;
+
+                return true;
+            }
+
+            var there = Forest.Find(tree.Key, true, out stand);
+            to = there ? stand.Matrix : Matrix4x4.identity;
+
+            return there;
+        }
+
+        /// <summary>How far out from its trunk a tree's crown reaches at a height: a fir's is a cone, the others' are round.</summary>
+        static float Around(TreeWounds tree, Forest.Stand stand, float up)
+        {
+            var share = Mathf.Clamp01((up - tree.CrownBase) / Mathf.Max(0.5f, tree.Height - tree.CrownBase));
+
+            return stand.Tree.Model.CrownRadius * stand.Scale * ((tree.Kind ?? "").ToLowerInvariant().Contains("fir") ? 0.05f + 0.95f * (1 - share) : Mathf.Sqrt(Mathf.Max(0.08f, 1 - (2 * share - 0.8f) * (2 * share - 0.8f))));
+        }
+
+        /// <summary>
+        /// A place on a burning tree where a flame stands now, wherever the piece lies. Where its leaves burn, some metres under the front of
+        /// the fire, the whole crown is a torch: great sheets as broad as itself and tongues before them. Below that only the wood burns on:
+        /// small ones on the bark, out along the boughs the fire has passed.
+        /// </summary>
+        /// <param name="sheet">A great one is asked for: there is none when no leaf burns.</param>
+        public bool Flame(TreeWounds tree, bool sheet, out Vector3 at, out float size)
+        {
+            at = default;
+            size = 0;
+
+            // It dies down at the end.
+            if (tree.Alight < 6 && Random.value > tree.Alight / 6)
+            {
+                return false;
+            }
+
+            var high = Mathf.Max(0.4f, tree.FireHigh);
+            var low = Mathf.Min(tree.FireLow, high - 0.3f);
+            var leafy = tree.Leaves > 0.05f && tree.Wood != Matter.DeadWood && high > tree.CrownBase + 0.3f;
+            Matrix4x4 to;
+            Forest.Stand stand;
+
+            if (sheet && !leafy)
+            {
+                return false;
+            }
+
+            if (sheet || leafy && Random.value < 0.75f)
+            {
+                var deep = Mathf.Clamp((tree.Height - tree.CrownBase) * 0.36f, 1.2f, 7.5f);
+                var under = Mathf.Pow(Random.value, sheet ? 1.1f : 1.2f);
+                var foot_ = Mathf.Max(low, tree.CrownBase * 0.8f, high - deep * (under + (sheet ? 0.15f : 0)));
+
+                if (!Holder(tree, foot_, out to, out stand))
+                {
+                    return false;
+                }
+
+                var wide = Around(tree, stand, foot_);
+                var aside = Random.insideUnitCircle * (sheet ? Mathf.Max(wide * 0.35f, wide - 2.6f) : wide * 0.95f) / stand.Scale;
+                var trunk = LivingField.NearOf(stand).Shape.Trunk;
+                at = to.MultiplyPoint3x4(LivingField.From(trunk.At(Mathf.Clamp01(foot_ / Mathf.Max(0.1f, trunk.Tip.Y * stand.Scale)), out _, out _)) + new Vector3(aside.x, 0, aside.y));
+                size = sheet ? Mathf.Clamp(wide * 2, 0.9f, 6) * (1 - 0.35f * under) : Mathf.Clamp(0.5f + wide * 0.35f, 0.4f, 2.1f) * (1 - 0.45f * under);
+
+                return true;
+            }
+
+            var up = !leafy && Random.value < 0.5f ? Mathf.Max(low, high - Random.value * 2.5f) : Random.Range(low, high);
+
+            if (!Holder(tree, up, out to, out stand))
+            {
+                return false;
+            }
+
+            var near = LivingField.NearOf(stand);
+            var shape = near.Shape;
+
+            if (shape.Limbs.Count > 0 && Random.value < 0.45f)
+            {
+                // It runs out along a bough as it climbs past it.
+                for (var tries = 0; tries < 3; tries++)
+                {
+                    var number = Random.Range(0, shape.Limbs.Count);
+                    var limb = shape.Limbs[number];
+                    var start = limb.Start.Y * stand.Scale;
+                    var out_ = (high - start) / Mathf.Max(0.5f, limb.Long * stand.Scale * 0.8f);
+
+                    if (out_ <= 0 || start < low - 0.5f || !Timber.Has(tree, near, number) || !Holder(tree, start, out to, out _))
                     {
-                        var (a, b) = (limb.Points[i - 1], limb.Points[i]);
+                        continue;
+                    }
 
-                        if (y <= b.Y && b.Y > a.Y)
+                    at = to.MultiplyPoint3x4(LivingField.From(limb.At(Mathf.Min(1, out_) * Random.value, out var bough, out _))) + Random.insideUnitSphere * 0.05f;
+                    size = 0.25f + bough * stand.Scale * 4;
+
+                    return true;
+                }
+            }
+
+            var foot = shape.Trunk.At(Mathf.Clamp01(up / Mathf.Max(0.1f, shape.Trunk.Tip.Y * stand.Scale)), out var thick, out _);
+            var round = Random.insideUnitCircle.normalized * thick;
+            at = to.MultiplyPoint3x4(LivingField.From(foot) + new Vector3(round.x, 0, round.y));
+            size = 0.3f + thick * stand.Scale * 1.9f;
+
+            return true;
+        }
+
+        /// <summary>The middle of a tree's fire, for the light it gives.</summary>
+        public bool Heart(TreeWounds tree, out Vector3 at)
+        {
+            var up = (tree.FireLow + Mathf.Max(0.5f, tree.FireHigh)) * 0.5f;
+            at = default;
+
+            if (!Holder(tree, up, out var to, out var stand))
+            {
+                return false;
+            }
+
+            var trunk = ShapeOf(stand).Trunk;
+            at = to.MultiplyPoint3x4(LivingField.From(trunk.At(Mathf.Clamp01(up / Mathf.Max(0.1f, trunk.Tip.Y * stand.Scale)), out _, out _)));
+
+            return true;
+        }
+
+        // ------------------------------------------------------------------ What a look falls on
+
+        /// <summary>The tree a place belongs to: its trunk is there, or one of its boughs.</summary>
+        public bool TreeAt(Vector3 at, out Forest.Stand found)
+        {
+            round.Clear();
+            Forest.Near(at, 9, true, round);
+            var least = 0.7f;
+            found = default;
+
+            foreach (var stand in round)
+            {
+                if (stand.Tree.Model == null || Forest.Gone.Contains(stand.Key) && field.Rules.Trees.TryGetValue(stand.Key, out var tree) && tree.Down)
+                {
+                    continue;
+                }
+
+                var near = LivingField.NearOf(stand);
+                var gap = near.Gap(LivingField.To(at), out _, out _);
+
+                for (var i = 0; i < near.Shape.Limbs.Count && gap > 0.2f; i++)
+                {
+                    gap = Mathf.Min(gap, near.LimbGap(i, LivingField.To(at), out _));
+                }
+
+                if (gap < least)
+                {
+                    least = gap;
+                    found = stand;
+                }
+            }
+
+            return least < 0.7f;
+        }
+
+        /// <summary>The trunk a wide force meets on its way though the look itself goes by: no farther aside than `wide`, nearer than `far`.</summary>
+        public bool TrunkOn(Vector3 eye, Vector3 way, float wide, ref float far, out Vector3 at)
+        {
+            var seen = new HashSet<long>();
+            var found = false;
+            at = eye;
+
+            for (var s = 0f; s < far + 3; s += 6)
+            {
+                round.Clear();
+                Forest.Near(eye + way * s, 6, true, round);
+
+                foreach (var stand in round)
+                {
+                    if (!seen.Add(stand.Key) || stand.Tree.Model == null || field.Rules.Trees.TryGetValue(stand.Key, out var tree) && tree.Down)
+                    {
+                        continue;
+                    }
+
+                    var near = LivingField.NearOf(stand);
+                    var line = near.Shape.Trunk;
+                    // A clump of bamboo is as wide as its stems stand apart.
+                    var thick = near.Radius + (near.Kind != null && near.Kind.Contains("bamboo") ? 0.75f * near.Size : 0);
+
+                    for (var k = 1; k < line.Points.Length; k++)
+                    {
+                        Vector3 a = LivingField.From(near.World(line.Points[k - 1])), b = LivingField.From(near.World(line.Points[k]));
+
+                        // What the look itself hits is nearer than the trunk's middle by half its thickness.
+                        if (!Meets(eye, way, a, b, thick + wide, out var on) || on < 0.6f || on > far - 0.1f)
                         {
-                            var t = Mathf.Clamp01((y - a.Y) / (b.Y - a.Y));
+                            continue;
+                        }
 
-                            return new Vector2(Mathf.Lerp(a.X, b.X, t), Mathf.Lerp(a.Z, b.Z, t));
+                        far = on;
+                        found = true;
+                        var here = eye + way * on;
+                        var share = Mathf.Clamp01(Vector3.Dot(here - a, b - a) / Mathf.Max(1e-4f, (b - a).sqrMagnitude));
+                        var middle = Vector3.Lerp(a, b, share);
+                        at = middle + Vector3.ClampMagnitude(here - middle, near.Radius);
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        /// <summary>The bough a look falls on first, nearer than `far`: one may strike at the crown, not only at what is solid.</summary>
+        public bool LimbOn(Vector3 eye, Vector3 way, ref float far, out Vector3 at)
+        {
+            var seen = new HashSet<long>();
+            var found = false;
+            at = eye;
+
+            for (var s = 0f; s < far + 4; s += 7)
+            {
+                round.Clear();
+                Forest.Near(eye + way * s, 9, true, round);
+
+                foreach (var stand in round)
+                {
+                    if (!seen.Add(stand.Key) || stand.Tree.Model == null)
+                    {
+                        continue;
+                    }
+
+                    var near = LivingField.NearOf(stand);
+
+                    if (!field.Rules.Trees.TryGetValue(stand.Key, out var tree))
+                    {
+                        tree = null;
+                    }
+
+                    for (var i = 0; i < near.Shape.Limbs.Count; i++)
+                    {
+                        var limb = near.Shape.Limbs[i];
+
+                        if (tree != null && !Timber.Has(tree, near, i))
+                        {
+                            continue;
+                        }
+
+                        var leafy = tree == null || tree.Leaves > 0.3f ? Mathf.Min(0.4f, 0.06f + limb.Long * near.Size * 0.05f) : 0.04f;
+
+                        for (var k = 1; k < limb.Points.Length; k++)
+                        {
+                            var a = LivingField.From(near.World(limb.Points[k - 1]));
+                            var b = LivingField.From(near.World(limb.Points[k]));
+
+                            if (Meets(eye, way, a, b, limb.Radii[k] * near.Size + leafy, out var on) && on > 0.5f && on < far)
+                            {
+                                far = on;
+                                at = eye + way * on;
+                                found = true;
+                            }
                         }
                     }
                 }
             }
 
-            return Vector2.zero;
+            return found;
         }
 
-        /// <summary>The bark's triangles (three points each) between two heights, not farther than this from the trunk's middle.</summary>
-        static List<Vector3> Band(Mesh mesh, Material[] materials, Vector2 middle, float reach, float low, float high)
+        /// <summary>Whether a ray comes within a distance of a segment, and how far along the ray that is.</summary>
+        static bool Meets(Vector3 eye, Vector3 way, Vector3 a, Vector3 b, float thick, out float on)
         {
-            var band = new List<Vector3>();
-            var at = mesh.vertices;
+            var along = b - a;
+            var from = eye - a;
+            float d = Vector3.Dot(way, along), e = Vector3.Dot(along, along), f = Vector3.Dot(way, from), g = Vector3.Dot(along, from);
+            var flat = e - d * d;
+            var t = flat > 1e-6f ? Mathf.Clamp01((g - d * f) / flat) : 0;
+            on = Vector3.Dot(a + along * t - eye, way);
 
-            for (var part = 0; part < mesh.subMeshCount; part++)
-            {
-                var material = part < materials.Length ? materials[part] : null;
-
-                if (Leaves(material) || material != null && material.name.StartsWith("Cut "))
-                {
-                    continue;
-                }
-
-                var corners = mesh.GetTriangles(part);
-
-                for (var i = 0; i < corners.Length; i += 3)
-                {
-                    var (a, b, c) = (at[corners[i]], at[corners[i + 1]], at[corners[i + 2]]);
-
-                    if (a.y < low && b.y < low && c.y < low || a.y > high && b.y > high && c.y > high)
-                    {
-                        continue;
-                    }
-
-                    if (Mathf.Abs(a.x - middle.x) < reach && Mathf.Abs(a.z - middle.y) < reach)
-                    {
-                        band.Add(a);
-                        band.Add(b);
-                        band.Add(c);
-                    }
-                }
-            }
-
-            return band;
-        }
-
-        /// <summary>How far the bark is from the trunk's middle, that way, at that height (0: there is none).</summary>
-        static float Skin(List<Vector3> band, Vector2 middle, Vector2 way, float y)
-        {
-            float near = float.MaxValue, far = 0;
-
-            for (var pass = 0; pass < 2; pass++)
-            {
-                for (var i = 0; i < band.Count; i += 3)
-                {
-                    var (a, b, c) = (band[i], band[i + 1], band[i + 2]);
-                    bool ua = a.y > y, ub = b.y > y, uc = c.y > y;
-
-                    if (ua == ub && ub == uc)
-                    {
-                        continue;
-                    }
-
-                    // The corner that is alone on its side of the level comes first.
-                    if (ua == ub)
-                    {
-                        (a, c) = (c, a);
-                    }
-                    else if (ua == uc)
-                    {
-                        (a, b) = (b, a);
-                    }
-
-                    var p = Vector3.Lerp(a, b, (y - a.y) / (b.y - a.y));
-                    var d = Vector3.Lerp(a, c, (y - a.y) / (c.y - a.y)) - p;
-                    var cross = way.x * d.z - way.y * d.x;
-
-                    if (Mathf.Abs(cross) < 1e-9f)
-                    {
-                        continue;
-                    }
-
-                    var ex = p.x - middle.x;
-                    var ez = p.z - middle.y;
-                    var along = (ex * d.z - ez * d.x) / cross;
-                    var over = (ex * way.y - ez * way.x) / cross;
-
-                    if (along <= 0 || over < -0.001f || over > 1.001f)
-                    {
-                        continue;
-                    }
-
-                    if (pass == 0)
-                    {
-                        near = Mathf.Min(near, along);
-                    }
-                    else if (along < near * 1.4f)
-                    {
-                        // Over the furrows, not in them.
-                        far = Mathf.Max(far, along);
-                    }
-                }
-
-                if (near == float.MaxValue)
-                {
-                    return 0;
-                }
-            }
-
-            return far;
-        }
-
-        /// <summary>One wound, in the tree's own space: fresh wood above and below, the cut's shadow between.</summary>
-        static Mesh Wound(Mesh tree, Material[] materials, Forest.Stand stand, Notch notch)
-        {
-            const int steps = 16;
-            var scale = Mathf.Max(0.01f, stand.Scale);
-            var y = notch.Height / scale;
-            var middle = Middle(stand.Tree.Model, y);
-            var from = Quaternion.Inverse(stand.Turn) * -new Vector3(notch.Dir.X, 0, notch.Dir.Z);
-            from.y = 0;
-            from = from.sqrMagnitude > 0.01f ? from.normalized : Vector3.forward;
-            var beside = new Vector3(from.z, 0, -from.x);
-            var plane = Quaternion.Inverse(stand.Turn) * LivingField.From(notch.Plane);
-            plane = Mathf.Abs(plane.y) > 0.35f ? plane / plane.y : Vector3.up;
-            var thick = stand.Radius / scale;
-            // How far round it goes and how wide it gapes, by how much of the trunk is cut.
-            var round = 0.5f + 0.85f * notch.Share;
-            var gape = Mathf.Min(0.32f / scale, thick) * (0.28f + notch.Share * 0.8f);
-            var tilt = Mathf.Sqrt(plane.x * plane.x + plane.z * plane.z) * thick * 1.6f;
-            var band = Band(tree, materials, middle, thick * 3 + 0.5f / scale, y - gape - tilt - 0.05f, y + gape + tilt + 0.05f);
-
-            if (band.Count == 0)
-            {
-                return null;
-            }
-
-            var at = new List<Vector3>();
-            var normals = new List<Vector3>();
-            var colours = new List<Color>();
-            var triangles = new List<int>();
-            var pale = Models.Rgb(0xD2AC74);
-            var dark = Models.Rgb(0x2A1A10);
-            var last = thick;
-
-            for (var i = 0; i <= steps; i++)
-            {
-                var t = i / (float)steps * 2 - 1;
-                var open = Mathf.Sqrt(Mathf.Max(0, 1 - t * t));
-                var out_ = from * Mathf.Cos(t * round) + beside * Mathf.Sin(t * round);
-                var way = new Vector2(out_.x, out_.z);
-
-                for (var k = 0; k < 5; k++)
-                {
-                    // Edge, wood, the dark of the cut, wood, edge.
-                    var up = (k == 0 ? 1 : k == 1 ? 0.24f : k == 2 ? 0 : k == 3 ? -0.24f : -1) * open * gape;
-                    var here = y + up - (plane.x * out_.x + plane.z * out_.z) * last;
-                    var r = Skin(band, middle, way, here);
-                    last = r > 0 ? r : last;
-                    at.Add(new Vector3(middle.x, here, middle.y) + out_ * (last + (k == 0 || k == 4 ? 0.008f : 0.022f) / scale));
-                    normals.Add((out_ + Vector3.up * (k < 2 ? -0.5f : k > 2 ? 0.6f : 0)).normalized);
-                    colours.Add(k == 2 ? dark : k == 1 || k == 3 ? Color.Lerp(pale, dark, 0.4f) : pale);
-                }
-
-                if (i == 0)
-                {
-                    continue;
-                }
-
-                for (var k = 0; k < 4; k++)
-                {
-                    var a = (i - 1) * 5 + k;
-                    triangles.AddRange(new[] { a, a + 1, a + 5, a + 1, a + 6, a + 5 });
-                }
-            }
-
-            var shape = new Mesh { name = "Wound" };
-            shape.SetVertices(at);
-            shape.SetNormals(normals);
-            shape.SetColors(colours);
-            shape.SetTriangles(triangles, 0);
-            shape.RecalculateBounds();
-
-            return shape;
+            return on > 0 && (eye + way * on - a - along * t).sqrMagnitude < thick * thick;
         }
     }
 }

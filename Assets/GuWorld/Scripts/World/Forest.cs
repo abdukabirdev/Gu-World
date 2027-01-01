@@ -233,30 +233,140 @@ namespace GuWorld.World
             return false;
         }
 
-        /// <summary>A bush within reach of a point.</summary>
-        public static bool ShrubAt(float x, float z, float reach)
+        /// <summary>A bush of the woods as it stands: its model by name, its place, its size in metres.</summary>
+        public struct Shrub
+        {
+            public long Key;
+            public string Kind;
+            public Vector3 At;
+            public Quaternion Turn;
+            public float Scale, Height, Width;
+            public Variant Whole;
+        }
+
+        /// <summary>The bushes (and ferns, reeds, moss mounds) whose edge is within reach of a point; only those whose model is read.</summary>
+        public static void Shrubs(Vector3 at, float reach, List<Shrub> into)
         {
             var forest = instance;
-            List<Instance> list = null;
 
-            if (forest != null)
+            if (forest == null)
             {
-                lock (forest.cells)
-                {
-                    forest.cells.TryGetValue(Key(Mathf.FloorToInt(x / Scatter.CellSize), Mathf.FloorToInt(z / Scatter.CellSize)), out list);
-                }
+                return;
             }
 
-            if (list != null)
+            // The widest of them is some three metres across.
+            var wide = reach + 1.8f;
+
+            for (var z = Mathf.FloorToInt((at.z - wide) / Scatter.CellSize); z <= Mathf.FloorToInt((at.z + wide) / Scatter.CellSize); z++)
             {
-                foreach (var thing in list)
+                for (var x = Mathf.FloorToInt((at.x - wide) / Scatter.CellSize); x <= Mathf.FloorToInt((at.x + wide) / Scatter.CellSize); x++)
                 {
-                    if (thing.Kind == Strewn.Shrub && (thing.At.X - x) * (thing.At.X - x) + (thing.At.Z - z) * (thing.At.Z - z) < (reach + thing.Scale * 0.5f) * (reach + thing.Scale * 0.5f))
+                    List<Instance> list;
+
+                    lock (forest.cells)
                     {
-                        return true;
+                        forest.cells.TryGetValue(Key(x, z), out list);
+                    }
+
+                    if (list == null)
+                    {
+                        continue;
+                    }
+
+                    var grounds = forest.GroundsOf(Key(x, z), list);
+
+                    for (var i = 0; i < list.Count; i++)
+                    {
+                        var thing = list[i];
+                        float dx = thing.At.X - at.x, dz = thing.At.Z - at.z;
+
+                        if (thing.Kind != Strewn.Shrub || dx * dx + dz * dz > wide * wide || !forest.Modelled(thing, out var variant, out var key, out var scale) || variant == null)
+                        {
+                            continue;
+                        }
+
+                        var model = ModelOf(key);
+                        var half = reach + model.Width * scale * 0.5f;
+
+                        if (dx * dx + dz * dz <= half * half)
+                        {
+                            into.Add(new Shrub
+                            {
+                                Key = Core.Living.LivingWorld.KeyOf(thing.At.X, thing.At.Z), Kind = model.Name, At = new Vector3(thing.At.X, grounds[i] - 0.05f, thing.At.Z), Turn = Turned(thing, thing.Yaw),
+                                Scale = scale, Height = model.Height * scale, Width = model.Width * scale, Whole = variant,
+                            });
+                        }
                     }
                 }
             }
+        }
+
+        /// <summary>The first bush a look goes into: they have no solids, the eye's line is held against their domes.</summary>
+        /// <param name="far">How far the look goes; how far it is to the bush.</param>
+        public static bool ShrubOn(Vector3 eye, Vector3 way, ref float far, out Shrub found)
+        {
+            found = default;
+            var met = false;
+            var near = new List<Shrub>();
+            var seen = new HashSet<long>();
+
+            for (var at = 3f; at - 3 < far; at += 6)
+            {
+                near.Clear();
+                Shrubs(eye + way * at, 3.2f, near);
+
+                foreach (var one in near)
+                {
+                    if (!seen.Add(one.Key) || !Core.Living.Shrubs.Woody(one.Kind) || Hidden.Contains(one.Key) && LivingField.Instance != null && !LivingField.Instance.Bushes(one.Key))
+                    {
+                        continue;
+                    }
+
+                    // The dome as a ball of one metre.
+                    var wide = new Vector3(one.Width * 0.42f, one.Height * 0.5f, one.Width * 0.42f);
+                    var from = eye - one.At - Vector3.up * wide.y;
+                    from = new Vector3(from.x / wide.x, from.y / wide.y, from.z / wide.z);
+                    var to = new Vector3(way.x / wide.x, way.y / wide.y, way.z / wide.z);
+                    float a = to.sqrMagnitude, b = Vector3.Dot(from, to), c = from.sqrMagnitude - 1, d = b * b - a * c;
+
+                    if (d <= 0)
+                    {
+                        continue;
+                    }
+
+                    var enters = (-b - Mathf.Sqrt(d)) / a;
+
+                    if (enters > 0.3f && enters < far)
+                    {
+                        // A third of the way into it.
+                        far = enters + Mathf.Sqrt(d) / a * 0.66f;
+                        found = one;
+                        met = true;
+                    }
+                }
+            }
+
+            return met;
+        }
+
+        /// <summary>The bush that stands (or stood) at a place, by its name in the living world.</summary>
+        public static bool FindShrub(long key, out Shrub found)
+        {
+            var (x, z) = Core.Living.LivingWorld.PlaceOf(key);
+            var near = new List<Shrub>();
+            Shrubs(new Vector3(x, 0, z), 0.3f, near);
+
+            foreach (var one in near)
+            {
+                if (one.Key == key)
+                {
+                    found = one;
+
+                    return true;
+                }
+            }
+
+            found = default;
 
             return false;
         }
@@ -827,7 +937,15 @@ namespace GuWorld.World
                     material.SetTexture("_MossMap", Resources.Load<Texture2D>("Trees/moss"));
                     material.SetTexture("_MossHeight", Resources.Load<Texture2D>("Trees/moss_h"));
                     // The barks brought from Blender have their own colours.
-                    material.SetColor("_BaseColor", name.StartsWith("qm_") ? new Color(1.1f, 1.1f, 1.1f, 1) : new Color(species.BarkTint.R, species.BarkTint.G, species.BarkTint.B, 1));
+                    // Fresh wood is light, but not the brightest thing in the wood: as its picture is, it shone in the sun like a lamp.
+                    material.SetColor("_BaseColor", name == "qm_wood_split" ? new Color(0.66f, 0.63f, 0.62f, 1) : name.StartsWith("qm_") ? new Color(1.1f, 1.1f, 1.1f, 1) : new Color(species.BarkTint.R, species.BarkTint.G, species.BarkTint.B, 1));
+
+                    if (name == "qm_bark_pine")
+                    {
+                        // Its plates are as large as a palm, not as a plate: twice round where the model has it once.
+                        material.SetTextureScale("_BaseMap", new Vector2(2, 1.6f));
+                        material.SetFloat("_Bump", 0.036f);
+                    }
 
                     if (name == "qm_bark_dead")
                     {
