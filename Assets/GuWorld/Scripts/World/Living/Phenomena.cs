@@ -891,8 +891,9 @@ namespace GuWorld.World
                 if (iced == null)
                 {
                     iced = new Material(look) { name = "Frozen wave" };
-                    iced.SetColor("_Depth", new Color(0.22f, 0.42f, 0.50f));
-                    iced.SetColor("_Through", new Color(0.62f, 0.86f, 0.94f));
+                    // (Ice full of air is pale: bluer, it looked like painted plaster.)
+                    iced.SetColor("_Depth", new Color(0.36f, 0.45f, 0.50f));
+                    iced.SetColor("_Through", new Color(0.62f, 0.72f, 0.77f));
                     iced.SetFloat("_Ripples", 1.1f);
                     iced.SetFloat("_Runs", 0);
                     iced.SetFloat("_Clear", 0.04f);
