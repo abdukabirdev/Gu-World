@@ -179,14 +179,58 @@ namespace GuWorld.World
         /// <summary>Whether a place lies under the water's face.</summary>
         public static bool Under(Vector3 at) => LivingField.Instance != null && LivingField.Instance.Rules != null && LivingField.Instance.Rules.Water(at.x, at.z) is float face && at.y < face && at.y > Ground.HeightAt(at.x, at.z) - 1;
 
+        /// <summary>The height of the ground, or of the water over it.</summary>
+        static float Top(Vector3 at) => Mathf.Max(Ground.SampleHeight(at), LivingField.Top(at.x, at.z));
+
+        /// <summary>How high one hovers over the land, metres; on one's feet, nothing.</summary>
+        public static float Aloft(Vector3 eye) => Mathf.Max(0, eye.y - Top(eye) - 3);
+
         /// <summary>The ground, or the water over it, under what one looks at; with nothing before the eyes, so many metres ahead.</summary>
         public static Vector3 Foot(Vector3 eye, Vector3 way, float far, float else_)
         {
+            // From the air one points farther: what is called up comes where one looks, not under one's feet.
+            var aloft = Aloft(eye);
+            far = Mathf.Max(far, Mathf.Min(far + aloft * 6, 320));
             var met = Meet(eye + way * 0.4f, way, far, 0, false, false);
-            var at = met.Any ? met.At : eye + way * else_;
-            at.y = Mathf.Max(Ground.SampleHeight(at), LivingField.Top(at.x, at.z));
+            var at = met.Any ? met.At : Over(eye, way, far) ?? eye + way * Mathf.Max(else_, Mathf.Min(aloft * 2.6f, 240));
+            at.y = Top(at);
 
             return at;
+        }
+
+        /// <summary>Where a look comes down on the land, by its heights alone: so far off there is nothing it could run against.</summary>
+        static Vector3? Over(Vector3 eye, Vector3 way, float far)
+        {
+            const float Step = 4;
+
+            // Under the ground or under water one is below the land from the start.
+            if (eye.y < Top(eye))
+            {
+                return null;
+            }
+
+            for (var gone = Step; gone < far; gone += Step)
+            {
+                var at = eye + way * gone;
+
+                if (at.y > Top(at))
+                {
+                    continue;
+                }
+
+                float above = gone - Step, below = gone;
+
+                for (var i = 0; i < 6; i++)
+                {
+                    var half = (above + below) / 2;
+                    at = eye + way * half;
+                    (above, below) = at.y > Top(at) ? (half, below) : (above, half);
+                }
+
+                return eye + way * below;
+            }
+
+            return null;
         }
 
         // ------------------------------------------------------------------ Thrown
@@ -278,9 +322,17 @@ namespace GuWorld.World
         static bool Strike(Kind with, Vector3 eye, Vector3 way, Vector3 level, Side from)
         {
             var range = Range(with.Spell);
+            // From the air it reaches down to what one points at; a stream of fire or cold is spent sooner.
+            range += Mathf.Min(Aloft(eye) * (range < 30 ? 1.6f : 4), range < 30 ? 70 : 250);
             // A blade is wide, so is a gust: it meets the trunk it passes, not only what one looks at.
             var wide = from != Side.Level ? 0 : with.Force == ImpactKind.Cut ? 0.9f : with.Force == ImpactKind.Wind ? 1.5f : with.Force == ImpactKind.Blow ? 0.45f : 0;
             var met = Meet(eye + way * 0.4f, way, range, wide);
+
+            if (!met.Any && Over(eye, way, range) is Vector3 land)
+            {
+                (met.Any, met.At, met.Far, met.Out) = (true, land, (land - eye).magnitude, Vector3.up);
+                met.Wet = LivingField.Top(land.x, land.z) > Ground.SampleHeight(land);
+            }
 
             // The great fall hangs before its wall, and answers for itself.
             if (Cataracts.Instance != null && Cataracts.Instance.Meets(eye, way, met.Any ? met.Far + 0.4f : range, out var curtain))
@@ -304,8 +356,7 @@ namespace GuWorld.World
                 if (with.Spell == Spell.Bolt)
                 {
                     // From the sky it always comes down to something.
-                    at = eye + way * 55;
-                    at.y = Mathf.Max(Ground.SampleHeight(at), LivingField.Top(at.x, at.z));
+                    at = Foot(eye, way, 70, 55);
                 }
                 else
                 {

@@ -101,7 +101,8 @@ namespace GuWorld.World
                     self.Add(new Whirl(Casting.Foot(eye, way, 90, 22), level, kind.Power, kind.Radius), 3);
                     break;
                 case Spell.Wave:
-                    self.Add(new Wave(eye + level * 3.5f, level, kind.Power), 3);
+                    // (From the air it gets up a little before the place one looks at, and runs over it.)
+                    self.Add(new Wave(Casting.Aloft(eye) > 3 ? Casting.Foot(eye, way, 60, 20) - level * 9 + Vector3.up * 1.7f : eye + level * 3.5f, level, kind.Power), 3);
                     break;
                 case Spell.Lava:
                     self.Molten().Opens(Casting.Foot(eye, way, 70, 10));

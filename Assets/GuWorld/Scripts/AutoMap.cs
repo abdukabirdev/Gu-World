@@ -149,6 +149,14 @@ namespace GuWorld
                     case "shot": yield return Shot(line); break;
                     case "cave": yield return Cave(line); break;
                     case "meet": yield return Meet(line); break;
+                    // As a player does it, by the keys and the mouse: `keys name x z turn up do=W:2,M,left,shot:map` (the words: see AutoKeys).
+                    case "keys":
+                        Set(line);
+                        CameraRig.Photo = null;
+                        EmptyMap.Instance.Hide(false);
+                        yield return EmptyMap.Instance.Stand((line.Name, line.X, line.Z, line.Turn, line.Up));
+                        yield return AutoKeys.Run(line.Name, line.Text("do", ""), Shoot, Note);
+                        break;
                     case "man": yield return Man(line); break;
                     case "beast": yield return Animal(line); break;
                     case "walk": yield return Walk(line); break;
