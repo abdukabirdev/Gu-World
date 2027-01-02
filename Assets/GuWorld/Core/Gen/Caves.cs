@@ -774,8 +774,9 @@ namespace GuWorld.Core.Gen
             net.Kinds.Add((byte)(255 * Noise.Clamp01(wet)));
             net.Kinds.Add((byte)(255 * open));
             net.Kinds.Add((byte)(255 * Noise.Smooth(0.72f, 0.95f, n.Y)));
-            // Out of doors: a step away from its face there is no hollow.
-            net.Kinds.Add((byte)(255 * (at.Y < -2.5f ? 0 : Noise.Smooth(-0.25f, 0.75f, Air(at + n * 0.7f, part, false)))));
+            // Out of doors: a step away from its face there is no hollow. (And no farther in than the outcrop reaches: a thin ledge deep within has rock a step
+            // away as well, and shone there like a smear of daylight.)
+            net.Kinds.Add((byte)(255 * (at.Y < -2.5f || Off(at, 0, 0) > Outcrop ? 0 : Noise.Smooth(-0.25f, 0.75f, Air(at + n * 0.7f, part, false)))));
         }
 
         void Step(Net net, V3 top, float half, V3 way)

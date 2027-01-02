@@ -791,7 +791,8 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
         // Dull: a shine gave back the sky, and the dark soil looked grey from a man's height.
         face.smooth = lerp(face.smooth, 0.05, lair.x) * (1 - lair.y);
         face.gleam = lerp(face.gleam, 0.2, lair.x) * (1 - lair.y);
-        face.albedo *= 1 - 0.95 * lair.y;
+        // (Not to nothing: looked into from the mouth it was a hole in the picture.)
+        face.albedo *= 1 - 0.74 * lair.y;
     }
 
     return face;

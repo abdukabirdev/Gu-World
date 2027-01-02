@@ -101,7 +101,8 @@ Shader "GuWorld/Crest"
                 half through = 0.35 + 0.65 * pow(saturate(dot(-view, sun.direction) * 0.5 + 0.5), 3);
                 half3 colour = lerp(_DeepHue.rgb, _ThinHue.rgb, thin * through) * light;
                 // Full of air it is milky.
-                colour = lerp(colour, _FoamHue.rgb * light * 0.50, high * 0.45);
+                half airy = smoothstep(0.20, 0.55, here.r);
+                colour = lerp(colour, _FoamHue.rgb * light * (0.34 + 0.46 * rag), airy * 0.85);
 
                 half mirror = 0.02 + 0.90 * pow(1 - faces, 5);
                 float3 back = reflect(-view, normal);

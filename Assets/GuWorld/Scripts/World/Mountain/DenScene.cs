@@ -158,7 +158,7 @@ namespace GuWorld.World
             if (dims[step] == null)
             {
                 dims[step] = new Material(painted) { name = painted.name + " in the dark " + step };
-                dims[step].SetColor("_BaseColor", Color.white * (1 - 0.94f * (step + 1) / dims.Length));
+                dims[step].SetColor("_BaseColor", Color.white * (1 - 0.76f * (step + 1) / dims.Length));
             }
 
             return dims[step];

@@ -709,6 +709,10 @@ namespace GuWorld.World
             readonly float power;
             float gone, struck, owed, high;
             int row;
+            const float Stands = 18;
+            static Material iced;
+            /// <summary>For how long it has stood frozen; less than nothing: it runs.</summary>
+            float stood = -1;
 
             public Wave(Vector3 at, Vector3 level, float power)
             {
@@ -746,6 +750,11 @@ namespace GuWorld.World
 
             public override bool Live(float dt)
             {
+                if (stood >= 0)
+                {
+                    return Ice(dt);
+                }
+
                 gone += Fast * dt;
                 At += way * (Fast * dt);
                 high = 2.3f * Mathf.Clamp01(gone / 3) * Mathf.Clamp01((Far - gone) / 13);
@@ -854,12 +863,67 @@ namespace GuWorld.World
 
             public override void Feel(in Impact force)
             {
-                if (force.Kind == ImpactKind.Cold && (LivingField.From(force.At) - At).magnitude < force.Radius + 4 && force.Power > 8)
+                if ((LivingField.From(force.At) - At).magnitude > force.Radius + 5)
                 {
-                    // Frozen in its run it breaks to pieces.
-                    LivingField.Instance?.Fx.Shatter(At + Vector3.up * high * 0.5f, 3, 12);
-                    gone = Mathf.Max(gone, Far - 1.5f);
+                    return;
                 }
+
+                switch (force.Kind)
+                {
+                    case ImpactKind.Cold when stood < 0 && force.Power > 8 && high > 0.5f:
+                        Freezes();
+                        break;
+                    case ImpactKind.Fire when stood >= 0:
+                        stood += force.Power * 0.5f;
+                        break;
+                    case ImpactKind.Blow when stood >= 0 && force.Power > 12:
+                    case ImpactKind.Blast when stood >= 0:
+                        stood = Stands;
+                        break;
+                }
+            }
+
+            /// <summary>Caught in its run it stands as a wall of ice, one may walk up to it and break it, until it thaws and cracks.</summary>
+            void Freezes()
+            {
+                stood = 0;
+
+                if (iced == null)
+                {
+                    iced = new Material(look) { name = "Frozen wave" };
+                    iced.SetColor("_Depth", new Color(0.22f, 0.42f, 0.50f));
+                    iced.SetColor("_Through", new Color(0.62f, 0.86f, 0.94f));
+                    iced.SetFloat("_Ripples", 1.1f);
+                    iced.SetFloat("_Runs", 0);
+                    iced.SetFloat("_Clear", 0.04f);
+                }
+
+                body.GetComponent<MeshRenderer>().sharedMaterial = iced;
+                body.AddComponent<MeshCollider>().sharedMesh = mesh;
+
+                for (var i = -1; i <= 1; i++)
+                {
+                    var at = At + side * (i * Half * 0.6f);
+                    at.y = Floor(at);
+                    Strikes(new Impact(ImpactKind.Cold, 7, To(at), new V3(0, -1, 0), 2.6f));
+                }
+            }
+
+            bool Ice(float dt)
+            {
+                stood += dt;
+
+                if (stood < Stands)
+                {
+                    return true;
+                }
+
+                for (var i = -1; i <= 1; i++)
+                {
+                    LivingField.Instance?.Fx.Shatter(At + side * (i * Half * 0.6f) + Vector3.up * high * 0.5f, 2.2f, 12);
+                }
+
+                return false;
             }
 
             public override void Close() => Shots.Away(body);
