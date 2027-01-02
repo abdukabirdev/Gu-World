@@ -93,11 +93,44 @@ namespace GuWorld.World
             waters?.Close();
             Horizon.Close();
             ground.Close();
+            Thaws.Close();
 
             if (Instance == this)
             {
                 Instance = null;
             }
+        }
+
+        /// <summary>Everything that was done to the land is undone: this field goes with all that lies about, and another is made.</summary>
+        public static void Renew()
+        {
+            var was = Instance;
+
+            if (was == null)
+            {
+                return;
+            }
+
+            var (parent, plan) = (was.transform.parent, was.plan);
+
+            foreach (var terrain in was.soil.Holed)
+            {
+                Streamer.Tell(terrain);
+            }
+
+            foreach (var key in new List<long>(Forest.Gone))
+            {
+                Forest.Whole(key);
+            }
+
+            Forest.Hidden.Clear();
+            Flights.End();
+            Phenomena.End();
+            Shots.End();
+            DestroyImmediate(was.gameObject);
+            Make(parent, plan);
+            Forest.Again();
+            GrassField.Again();
         }
 
         /// <summary>After a load: what was felled and split is left out of the woods until its own remains are made near the hero.</summary>
@@ -177,12 +210,70 @@ namespace GuWorld.World
                 return force.Power;
             }
 
-            var left = field.Rules.Strike(force, ground);
+            // A cave's rock answers for itself; cold let go deep in the water makes a block of ice there, not a crust far over it.
+            var left = Hollows.Struck(force) || force.Kind == ImpactKind.Cold && field.Rules.Water(force.At.X, force.At.Z) is float face && face - force.At.Y > 1.3f && Phenomena.Floes(From(force.At), force.Power, force.Radius, face) ? 0 : field.Rules.Strike(force, ground);
+
+            if (Thaws.Feel(force) && force.Kind == ImpactKind.Fire)
+            {
+                // The snow it melts is water there.
+                field.Rules.Soil.Splashed(force.At, force.Radius * 0.9f);
+            }
+
             field.Fx.Shock(force);
             field.splitting.Push(force);
+            field.felling.Logs.Strike(force);
+            field.Fx.Loose.Strike(force, field);
+            Felt?.Invoke(force);
 
             return left;
         }
+
+        /// <summary>Told of every force, after the world has answered it: what stays in the world a while answers too (<see cref="Phenomena"/>).</summary>
+        public static event System.Action<Impact> Felt;
+
+        /// <summary>A blade comes by, for so many metres of its flight: the grass, trees, bushes, stones and all that lies loose there are cut. Returns the strength it has left.</summary>
+        public static float Fly(Impact blade)
+        {
+            var field = Instance;
+
+            if (field == null || blade.Power <= 0 || blade.Flies <= 0)
+            {
+                return blade.Power;
+            }
+
+            field.Rules.Sweep(blade.At, blade.At + blade.Dir * blade.Flies, blade.Edge, blade.Radius, blade);
+            var left = field.Rules.Strike(blade, false);
+            field.splitting.Push(blade);
+            field.felling.Logs.Strike(blade);
+            field.Fx.Loose.Strike(blade, field);
+            Felt?.Invoke(blade);
+
+            return left;
+        }
+
+        /// <summary>A blade has come to the ground, the rock or the water.</summary>
+        public static void Scar(Impact blade)
+        {
+            var field = Instance;
+
+            if (field == null || blade.Power <= 0)
+            {
+                return;
+            }
+
+            blade.Flies = 0;
+
+            if (!Hollows.Struck(blade))
+            {
+                field.Rules.Scar(blade);
+            }
+
+            field.Fx.Shock(blade);
+            field.felling.Logs.Wake(From(blade.At), blade.Radius + 2, 0.3f);
+        }
+
+        /// <summary>A stone is thrown that was not there before.</summary>
+        public static void Hurl(Vector3 at, Vector3 speed, float size) => Instance?.splitting.Hurl(at, speed, size);
 
         /// <summary>A Gu's skill as it reaches the world: its force comes from its own path, shape and numbers.</summary>
         public static float Cast(Cast cast, Vector3 at, Vector3 way, bool ground = true, float share = 1)
@@ -431,9 +522,13 @@ namespace GuWorld.World
             return fuel;
         }
 
+        /// <summary>The great fall's edge: past it there is no river in the air (ice used to hang there in plates).</summary>
+        public static Cataract Over;
+
         public float? Stream(float x, float z, float reach)
         {
             var p = new Vec2(x, z);
+            var edge = Over;
 
             foreach (var pool in plan.Waters.Pools)
             {
@@ -451,7 +546,7 @@ namespace GuWorld.World
 
                 if (distance < width * 0.5f + reach + Mathf.Max(0, rise) * 5)
                 {
-                    return level + rise;
+                    return edge != null && edge.Over(x, z) ? (float?)null : level + rise;
                 }
             }
 
@@ -503,6 +598,11 @@ namespace GuWorld.World
         /// <param name="adds">What the step adds to the weight: 1.2 at a walk, 1.6 at a run, 3 in landing.</param>
         public static Ice.Tread Tread(Vector3 at, float kilograms, float adds)
         {
+            if (Hollows.In(at + Vector3.up * 0.3f))
+            {
+                return default;
+            }
+
             var field = Instance;
 
             if (field == null || field.Rules == null || field.Rules.Ice.Sheets.Count == 0)
@@ -695,8 +795,33 @@ namespace GuWorld.World
             Fx.Fire(Rules, felling, hero, wind, RainNow, dt);
             Fx.Smoulder(Rules, hero, wind, RainNow, dt);
             crumbs.Update(eye);
+            Warms(dt);
+            Thaws.Update(hero, hours);
             Scorch(dt);
             Thunder(hero, dt);
+        }
+
+        float warms;
+
+        /// <summary>What burns melts the snow round it.</summary>
+        void Warms(float dt)
+        {
+            warms -= dt;
+
+            if (warms > 0)
+            {
+                return;
+            }
+
+            warms = 0.5f;
+
+            foreach (var cell in Rules.Fire.Cells)
+            {
+                if (cell.Lit)
+                {
+                    Thaws.Melt(new Vector3(cell.X + 0.5f, cell.Y, cell.Z + 0.5f), 2.2f, 0.03f);
+                }
+            }
         }
 
         float stood;

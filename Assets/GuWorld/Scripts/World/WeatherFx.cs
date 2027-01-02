@@ -184,7 +184,7 @@ namespace GuWorld.World
         {
             var camera = Game.Rig != null ? Game.Rig.Camera : null;
 
-            if (camera == null || !Game.Playing)
+            if (camera == null || !Game.Playing || Depths.Under || Hollows.Dark > 0.45f)
             {
                 Rate(rain, 0);
                 Rate(snow, 0);

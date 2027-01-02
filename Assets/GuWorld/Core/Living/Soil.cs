@@ -43,6 +43,8 @@ namespace GuWorld.Core.Living
         public readonly HashSet<long> Changed = new HashSet<long>();
         public IReadOnlyDictionary<long, Square> Squares => squares;
         public int Day = 1;
+        /// <summary>How high the land lies at a place before anything was done to it: a blade enters a bank otherwise than a meadow. Null: all is level.</summary>
+        public Func<float, float, float> Land;
 
         /// <param name="origin">The land's low corner (−half its size) on both axes.</param>
         /// <param name="bed">The number of the bed a place has (<see cref="Beds.All"/>); none: the same ground everywhere.</param>
@@ -330,12 +332,12 @@ namespace GuWorld.Core.Living
                     break;
 
                 case ImpactKind.Water:
-                    Spread(force.At, reach * 1.2f, Wet, Math.Min(1, 0.5f + force.Power * 0.1f));
-                    // A hard jet washes the turf away.
+                    Spread(force.At, reach * 0.85f, Wet, Math.Min(1, 0.5f + force.Power * 0.1f), 0.6f, 1.6f);
+                    // Water wets; only a hard jet washes a hand's depth of the turf away, where it struck and no wider.
                     if (force.Power * Matters.Of(hole.Top).Share(ImpactKind.Water) > 1)
                     {
-                        (hole.Radius, hole.Depth) = Digs(0.15f, Math.Min(reach, 3));
-                        Bowl(ref hole, 0.05f, seed);
+                        (hole.Radius, hole.Depth) = Digs(0.11f, Math.Min(reach * (0.16f + 0.014f * Math.Min(20, force.Power)), 2));
+                        Bowl(ref hole, 0.02f, seed);
                     }
 
                     break;
@@ -651,6 +653,72 @@ namespace GuWorld.Core.Living
         /// <summary>What was thrown up out of the water comes down round the place: all is wet there, whatever it is, its edge in tongues.</summary>
         public void Splashed(V3 at, float radius) => Spread(at, radius, Wet, 1, 0.5f, 2);
 
+        /// <summary>
+        /// A blade that comes lying goes in under the turf: what is thin over it is thrown off, and where it has come too deep a low wall stands; in a steep bank it
+        /// leaves a ledge as far in as the earth over it gives way. The plane of the blade and the ground's own surface make it, whatever they are. Returns false
+        /// where it only parted the ground in a line: that is a trench.
+        /// </summary>
+        bool Shave(ref Hole hole, Impact force, float depth)
+        {
+            V3 plane = force.Plane, edge = force.Edge, way = force.Dir;
+            float Top(float x, float z) => (Land != null ? Land(x, z) : 0) + Height(x, z);
+            float x0 = force.At.X, z0 = force.At.Z, here = Top(x0, z0);
+            var half = Math.Max(0.5f, Math.Min(3.5f, force.Radius));
+            var into = Math.Min(2.8f, depth * 2.3f);
+            var level = Length(way.X, way.Z);
+            // How steeply the ground climbs before it: the earth over the slit falls out of a bank, a meadow's holds.
+            var climbs = level > 0.05f ? Math.Max(0, Top(x0 + way.X / level * 0.6f, z0 + way.Z / level * 0.6f) - here) / 0.6f : 0;
+            var thin = Math.Min(depth, 0.17f + 0.45f * Math.Min(1, climbs));
+            var nodes = new List<(Square square, int k, float change)>();
+            float volume = 0, deepest = 0;
+            Each(x0, z0, half + into + Step, true, (square, k, x, z) =>
+            {
+                float dx = x - x0, dz = z - z0;
+                var face = here - (plane.X * dx + plane.Z * dz) / plane.Y;
+                var p = new V3(dx, face - here, dz);
+                float u = V3.Dot(p, edge), v = V3.Dot(p, way);
+                u += 0.10f * (Ragged(x * 1.7f, z * 1.7f) - 0.5f);
+                var far = 1 - u * u / (half * half);
+
+                if (far <= 0 || v < -Step)
+                {
+                    return;
+                }
+
+                far = into * (float)Math.Sqrt(far) * (0.9f + 0.2f * Ragged(x * 2.3f + 9, z * 2.3f));
+                var over = Top(x, z) - face;
+
+                if (v <= far && over > 0.012f && over < thin)
+                {
+                    var change = over * (0.90f + 0.10f * Ragged(x * 3.1f, z * 3.1f));
+                    nodes.Add((square, k, -change));
+                    volume += change * Step * Step;
+                    deepest = Math.Max(deepest, change);
+                }
+                else if (v > far && v < far + 0.7f && over < thin * 2)
+                {
+                    // What it threw up lies before it.
+                    nodes.Add((square, k, thin * 0.22f * (1 - (v - far) / 0.7f) * Ragged(x * 2.9f, z * 2.9f)));
+                }
+            });
+
+            if (deepest < 0.05f || volume < 0.03f)
+            {
+                return false;
+            }
+
+            foreach (var (square, k, change) in nodes)
+            {
+                square.Height[k] = Math.Max(-DeepestCrater, Math.Min(1.2f, square.Height[k] + change));
+            }
+
+            hole.Radius = Math.Max(half, into * 0.6f);
+            hole.Depth = deepest;
+            hole.Volume = volume;
+
+            return true;
+        }
+
         /// <summary>A blade's mark: a narrow trench along its way, deepest where it first bit, its walls steep.</summary>
         void Trench(ref Hole hole, Impact force, Bed bed, float swell, float already, in Matters.State state)
         {
@@ -670,6 +738,11 @@ namespace GuWorld.Core.Living
             }
 
             if (depth < 0.03f)
+            {
+                return;
+            }
+
+            if (force.Plane.Y > 0.42f && Shave(ref hole, force, depth))
             {
                 return;
             }

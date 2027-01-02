@@ -541,6 +541,7 @@ namespace GuWorld.World
                         try
                         {
                             Grass.Plant(world, x0, z0, CellSize, thick, tufts);
+                            Caves.Clear(world.Land.Height, x0, z0, CellSize, tufts);
                             // Shuffled: far off only the first of them are drawn.
                             var rng = new Rng(Noise.Hash((int)x0, (int)z0, 97));
 

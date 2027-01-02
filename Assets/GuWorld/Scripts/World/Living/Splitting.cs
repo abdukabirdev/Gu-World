@@ -202,6 +202,7 @@ namespace GuWorld.World
                 falls = falls != null ? falls : one.Object.AddComponent<LooseStone>();
                 falls.Weight = one.Body.mass;
                 falls.Size = one.Size;
+                falls.Key = one.Key;
             }
 
             one.Quiet = 0;
@@ -222,15 +223,18 @@ namespace GuWorld.World
             return n;
         }
 
-        /// <summary>A blast or a wind on the crumbs that the rules do not know of.</summary>
+        readonly List<Loose> dust = new List<Loose>();
+
+        /// <summary>A force on the crumbs that the rules do not know of: it throws them about, and what strikes one hard leaves only grit and dust of it.</summary>
         public void Push(in Impact force)
         {
-            if (force.Kind == ImpactKind.Weight || force.Kind == ImpactKind.Cold || force.Kind == ImpactKind.Lightning || force.Kind == ImpactKind.Fire)
+            if (loose.Count == 0 || force.Kind == ImpactKind.Weight || force.Kind == ImpactKind.Cold || force.Kind == ImpactKind.Lightning || force.Kind == ImpactKind.Fire)
             {
                 return;
             }
 
-            var at = LivingField.From(force.At);
+            var hard = force.Kind == ImpactKind.Cut || force.Kind == ImpactKind.Blow || force.Kind == ImpactKind.Blast;
+            dust.Clear();
 
             foreach (var one in loose.Values)
             {
@@ -239,15 +243,73 @@ namespace GuWorld.World
                     continue;
                 }
 
-                var to = Middle(one) - at;
-                var share = force.Fades(to.magnitude);
+                var middle = LivingField.To(Middle(one));
 
-                if (share > 0.05f)
+                if (!force.Passes(middle))
                 {
-                    var way = force.Kind == ImpactKind.Blast ? to.normalized : LivingField.From(force.Dir);
-                    Throw(one, (way + Vector3.up * 0.35f).normalized * Mathf.Min(13, force.Power * share * 2.2f), 1);
+                    continue;
                 }
+
+                var to = Middle(one) - LivingField.From(force.Edged(middle));
+                var share = force.Flies > 0 ? (to.magnitude < one.Size * 0.6f ? 1 : 0) : force.Fades(Mathf.Max(0, to.magnitude - one.Size * 0.5f));
+
+                if (share <= 0.05f)
+                {
+                    continue;
+                }
+
+                if (hard && force.Power * share * Matters.Works(Matter.Stone, force.Kind, default) > Stones.Holds(one.Size) * 1.4f && (force.Kind != ImpactKind.Blast || share > 0.45f))
+                {
+                    dust.Add(one);
+                    continue;
+                }
+
+                var way = force.Kind == ImpactKind.Blast ? to.normalized : LivingField.From(force.Dir);
+                Throw(one, (way + Vector3.up * 0.35f).normalized * Mathf.Min(13, force.Power * share * 2.2f), 1);
             }
+
+            for (var i = 0; i < dust.Count; i++)
+            {
+                var one = dust[i];
+                var at = Middle(one);
+
+                if (i < 12)
+                {
+                    field.Fx.Shards(at, LivingField.From(force.Dir), 6 + (int)(one.Size * 30), 0.03f + one.Size * 0.06f);
+                    field.Fx.Dust(at, 0.25f + one.Size);
+                }
+
+                Remove(one);
+            }
+
+            if (dust.Count > 0)
+            {
+                Sound.AudioDirector.Play("hit_stone", LivingField.From(force.At), 0.7f, 0.25f);
+            }
+        }
+
+        /// <summary>A stone that was not there before is thrown; from then on it is like any other: it rolls, splits, is struck.</summary>
+        public void Hurl(Vector3 at, Vector3 speed, float size)
+        {
+            var shape = Forest.AnyStone(at);
+
+            if (shape == null)
+            {
+                return;
+            }
+
+            var box = shape.bounds.size;
+            var one = new Loose { Key = next++, Mesh = Object.Instantiate(shape), Size = size, Scale = size / Mathf.Max(0.05f, (box.x + box.y + box.z) / 3) };
+            one.From = one.Key;
+            one.Hull = one.Mesh;
+            one.Object = new GameObject("Stone that was thrown");
+            one.Object.transform.SetParent(root, false);
+            one.Object.transform.SetPositionAndRotation(at, Random.rotationUniform);
+            one.Object.transform.localScale = Vector3.one * one.Scale;
+            one.Object.AddComponent<MeshFilter>().sharedMesh = one.Mesh;
+            one.Object.AddComponent<MeshRenderer>().sharedMaterials = Many(one.Mesh.subMeshCount);
+            loose[one.Key] = one;
+            Throw(one, speed, 0.4f);
         }
 
         // ------------------------------------------------------------------ Breaking
@@ -627,7 +689,54 @@ namespace GuWorld.World
     public sealed class LooseStone : MonoBehaviour
     {
         public float Weight, Size;
+        public long Key;
         float wait;
+        Vector3 before;
+        Rigidbody body;
+
+        void FixedUpdate()
+        {
+            body = body != null ? body : GetComponent<Rigidbody>();
+
+            if (body == null)
+            {
+                return;
+            }
+
+            before = body.linearVelocity;
+            Swims();
+        }
+
+        /// <summary>In water it sinks, slower than it fell; where it goes in it throws the water up.</summary>
+        void Swims()
+        {
+            var at = transform.position;
+            var rules = LivingField.Instance != null ? LivingField.Instance.Rules : null;
+
+            if (rules == null || before.sqrMagnitude < 0.05f || !(rules.Water(at.x, at.z) is float face) || face - rules.Ground(at.x, at.z) < 0.15f)
+            {
+                wet = false;
+
+                return;
+            }
+
+            var deep = face - at.y;
+
+            if (!wet && deep > -Size * 0.3f && deep < Size * 2 && before.y < -1.5f)
+            {
+                wet = true;
+                rules.Spared = Key;
+                LivingField.Strike(new Impact(ImpactKind.Blow, Mathf.Clamp(Weight * before.magnitude / 260, 4, 46), new V3(at.x, face, at.z), new V3(0, -1, 0), Mathf.Clamp(Size * 0.9f, 0.5f, 2)));
+                rules.Spared = 0;
+            }
+
+            if (deep > 0)
+            {
+                body.AddForce(-before * (2.2f * Mathf.Clamp01(deep / Size)) + Vector3.up * 3.8f * Mathf.Clamp01(deep / Size), ForceMode.Acceleration);
+            }
+        }
+
+        bool wet;
 
         void OnCollisionEnter(Collision hit)
         {
@@ -660,6 +769,22 @@ namespace GuWorld.World
             }
 
             Sound.AudioDirector.Play("hit_stone", at, Mathf.Clamp01(Size * 0.5f + speed * 0.04f), 0.2f);
+
+            if (speed > 4 && Weight > 40 && (hit.collider.GetComponent<TreeSolid>() != null || hit.collider.GetComponentInParent<LogBody>() != null) && LivingField.Instance != null)
+            {
+                // What it runs into feels all of its weight; if that gives way, the stone goes on.
+                var way = before.sqrMagnitude > 1 ? before.normalized : -hit.relativeVelocity.normalized;
+                LivingField.Instance.Rules.Spared = Key;
+                LivingField.Strike(new Impact(ImpactKind.Blow, Mathf.Min(140, Weight * speed / 90), LivingField.To(at + way * 0.1f), LivingField.To(way), 0.3f), false);
+                LivingField.Instance.Rules.Spared = 0;
+
+                if (body != null)
+                {
+                    body.linearVelocity = Vector3.Lerp(body.linearVelocity, before, 0.55f);
+                }
+
+                return;
+            }
 
             if (Weight * speed > 700)
             {

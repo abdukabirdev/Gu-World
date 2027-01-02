@@ -174,6 +174,68 @@ namespace GuWorld.Core.Living
             return out_;
         }
 
+        struct Breath
+        {
+            public float X, Z, Radius, East, North, Left;
+        }
+
+        readonly List<Breath> breaths = new List<Breath>();
+
+        /// <summary>A gust over a circle: the fire there leans with it, burns up anew, throws sparks a few metres ahead and runs after them as long as it blows.</summary>
+        public void Fan(V3 at, V3 dir, float radius, float speed, float seconds)
+        {
+            if (Burning == 0)
+            {
+                return;
+            }
+
+            var level = (float)Math.Sqrt(dir.X * dir.X + dir.Z * dir.Z);
+            float east = level > 0.05f ? dir.X / level : 0, north = level > 0.05f ? dir.Z / level : 0;
+            var ahead = Math.Max(2, (int)(speed * 0.45f));
+
+            foreach (var cell in new List<Cell>(cells.Values))
+            {
+                float dx = cell.X + 0.5f - at.X, dz = cell.Z + 0.5f - at.Z;
+
+                if (!cell.Lit || dx * dx + dz * dz > radius * radius)
+                {
+                    continue;
+                }
+
+                cell.Strong = Math.Min(1, cell.Strong + 0.5f);
+
+                for (var s = 1; s <= ahead; s++)
+                {
+                    if (Own(cell.X * 7 + s, cell.Z * 3 - s, (uint)(cell.Left * 10)) < 0.34f)
+                    {
+                        Heat((int)Math.Floor(cell.X + 0.5f + east * s), (int)Math.Floor(cell.Z + 0.5f + north * s), 1.6f, 0.95f);
+                    }
+                }
+            }
+
+            if (breaths.Count < 24)
+            {
+                breaths.Add(new Breath { X = at.X, Z = at.Z, Radius = radius * 1.3f, East = east * speed, North = north * speed, Left = seconds });
+            }
+        }
+
+        /// <summary>The gusts that go over a place now, metres a second along x and z: the flames there lean with them.</summary>
+        public (float east, float north) Blows(float x, float z)
+        {
+            float east = 0, north = 0;
+
+            foreach (var breath in breaths)
+            {
+                if ((x - breath.X) * (x - breath.X) + (z - breath.Z) * (z - breath.Z) < breath.Radius * breath.Radius)
+                {
+                    east += breath.East;
+                    north += breath.North;
+                }
+            }
+
+            return (east, north);
+        }
+
         float late;
         const float Beat = 0.05f;
 
@@ -197,6 +259,20 @@ namespace GuWorld.Core.Living
         {
             work.Clear();
             work.AddRange(cells.Values);
+
+            for (var i = breaths.Count - 1; i >= 0; i--)
+            {
+                var breath = breaths[i];
+                breath.Left -= dt;
+                breaths[i] = breath;
+
+                if (breath.Left <= 0)
+                {
+                    breaths.RemoveAt(i);
+                }
+            }
+
+            var (steadyX, steadyZ) = (windX, windZ);
 
             foreach (var cell in work)
             {
@@ -233,6 +309,19 @@ namespace GuWorld.Core.Living
                     continue;
                 }
 
+                (windX, windZ) = (steadyX, steadyZ);
+
+                foreach (var breath in breaths)
+                {
+                    float off = cell.X + 0.5f - breath.X, by = cell.Z + 0.5f - breath.Z;
+
+                    if (off * off + by * by < breath.Radius * breath.Radius)
+                    {
+                        windX += breath.East;
+                        windZ += breath.North;
+                    }
+                }
+
                 for (var dz = -1; dz <= 1; dz++)
                 {
                     for (var dx = -1; dx <= 1; dx++)
@@ -258,6 +347,7 @@ namespace GuWorld.Core.Living
         public void Clear()
         {
             cells.Clear();
+            breaths.Clear();
             Burning = 0;
         }
     }

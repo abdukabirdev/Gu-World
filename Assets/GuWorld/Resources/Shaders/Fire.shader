@@ -109,9 +109,10 @@ Shader "GuWorld/Fire"
                 half stands = smoothstep(foot - 0.02, foot + 0.26, v);
                 half rim = stands * smoothstep(0, 0.22, 1 - v) * smoothstep(0, 0.25, 1 - abs(aside));
                 half heat = saturate(body * 1.05 + 0.04 - v * 0.30 - 0.30 * (1 - stands));
-                half cover = smoothstep(0, 0.55, body) * rim * strong;
+                // Dying it grows thin, not dark: brown strokes stood in the sky where it had been.
+                half cover = smoothstep(0, 0.55, body) * rim * strong * (1 - 0.75 * smoothstep(0.5, 0.95, age));
 
-                return half4(Hue(heat) * (cover * _Bright), cover * lerp(0.30, 0.90, heat));
+                return half4(Hue(heat) * (cover * _Bright), cover * lerp(0.30 - 0.26 * smoothstep(0.3, 0.7, age), 0.90, heat));
             }
 
             // A low fire along the ground: as many licks side by side as it is long for its height.

@@ -67,6 +67,9 @@ Shader "GuWorld/Water"
             SAMPLER(sampler_GuFlowMap);
             // The picture's corner, one over its side, whether there is any.
             float4 _GuFlowAt;
+            // Where the great fall comes down (x, z), half its breadth, how much of it does now; the way along the wall there; how high the pool stands.
+            float4 _GuFallFoot;
+            float4 _GuFallFootWay;
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _Deep;
@@ -103,7 +106,8 @@ Shader "GuWorld/Water"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
-                float2 uv : TEXCOORD0;
+                // The place; then what a brook carries there: loess, and how free it is of the marsh's black (a mesh that tells neither reads 0 and 1).
+                float4 uv : TEXCOORD0;
                 half4 colour : COLOR;
             };
 
@@ -113,7 +117,7 @@ Shader "GuWorld/Water"
                 float3 positionWS : TEXCOORD0;
                 float4 screen : TEXCOORD1;
                 half4 colour : TEXCOORD2;
-                float2 uv : TEXCOORD3;
+                float4 uv : TEXCOORD3;
                 // How the stream falls; the fog's share.
                 half4 lean : TEXCOORD4;
             };
@@ -131,7 +135,7 @@ Shader "GuWorld/Water"
                 output.positionCS.z *= 1 + _Muddy * 0.012 * saturate((distance(position.positionWS, _WorldSpaceCameraPos) - 900) / 3000);
                 #endif
                 output.colour = input.colour;
-                output.uv = input.uv;
+                output.uv = float4(input.uv.xyz, 1 - input.uv.w);
                 output.lean = half4(TransformObjectToWorldNormal(input.normalOS), ComputeFogFactor(position.positionCS.z));
                 return output;
             }
@@ -165,6 +169,14 @@ Shader "GuWorld/Water"
             half4 Fragment(Varyings input) : SV_Target
             {
                 float3 world = input.positionWS;
+                // How large a dot of the picture is on the water, before the look is led on.
+                float fine = max(length(ddx(world.xz)), length(ddy(world.xz)));
+                float3 look = normalize(world - _WorldSpaceCameraPos);
+                // Where it was struck its face is not level: the look goes on into the hollow, or meets the crest before.
+                float4 swell;
+                float onward = GuSwell(world, look, swell);
+                float eyes = 1 + onward / max(0.2, distance(world, _WorldSpaceCameraPos));
+                world += look * onward;
                 float2 flow = input.colour.rg * 2 - 1;
                 float flowLength = length(flow);
                 flow = flowLength > 0.01 ? flow / flowLength : float2(0, 1);
@@ -184,7 +196,6 @@ Shader "GuWorld/Water"
 
                 // Fine ripples that do not follow the current (the wind's), and near by finer ones on them. The large waves are the weaker of the two: a river leans by three
                 // degrees, not by ten, or what it mirrors is torn into blots.
-                float fine = max(length(ddx(world.xz)), length(ddy(world.xz)));
                 slope += Waves(world.xz * 2.6 + _Time.y * float2(0.31, -0.23)) * _Ripples * 0.171;
                 half finest = saturate(1.2 - fine * 10.8);
 
@@ -195,7 +206,31 @@ Shader "GuWorld/Water"
 
                 // What fell into it.
                 float3 rings = GuRings(world.xz);
-                slope += rings.xy;
+                slope += rings.xy + swell.xy;
+                rings.z = max(rings.z, swell.z);
+                half churn = 0;
+
+                [branch] if (_GuFallFoot.w > 0.01 && abs(world.y - _GuFallFootWay.z) < 3)
+                {
+                    // Under the great fall it boils white, and goes out from there over the pool in torn rafts of foam.
+                    float2 off = world.xz - _GuFallFoot.xy;
+                    float side = dot(off, _GuFallFootWay.xy);
+                    off -= _GuFallFootWay.xy * clamp(side, -_GuFallFoot.z, _GuFallFoot.z);
+                    float away = length(off);
+
+                    [branch] if (away < 34)
+                    {
+                        float2 out_ = off / max(0.3, away);
+                        float goes = 3.4 * exp(-away * 0.06);
+                        float2 a = world.xz - out_ * phaseA * goes, b = world.xz - out_ * phaseB * goes + 7.7;
+                        float wide = GuPatch(a * 0.42) * weightA + GuPatch(b * 0.42) * (1 - weightA);
+                        float fineA = GuPatch(a * 1.9) * 0.6 + GuPatch(a * 5.7) * 0.4, fineB = GuPatch(b * 1.9) * 0.6 + GuPatch(b * 5.7) * 0.4;
+                        float body_ = wide * 0.45 + (fineA * weightA + fineB * (1 - weightA)) * 0.55;
+                        float strong = _GuFallFoot.w * (1.05 * exp(-away * 0.55) + 0.52 * exp(-away * 0.10));
+                        churn = smoothstep(0.80, 1.02, body_ + strong * 0.72);
+                        slope += (Waves(a * 0.8) * weightA + Waves(b * 0.8) * (1 - weightA)) * saturate(strong) * 0.55;
+                    }
+                }
 
                 float3 fall = normalize(input.lean.xyz);
                 float3 normal = normalize(float3(fall.x / max(0.2, fall.y) - slope.x, 1, fall.z / max(0.2, fall.y) - slope.y));
@@ -205,7 +240,7 @@ Shader "GuWorld/Water"
                 float2 screenUV = input.screen.xy / input.screen.w;
                 float sceneRaw = SampleSceneDepth(screenUV + slope * 0.01);
                 float sceneEye = LinearEyeDepth(sceneRaw, _ZBufferParams);
-                float surfaceEye = input.screen.w;
+                float surfaceEye = input.screen.w * eyes;
 
                 // What the ripples bent the look to stands before the water, not under it: taken for a shoal, every stone had a white line round it.
                 [branch] if (sceneEye < surfaceEye - 0.03)
@@ -216,10 +251,20 @@ Shader "GuWorld/Water"
 
                 float depth = sceneEye - surfaceEye;
                 // Without a depth texture (it reads as the far plane), fall back on the distance from the bank.
-                depth = sceneRaw <= 0.000001 || sceneRaw >= 0.999999 || depth < -0.03 ? middle * 3 : max(0, depth);
+                // (Down in a trench struck into it the bed may lie before the water's face: there is none left over it.)
+                depth = sceneRaw <= 0.000001 || sceneRaw >= 0.999999 || depth < -0.03 && onward < 0.02 ? middle * 3 : max(0, depth);
 
-                half shallowShare = saturate(exp(-depth / _Clarity));
-                half3 water = lerp(_Deep.rgb, _Shallow.rgb, shallowShare);
+                // A brook grows thick with loess toward the great river, and is black where it leaves the marsh; clouds of either go before it.
+                half drifts = GuPatch((world.xz - flow * _Time.y * 0.5) * 0.11) - 0.5;
+                half silt = saturate(input.uv.z * 1.05 + drifts * 1.1 * input.uv.z * (1 - input.uv.z)), peat = saturate(input.uv.w * 1.05 + drifts * 1.1 * input.uv.w * (1 - input.uv.w));
+                half3 deepHue = lerp(lerp(_Deep.rgb, half3(0.127, 0.095, 0.053), silt), half3(0.0009, 0.0007, 0.0006), peat);
+                half3 shallowHue = lerp(lerp(_Shallow.rgb, half3(0.208, 0.162, 0.095), silt), lerp(half3(0.050, 0.030, 0.012), half3(0.0020, 0.0014, 0.0011), saturate(peat * 2 - 1)), saturate(peat * 2));
+                half clarity = lerp(lerp(_Clarity, 0.55, silt), 0.32, peat);
+                half leastSeen = lerp(lerp(_Opacity, 0.90, silt), 0.94, peat);
+                half soil = max(_Muddy, silt);
+
+                half shallowShare = saturate(exp(-depth / clarity));
+                half3 water = lerp(deepHue, shallowHue, shallowShare);
                 half weed = 0, film = 0;
                 half3 weedy = 0;
 
@@ -253,10 +298,19 @@ Shader "GuWorld/Water"
                 // By night and under a storm the water and its foam are as dark as all else.
                 half3 bright = saturate((sun.color * (0.30 + 0.35 * shadow * GuSunAt(world)) + SampleSH(half3(0, 1, 0))) * 0.95);
                 water *= bright;
-                // The sky's light in it, in its own colour: as it was, its blue put the yellow out.
-                water += SampleSH(normal) * 0.12 * (_Deep.rgb / max(0.001, max(_Deep.r, max(_Deep.g, _Deep.b))));
 
-                [branch] if (_Muddy > 0.5)
+                // The walls of a hollow are full of air: lighter and greyer than the deep, with strands that run down them.
+                [branch] if (swell.w < -0.03)
+                {
+                    half strands = GuPatch(float2(world.x * 3.1 + world.z * 2.3, world.y * 1.3 + _Time.y * 1.7) + swell.xy * 0.5) * 0.6 + GuPatch(float2(world.x * 9.7 - world.z * 8.1, world.y * 2.9 + _Time.y * 2.6)) * 0.4;
+                    half airy = saturate(-swell.w * 2.6) * saturate(0.40 + 0.75 * strands);
+                    water = lerp(water, lerp(half3(0.235, 0.300, 0.305), shallowHue * 1.5, soil) * (0.62 + 0.5 * strands) * bright * shadow, airy * 0.72 * (1 - 0.6 * peat));
+                }
+
+                // The sky's light in it, in its own colour: as it was, its blue put the yellow out.
+                water += SampleSH(normal) * 0.12 * (deepHue / max(0.001, max(deepHue.r, max(deepHue.g, deepHue.b)))) * (1 - 0.8 * peat);
+
+                [branch] if (soil > 0.02)
                 {
                     // Water so full of soil gives the light back as the land beside it does, and as what has run out of it into a ditch (GuWorld/Flow); the soil hangs in it in clouds that go with the stream.
                     half clouds = GuPatch((world.xz - flow * phaseA * run * 2) * 0.043) * weightA + GuPatch((world.xz - flow * phaseB * run * 2) * 0.043 + 3.7) * (1 - weightA);
@@ -269,8 +323,9 @@ Shader "GuWorld/Water"
                     // As thick as it is its ripples have a light and a dark side, like those of sand: by what they mirror alone the water at one's feet was as smooth as a floor.
                     half lean = lerp(1, 4, saturate(1.2 - fine * 6));
                     half lit = saturate(dot(normalize(half3(normal.x * lean, normal.y, normal.z * lean)), sun.direction));
-                    water = lerp(_Deep.rgb, _Shallow.rgb, saturate(shallowShare + 0.9 * (threads - 0.5))) * (0.74 + 0.30 * clouds + 0.22 * threads)
+                    half3 thick = lerp(deepHue, shallowHue, saturate(shallowShare + 0.9 * (threads - 0.5))) * (0.74 + 0.30 * clouds + 0.22 * threads)
                         * (sun.color * lit * lerp(0.25, 1, sun.shadowAttenuation * GuSunAt(world)) + SampleSH(half3(0, 1, 0)));
+                    water = lerp(water, thick, soil);
                 }
 
                 // The sky reflected (Fresnel, Schlick's with the water's 0.02).
@@ -339,7 +394,7 @@ Shader "GuWorld/Water"
 
                 // Foam: a broken band where the water meets the bank and the stones, and the white of rapids.
                 float foamNoise = GuPatch(world.xz * 2.3 + _Time.y * float2(0.21, -0.17));
-                half shore = saturate(1 - depth / max(0.01, _FoamShore)) * smoothstep(0.30, 0.62, foamNoise);
+                half shore = saturate(1 - depth / max(0.01, _FoamShore)) * smoothstep(0.30, 0.62, foamNoise) * saturate(1 - onward * 4);
                 half rapids = 0;
                 half body = 0.5;
 
@@ -356,17 +411,17 @@ Shader "GuWorld/Water"
                     rapids = smoothstep(least, least + 0.17, body) * saturate(_FoamRapids) * saturate(middle * 6);
                 }
 
-                half foam = saturate(shore * 0.6 + rapids * 0.86) * (1 - _Weed);
+                half foam = max(churn * 0.92, saturate(shore * 0.6 + rapids * 0.86) * (1 - _Weed));
                 half light = 1;
 
                 [branch] if (rings.z > 0.01)
                 {
-                    half stirred = GuFoam(world.xz, rings.z, light) * (1 - 0.72 * _Weed);
+                    half stirred = GuFoam(world.xz + world.y * float2(0.71, 0.53), rings.z, light) * (1 - 0.72 * _Weed);
                     light = lerp(1, light, step(foam, stirred));
                     foam = max(foam, stirred);
                 }
 
-                colour = lerp(colour, lerp(_Foam.rgb, _Shallow.rgb * 1.6, 0.35 * _Muddy) * (0.5 + 0.35 * shadow) * (0.62 + 0.6 * body) * bright * light, foam);
+                colour = lerp(colour, lerp(_Foam.rgb, shallowHue * 1.6, 0.35 * soil) * (0.5 + 0.35 * shadow) * (0.62 + 0.6 * body) * bright * light, foam);
 
                 [branch] if (weed > 0.003)
                 {
@@ -395,7 +450,7 @@ Shader "GuWorld/Water"
                 }
 
                 // Seen through where it is shallow, and at the bank it thins out to nothing.
-                half alpha = saturate(lerp(_Opacity, 1, 1 - shallowShare) + fresnel * 0.4 + foam);
+                half alpha = saturate(lerp(leastSeen, 1, 1 - shallowShare) + fresnel * 0.4 + foam);
                 // On the rock the sheet is thin and yet hides it.
                 alpha = lerp(alpha * saturate(depth * 4), sheet * 0.95 * saturate(depth * 12), drop);
                 alpha = max(alpha, weed);

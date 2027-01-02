@@ -83,6 +83,7 @@ namespace GuWorld.World
 
         void OnDestroy()
         {
+            Swell.Close();
             Shader.SetGlobalVectorArray(ShockAtId, new Vector4[Shocks]);
         }
 
@@ -265,6 +266,7 @@ namespace GuWorld.World
             Lumps.Update(Time.deltaTime);
             Loose.Update(Time.deltaTime);
             Rings(Time.deltaTime);
+            Swell.Update(Time.deltaTime);
             Parted(Time.deltaTime);
             var alive = false;
 
@@ -424,7 +426,7 @@ namespace GuWorld.World
         }
 
         /// <summary>How light it is for what takes no light of its own (dust): by night it does not glow.</summary>
-        public static float Day => Mathf.Lerp(0.10f, 1 - 0.45f * Atmosphere.Gloom, Mathf.InverseLerp(5, 7, Atmosphere.Hour) * Mathf.InverseLerp(20.5f, 18.5f, Atmosphere.Hour));
+        public static float Day => (1 - 0.86f * Hollows.Dark) * Mathf.Lerp(0.10f, 1 - 0.45f * Atmosphere.Gloom, Mathf.InverseLerp(5, 7, Atmosphere.Hour) * Mathf.InverseLerp(20.5f, 18.5f, Atmosphere.Hour));
 
         /// <summary>The cloud a blast throws up: a column that opens at its head, and what runs out low over the grass.</summary>
         void Cloud(Vector3 at, float radius, float burst, Color earth)
@@ -600,7 +602,8 @@ namespace GuWorld.World
 
                     if (h.Kind == Happening.What.Steam)
                     {
-                        Ring(at, Mathf.Clamp(h.Radius * 0.6f, 0.4f, 2));
+                        // It seethes where the fire went in.
+                        Swell.Boil(at, Mathf.Clamp(h.Radius * 0.7f, 0.4f, 2.2f), 0.9f, 1.4f, 0.35f);
                     }
 
                     break;
@@ -631,8 +634,8 @@ namespace GuWorld.World
             switch (kind)
             {
                 case ImpactKind.Water:
-                    // A jet into water: its own crown is seen already (Shots).
-                    Ring(at, 0.7f);
+                    // A jet into water: its own crown is seen already (Shots). Where it goes in the water boils.
+                    Swell.Boil(at, Mathf.Clamp(h.Radius * 0.45f, 0.5f, 1.4f), 1.2f, 0.7f);
                     Part(at, 1.3f);
 
                     return;
@@ -640,16 +643,19 @@ namespace GuWorld.World
                     return;
                 case ImpactKind.Blast:
                 {
-                    var high = Mathf.Clamp(h.Amount * (near > 0.3f ? 0.34f : 0.26f), 1.5f, 9);
+                    // The bowl is as wide as the blast; its middle rises again, and that is the second, smaller leap of it.
+                    var high = Mathf.Clamp(Mathf.Sqrt(h.Amount) * (near > 0.3f ? 0.78f : 0.66f), 0.7f, 5.5f);
+                    var wide = Mathf.Clamp(h.Radius * 0.52f, 0.7f, 3.4f);
+                    var hollow = Mathf.Clamp(0.32f * Mathf.Sqrt(h.Amount), 0.3f, 2.4f);
                     Spout(at, h.Radius, high, near, bottom, much);
-                    Ring(at, 3);
+                    Swell.Bowl(at, wide, hollow, () => Leap(at, wide, high * 0.35f, tint, much));
                     Part(at, Mathf.Min(7.5f, h.Radius * 2.4f));
 
                     // The bottom itself, in wet lumps.
-                    for (var i = 0; near > 0.3f && i < 22 * much; i++)
+                    for (var i = 0; near > 0.3f && i < 14 * much; i++)
                     {
                         var around = Random.insideUnitCircle;
-                        Lumps.Throw(rules.Soil.MatterAt(at.x, at.z), at + new Vector3(around.x, 0, around.y) * h.Radius * 0.4f + Vector3.up * 0.2f, new Vector3(around.x, 0, around.y) * Random.Range(1.5f, 5) + Vector3.up * Random.Range(4, 9.5f), Random.value < 0.3f ? Random.Range(0.14f, 0.26f) : Random.Range(0.05f, 0.13f), 1, 0);
+                        Lumps.Throw(rules.Soil.MatterAt(at.x, at.z), at + new Vector3(around.x, 0, around.y) * h.Radius * 0.4f + Vector3.up * 0.2f, new Vector3(around.x, 0, around.y) * Random.Range(1.5f, 4) + Vector3.up * Random.Range(3, 6.5f), Random.value < 0.3f ? Random.Range(0.12f, 0.22f) : Random.Range(0.05f, 0.12f), 1, 0);
                     }
 
                     Sound.AudioDirector.Play("step_water", at, 1, 0.3f);
@@ -658,25 +664,36 @@ namespace GuWorld.World
                 }
                 case ImpactKind.Cut:
                 {
-                    // A white line, and a low wall of drops to both its sides.
-                    var edge = Vector3.ProjectOnPlane(LivingField.From(h.By.Edge), Vector3.up);
-                    edge = edge.sqrMagnitude > 0.01f ? edge.normalized : Vector3.right;
-                    var aside = Vector3.Cross(Vector3.up, edge);
-
-                    for (var i = 0; i < 46 * much; i++)
+                    // The water parts along the blade, deep by its strength; its walls stand for a moment, fall in, and meet in a low crest of drops.
+                    var line = Vector3.ProjectOnPlane(LivingField.From(h.By.Edge), Vector3.up);
+                    var goes = Vector3.ProjectOnPlane(LivingField.From(h.By.Dir), Vector3.up);
+                    var upright = Mathf.Abs(h.By.Edge.Y) > 0.7f || line.sqrMagnitude < 0.05f;
+                    line = upright && goes.sqrMagnitude > 0.001f ? goes.normalized : line.sqrMagnitude > 0.01f ? line.normalized : Vector3.right;
+                    var aside = Vector3.Cross(Vector3.up, line);
+                    var half = Mathf.Max(0.8f, h.Radius) * (1 + h.Amount * 0.02f);
+                    // An upright blade goes on from where it went in; one that lies flat parts the water to both sides.
+                    Vector3 from = at - line * (upright ? 0.4f : half), to = at + line * (upright ? half * 2 : half);
+                    var trench = Mathf.Clamp(0.055f * h.Amount, 0.15f, 2.6f);
+                    Swell.Cut(from, to, trench, () =>
                     {
-                        var run = Random.Range(-1f, 1);
-                        var up = Mathf.Sqrt(2 * 9.8f * 0.65f) * Random.Range(0.4f, 1) * (1.1f - 0.5f * Mathf.Abs(run));
-                        One(spray, at + edge * run * h.Radius, aside * Random.Range(-1.3f, 1.3f) + edge * Random.Range(-0.4f, 0.4f) + Vector3.up * up, Random.Range(0.04f, 0.13f), up / 9.8f * 2, Lit(tint));
+                        for (var i = 0; i < 34 * much; i++)
+                        {
+                            var run = Random.value;
+                            var up = Mathf.Sqrt(2 * 9.8f * (0.18f + trench * 0.55f)) * Random.Range(0.35f, 1) * (1 - 0.55f * Mathf.Abs(run * 2 - 1));
+                            One(spray, Vector3.Lerp(from, to, run), aside * Random.Range(-0.45f, 0.45f) + Vector3.up * up, Random.Range(0.03f, 0.10f), up / 9.8f * 2, Lit(tint));
+                        }
+
+                        Sound.AudioDirector.Play("step_water", at, 0.55f, 0.35f);
+                    });
+
+                    for (var i = 0; i < 40 * much; i++)
+                    {
+                        var run = Random.value;
+                        var side = Random.value < 0.5f ? -1 : 1;
+                        var up = Mathf.Sqrt(2 * 9.8f * (0.15f + trench * 0.45f)) * Random.Range(0.35f, 1) * (1.1f - 0.5f * Mathf.Abs(run * 2 - 1));
+                        One(spray, Vector3.Lerp(from, to, run) + aside * side * 0.15f, aside * side * Random.Range(0.4f, 1.9f) + line * Random.Range(-0.3f, 0.3f) + Vector3.up * up, Random.Range(0.03f, 0.11f), up / 9.8f * 2, Lit(tint));
                     }
 
-                    for (var i = -2; i <= 2; i++)
-                    {
-                        One(spout, at + edge * i * h.Radius * 0.42f + Vector3.up * 0.05f, Vector3.up * 2.4f, 0.5f, 0.45f, Lit(new Color(0.90f, 0.94f, 0.96f, 0.45f)));
-                    }
-
-                    Ring(at + edge * h.Radius * 0.6f, 0.5f);
-                    Ring(at - edge * h.Radius * 0.6f, 0.5f);
                     Part(at, 0.8f);
                     Sound.AudioDirector.Play("step_water", at, 0.7f, 0.2f);
 
@@ -685,25 +702,34 @@ namespace GuWorld.World
                 default:
                 {
                     // A crown: out at its foot, up at its rim.
-                    var high = kind == ImpactKind.Blow ? Mathf.Clamp(h.Amount * 0.055f, 0.5f, 2.6f) : Mathf.Clamp(h.Amount * 0.1f, 0.25f, 4);
+                    var high = kind == ImpactKind.Blow ? Mathf.Clamp(h.Amount * 0.034f, 0.35f, 1.7f) : Mathf.Clamp(h.Amount * 0.1f, 0.2f, 3);
                     var up = Mathf.Sqrt(2 * 9.8f * high);
-                    var n = Mathf.Clamp(12 + 34 * high, 10, 90) * much;
+                    var n = Mathf.Clamp(10 + 30 * high, 8, 70) * much;
 
                     for (var i = 0; i < n; i++)
                     {
                         var a = (i + Random.value) * Mathf.PI * 2 / n;
                         var out_ = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
                         var t = Random.Range(0.35f, 1);
-                        One(spray, at + out_ * h.Radius * 0.45f, out_ * Random.Range(0.9f, 2.4f) + Vector3.up * up * t, Random.Range(0.05f, 0.16f), up * t / 9.8f * 2, Lit(tint));
+                        One(spray, at + out_ * h.Radius * 0.45f, out_ * Random.Range(0.9f, 2.4f) + Vector3.up * up * t, Random.Range(0.04f, 0.13f), up * t / 9.8f * 2, Lit(tint));
                     }
 
-                    for (var i = 0; i < Mathf.Clamp(5 * high, 2, 12) * much; i++)
+                    for (var i = 0; high > 0.5f && i < Mathf.Clamp(4 * high, 2, 8) * much; i++)
                     {
                         var out_ = Random.insideUnitCircle;
-                        One(spout, at + new Vector3(out_.x, 0, out_.y) * h.Radius * 0.5f, new Vector3(out_.x, 0, out_.y) + Vector3.up * up * Random.Range(0.4f, 0.8f), Random.Range(0.35f, 0.8f), up / 9.8f * 1.3f, Lit(new Color(0.86f, 0.90f, 0.93f, 0.35f)));
+                        One(spout, at + new Vector3(out_.x, 0, out_.y) * h.Radius * 0.5f, new Vector3(out_.x, 0, out_.y) + Vector3.up * up * Random.Range(0.3f, 0.6f), Random.Range(0.25f, 0.6f), up / 9.8f * 1.2f, Lit(new Color(0.86f, 0.90f, 0.93f, 0.28f)));
                     }
 
-                    Ring(at, Mathf.Clamp(h.Radius, 0.4f, 2));
+                    if (high > 0.45f)
+                    {
+                        var reach = h.Radius;
+                        Swell.Bowl(at, Mathf.Clamp(h.Radius * 0.7f, 0.35f, 2.2f), Mathf.Clamp(high * 0.55f, 0.15f, 1.4f), () => Leap(at, reach * 0.6f, high * 0.4f, tint, much));
+                    }
+                    else
+                    {
+                        Ring(at, Mathf.Clamp(h.Radius, 0.3f, 2));
+                    }
+
                     Part(at, Mathf.Clamp(h.Radius * 1.5f, 0.4f, 5));
                     Sound.AudioDirector.Play("step_water", at, Mathf.Clamp01(0.4f + high * 0.3f), 0.15f);
 
@@ -712,50 +738,100 @@ namespace GuWorld.World
             }
         }
 
-        /// <summary>A blast in the water: a white dome in the first moment, then a pillar as high as three men, of the bottom's colour below and white above; within two seconds it has fallen back.</summary>
-        void Spout(Vector3 at, float radius, float high, float near, Color bottom, float much)
+        /// <summary>A force went into falling water: drops fly out of the curtain, the way it is thrown.</summary>
+        public void Torn(in Impact force, Vector3 at, Vector3 out_)
         {
-            var foam = new Color(0.90f, 0.93f, 0.95f);
+            var much = Quality.Level >= 2 ? 1 : Quality.Level == 1 ? 0.7f : 0.4f;
+            var hard = Mathf.Clamp(Mathf.Sqrt(Mathf.Max(0.2f, force.Power)), 0.6f, 5);
 
-            for (var i = 0; i < 30 * much; i++)
+            if (force.Kind == ImpactKind.Cold)
+            {
+                for (var i = 0; i < 14 * much; i++)
+                {
+                    One(steam, at + Random.insideUnitSphere * force.Radius, Random.insideUnitSphere * 0.5f + out_ * 0.4f, Random.Range(0.5f, 1.3f), Random.Range(0.9f, 1.9f), Lit(new Color(0.80f, 0.92f, 1, 0.30f)));
+                }
+
+                return;
+            }
+
+            if (force.Kind == ImpactKind.Fire || force.Kind == ImpactKind.Lightning)
+            {
+                for (var i = 0; i < 12 * much; i++)
+                {
+                    One(steam, at + Random.insideUnitSphere * force.Radius * 0.6f + out_ * 0.3f, Vector3.up * Random.Range(0.6f, 2) + out_ * Random.Range(0.4f, 1.6f), Random.Range(0.8f, 1.8f), Random.Range(1.4f, 2.8f), Lit(new Color(0.86f, 0.89f, 0.92f, 0.34f)));
+                }
+
+                return;
+            }
+
+            for (var i = 0; i < 30 * hard * much; i++)
+            {
+                var aside = Random.insideUnitSphere;
+                One(spray, at + aside * force.Radius * 0.5f, out_ * Random.Range(0.6f, 2.2f) * hard + aside * 1.3f * hard + Vector3.up * Random.Range(-1, 1.4f) * hard, Random.Range(0.04f, 0.13f), Random.Range(0.7f, 1.6f), Lit(new Color(0.86f, 0.92f, 0.96f, 0.8f)));
+            }
+
+            for (var i = 0; i < 5 * hard * much; i++)
+            {
+                One(spout, at + Random.insideUnitSphere * force.Radius * 0.4f, out_ * Random.Range(0.5f, 1.8f) * hard + Random.insideUnitSphere, Random.Range(0.4f, 0.9f), Random.Range(0.5f, 1), Lit(new Color(0.88f, 0.92f, 0.95f, 0.35f)));
+            }
+
+            Sound.AudioDirector.Play("step_water", at, 0.7f, 0.25f);
+        }
+
+        /// <summary>Ice that hung or stood comes off in pieces.</summary>
+        public void Shatter(Vector3 at, float radius, float power)
+        {
+            var hard = Mathf.Clamp(power * 0.10f, 0.5f, 3);
+
+            for (var i = Mathf.Min(40, 10 + (int)(radius * 10)); i > 0; i--)
             {
                 var out_ = Random.onUnitSphere;
-                out_.y = Mathf.Abs(out_.y);
-                One(spout, at + out_ * 0.3f, out_ * Random.Range(4, 8f), Random.Range(0.7f, 1.2f), Random.Range(0.28f, 0.45f), Lit(new Color(foam.r, foam.g, foam.b, 0.45f)));
+                One(shards, at + out_ * radius * 0.4f, out_ * Random.Range(0.6f, 2.2f) * hard, Random.Range(0.04f, 0.18f), Random.Range(1, 2.4f), Lit(new Color(0.74f, 0.88f, 0.94f)), 420);
             }
 
+            Sound.AudioDirector.Play("crack", at, 0.8f, 0.15f);
+        }
+
+        /// <summary>The hollow has closed: a thin jet leaps from its middle, as when a stone has gone under.</summary>
+        void Leap(Vector3 at, float wide, float high, Color tint, float much)
+        {
+            var top = Mathf.Sqrt(2 * 9.8f * Mathf.Max(0.1f, high));
+
+            for (var i = 0; i < Mathf.Clamp(10 + high * 16, 8, 34) * much; i++)
+            {
+                var around = Random.insideUnitCircle;
+                var up = top * Random.Range(0.45f, 1) * (1 - 0.5f * around.magnitude);
+                One(spray, at + new Vector3(around.x, 0, around.y) * wide * 0.25f, new Vector3(around.x, 0, around.y) * 0.5f + Vector3.up * up, Random.Range(0.04f, 0.12f), up / 9.8f * 2, Lit(tint));
+            }
+        }
+
+        /// <summary>A blast in the water: it leaps up at once, a torn crown about a pillar no higher than it was strong, of the bottom's colour below and white above; in a second and a half it has fallen back.</summary>
+        void Spout(Vector3 at, float radius, float high, float near, Color bottom, float much)
+        {
+            var foam = new Color(0.86f, 0.90f, 0.93f);
             var top = Mathf.Sqrt(2 * 9.8f * high);
 
-            // The trunk of the pillar: broad sheets close together, the thickest at its foot.
-            for (var i = 0; i < 34 * much; i++)
+            // The pillar: sheets close together, the thickest at its foot.
+            for (var i = 0; i < 46 * much; i++)
             {
-                var t = Random.value;
-                var around = Random.insideUnitCircle * 0.6f;
-                var up = top * Mathf.Lerp(0.25f, 0.86f, t);
-                var colour = Color.Lerp(foam, bottom, near * Mathf.Clamp01(1.35f - 1.2f * t)) * Random.Range(0.82f, 1.02f);
-                colour.a = Random.Range(0.55f, 0.80f);
-                One(spout, at + new Vector3(around.x, 0, around.y) * radius * 0.25f, new Vector3(around.x, 0, around.y) * 0.8f + Vector3.up * up, Random.Range(1.0f, 1.7f), up / 9.8f * 1.9f, Lit(colour));
-            }
-
-            for (var i = 0; i < 95 * much; i++)
-            {
-                // How high this sheet goes: the lowest carry the bottom.
                 var t = Random.value;
                 var around = Random.insideUnitCircle;
-                var up = top * Mathf.Lerp(0.30f, 1, t) * (1 - 0.35f * around.magnitude);
-                var colour = Color.Lerp(foam, bottom, near * Mathf.Clamp01(1.25f - 1.35f * t)) * Random.Range(0.88f, 1.06f);
-                colour.a = Random.Range(0.45f, 0.75f);
-                One(spout, at + new Vector3(around.x, 0, around.y) * radius * 0.28f, new Vector3(around.x, 0, around.y) * Mathf.Lerp(0.5f, 1.9f, t) + Vector3.up * up, Random.Range(0.55f, 1.15f), up / 9.8f * 1.9f, Lit(colour));
+                var up = top * Mathf.Lerp(0.30f, 1, t) * (1 - 0.45f * around.magnitude);
+                var colour = Color.Lerp(foam, bottom, near * Mathf.Clamp01(1.3f - 1.2f * t)) * Random.Range(0.84f, 1.04f);
+                colour.a = Random.Range(0.28f, 0.52f);
+                One(spout, at + new Vector3(around.x, 0, around.y) * radius * 0.22f, new Vector3(around.x, 0, around.y) * Mathf.Lerp(0.5f, 1.6f, t) + Vector3.up * up, Random.Range(0.35f, 0.85f) * Mathf.Lerp(0.8f, 1.25f, high / 5), up / 9.8f * 1.75f, Lit(colour));
             }
 
-            for (var i = 0; i < 90 * much; i++)
+            // The crown: drops thrown out over the rim of the bowl, in threads.
+            for (var i = 0; i < 150 * much; i++)
             {
                 var a = Random.value * Mathf.PI * 2;
                 var out_ = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
-                var up = top * Random.Range(0.35f, 0.95f);
+                var thread = 0.75f + 0.25f * Mathf.Sin(a * 9 + at.x);
+                var up = top * Random.Range(0.30f, 0.92f) * thread;
                 var colour = Color.Lerp(foam, bottom, near * Random.value);
-                colour.a = 0.8f;
-                One(spray, at + out_ * 0.3f, out_ * Random.Range(1.2f, 4.6f) + Vector3.up * up, Random.Range(0.06f, 0.19f), up / 9.8f * 2, Lit(colour));
+                colour.a = Random.Range(0.55f, 0.85f);
+                One(spray, at + out_ * radius * Random.Range(0.10f, 0.38f), out_ * Random.Range(0.8f, 3.4f) + Vector3.up * up, Random.Range(0.035f, 0.13f), up / 9.8f * 2, Lit(colour));
             }
         }
 
@@ -881,9 +957,16 @@ namespace GuWorld.World
         readonly Vector4[] rings = new Vector4[MostRings];
         int nextRing;
 
-        /// <summary>Rings run out from a place on the water, and froth lies there for a while (Shaders/Rings).</summary>
+        /// <summary>Rings run out from a place on the water: in the water's own face where that is reckoned now (Swell), else drawn (Shaders/Rings).</summary>
         public void Ring(Vector3 at, float wide)
         {
+            var eye = Camera.main;
+
+            if ((eye == null || (eye.transform.position - at).sqrMagnitude < 45 * 45) && Swell.Drop(at, wide * 0.7f, Mathf.Clamp(wide * 0.07f, 0.012f, 0.13f), wide > 0.5f ? 0.25f : 0))
+            {
+                return;
+            }
+
             rings[nextRing] = new Vector4(at.x, at.z, 0, wide);
             nextRing = (nextRing + 1) % MostRings;
         }
@@ -925,6 +1008,23 @@ namespace GuWorld.World
                 for (var i = foot ? 3 : 14; i > 0; i--)
                 {
                     One(shards, at + Random.insideUnitSphere * 0.25f + Vector3.up * 0.05f, Random.insideUnitSphere * 1.5f + Vector3.up * Random.Range(0.8f, 2.4f), Random.Range(0.012f, 0.05f), Random.Range(0.5f, 1.1f), Lit(new Color(0.78f, 0.90f, 0.95f)), 400);
+                }
+
+                // What was struck out of thick ice: splinters as large as a hand, and a cloud of white dust.
+                var loose = h.Amount * h.Radius * h.Radius;
+                var fast = Mathf.Clamp(h.By.Power * 0.16f, 1, 4.5f);
+
+                for (var i = foot ? 0 : Mathf.Min(70, (int)(loose * 60 + h.Amount * 90)); i > 0; i--)
+                {
+                    var around = Random.insideUnitCircle;
+                    var out_ = new Vector3(around.x, 0, around.y);
+                    One(shards, at + out_ * h.Radius * 0.7f + Vector3.up * 0.08f, out_ * Random.Range(0.8f, 2.4f) * fast + Vector3.up * Random.Range(0.9f, 2.6f) * fast, Random.Range(0.05f, 0.24f), Random.Range(0.9f, 2.1f), Lit(new Color(0.76f, 0.89f, 0.95f)), 420);
+                }
+
+                for (var i = foot ? 0 : Mathf.Min(16, (int)(loose * 22)); i > 0; i--)
+                {
+                    var around = Random.insideUnitCircle;
+                    Shots.Mist(at + new Vector3(around.x, 0.1f, around.y) * h.Radius * 0.7f, new Vector3(around.x, Random.Range(0.6f, 1.6f), around.y) * 1.6f, Random.Range(0.6f, 1.5f), Random.Range(0.6f, 1.5f), Lit(new Color(0.88f, 0.94f, 0.97f, 0.30f)));
                 }
 
                 Sound.AudioDirector.Play("crack", at, foot ? 0.35f : 0.7f, 0.25f);
@@ -1088,12 +1188,15 @@ namespace GuWorld.World
                     hot.Add((middle + Vector3.up * 0.5f, 1.3f * (0.5f + cell.Flame)));
                 }
 
+                var (gustX, gustZ) = rules.Fire.Blows(middle.x, middle.z);
+                var leans = blow + Vector3.ClampMagnitude(new Vector3(gustX, 0, gustZ), 16) * 0.20f;
+
                 for (var left = chance; left > 0 && Random.value < left; left--)
                 {
                     // A low rim that closes along the ground, and out of it tongues of three sizes, rooted in it.
                     var low = Random.value < 0.60f;
                     var tall = low ? 1 : Random.value < 0.5f ? 0.72f : Random.value < 0.65f ? 1.05f : 1.5f;
-                    Flame(middle + new Vector3(Random.Range(-0.55f, 0.55f), low ? 0.02f : 0.04f, Random.Range(-0.55f, 0.55f)), (0.43f + cell.Flame * (cell.Matter == Matter.Bush ? 1.45f : 0.63f)) * tall, blow, low, spread);
+                    Flame(middle + new Vector3(Random.Range(-0.55f, 0.55f), low ? 0.02f : 0.04f, Random.Range(-0.55f, 0.55f)), (0.43f + cell.Flame * (cell.Matter == Matter.Bush ? 1.45f : 0.63f)) * tall, leans, low, spread);
                 }
 
                 if (Random.value < fumed)
@@ -1198,7 +1301,7 @@ namespace GuWorld.World
         }
 
         /// <param name="low">Part of the rim that runs along the ground: twice as broad as it is high, and it lasts longer.</param>
-        void Flame(Vector3 at, float size, Vector3 blow, bool low = false, float spread = 1)
+        public void Flame(Vector3 at, float size, Vector3 blow, bool low = false, float spread = 1)
         {
             // Its picture thins out toward its sides: what is seen of it is six tenths as broad.
             var wide = size * spread * (low ? Random.Range(1.9f, 3.1f) : Random.Range(0.8f, 1.3f));

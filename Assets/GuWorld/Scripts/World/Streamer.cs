@@ -176,6 +176,9 @@ namespace GuWorld.World
         /// <summary>A terrain was given to another tile, or taken down: whatever was cut in it is no longer its own.</summary>
         public static event System.Action<Terrain> Changed;
 
+        /// <summary>Whoever keeps something in a tile is to begin with it anew, though it lies where it lay.</summary>
+        public static void Tell(Terrain terrain) => Changed?.Invoke(terrain);
+
         /// <summary>True if the ground under a point is solid (its tile is up).</summary>
         public bool Ready(Vector3 at)
         {

@@ -15,7 +15,7 @@ namespace GuWorld.Core.Living
         public const int Nodes = Soil.Nodes;
         public const float Side = Soil.Side, Step = Soil.Step;
         /// <summary>Thinner than this there is none; thicker it does not grow by any blow.</summary>
-        public const float Thinnest = 0.004f, Thickest = 0.60f;
+        public const float Thinnest = 0.004f, Thickest = 3;
 
         public sealed class Sheet
         {
@@ -24,6 +24,8 @@ namespace GuWorld.Core.Living
             public readonly float[] Thick = new float[Nodes * Nodes], Level = new float[Nodes * Nodes];
             /// <summary>How white with rime it is on top, how cracked it is through (0–1).</summary>
             public readonly float[] Rime = new float[Nodes * Nodes], Crack = new float[Nodes * Nodes];
+            /// <summary>How much of it was struck out of its top, metres: there it lies so much lower.</summary>
+            public readonly float[] Pit = new float[Nodes * Nodes];
             public int Version = 1;
             public bool Any;
         }
@@ -33,6 +35,8 @@ namespace GuWorld.Core.Living
         {
             public bool Any, Through;
             public float Radius, Thick;
+            /// <summary>It held, but so much was struck out of it, metres.</summary>
+            public float Bite;
             public int Pieces;
         }
 
@@ -182,7 +186,9 @@ namespace GuWorld.Core.Living
                 sheet.Level[k] = level.Value;
                 var lump = 0.86f + 0.5f * grain.Fbm(x * 1.3f + 40, z * 1.3f, 2);
                 // The thicker it is the less the next blow adds.
-                sheet.Thick[k] = Math.Min(Thickest, sheet.Thick[k] + middle * (1 - far * far) * lump * (1 - sheet.Thick[k] / Thickest));
+                var more = middle * (1 - far * far) * lump * (1 - sheet.Thick[k] / Thickest);
+                sheet.Thick[k] = Math.Min(Thickest, sheet.Thick[k] + more);
+                sheet.Pit[k] = Math.Max(0, sheet.Pit[k] - more);
                 sheet.Rime[k] = Math.Min(1, sheet.Rime[k] + rime * (1 - 0.5f * far));
                 sheet.Crack[k] *= 0.6f;
                 sheet.Any = true;
@@ -280,12 +286,20 @@ namespace GuWorld.Core.Living
 
                         if (off < 0.15f && Math.Abs(run) < half)
                         {
-                            sheet.Thick[k] = made.Through ? 0 : Math.Max(Thinnest, sheet.Thick[k] - 0.03f);
+                            if (made.Through)
+                            {
+                                sheet.Thick[k] = 0;
+                            }
+                            else
+                            {
+                                Bites(sheet, k, bites * (1 - 0.6f * run * run / (half * half)));
+                            }
                         }
 
                         sheet.Crack[k] = Math.Min(1, sheet.Crack[k] + 0.25f * (1 - off / 0.7f) * Math.Min(1, (half + 0.5f - Math.Abs(run)) * 2));
                     });
                     made.Radius = made.Through ? half : 0;
+                    made.Bite = made.Through ? 0 : Math.Min(bites, made.Thick);
                     break;
                 }
 
@@ -296,6 +310,10 @@ namespace GuWorld.Core.Living
                     {
                         Hole(ref made, at, Math.Max(0.35f, force.Radius * 0.9f), random);
                     }
+                    else
+                    {
+                        Bowl(ref made, at, Math.Max(0.4f, force.Radius * 0.6f), bites);
+                    }
 
                     break;
 
@@ -305,6 +323,10 @@ namespace GuWorld.Core.Living
                     if (made.Through)
                     {
                         Hole(ref made, at, Math.Max(0.5f, force.Radius * 0.5f), random);
+                    }
+                    else
+                    {
+                        Bowl(ref made, at, Math.Max(0.6f, force.Radius * 0.72f), bites);
                     }
 
                     break;
@@ -404,6 +426,35 @@ namespace GuWorld.Core.Living
 
                 sheet.Crack[k] = Math.Min(1, sheet.Crack[k] + add);
             });
+        }
+
+        /// <summary>So much is struck out of the ice's top at a node; the last finger of it holds.</summary>
+        static void Bites(Sheet sheet, int k, float deep)
+        {
+            deep = Math.Min(sheet.Thick[k] - 0.02f, deep);
+
+            if (deep > 0)
+            {
+                sheet.Thick[k] -= deep;
+                sheet.Pit[k] += deep;
+                sheet.Rime[k] = Math.Min(1, sheet.Rime[k] + 0.35f);
+            }
+        }
+
+        /// <summary>It is too thick to break through: a bowl is struck out of it, splintered at its rim, and the next blow goes deeper there.</summary>
+        void Bowl(ref Break made, V3 at, float radius, float deep)
+        {
+            Over(at.X, at.Z, radius + 0.3f, false, (sheet, k, x, z, far) =>
+            {
+                var d = (float)Math.Sqrt((x - at.X) * (x - at.X) + (z - at.Z) * (z - at.Z)) / (radius * (1 + 0.26f * grain.Fbm(x * 1.4f + 3, z * 1.4f, 2)));
+
+                if (d < 1 && sheet.Thick[k] > 0)
+                {
+                    Bites(sheet, k, deep * (1 - d * d) * (1.1f + 0.5f * grain.Fbm(x * 3.1f, z * 3.1f + 9, 2)));
+                }
+            });
+            made.Radius = radius;
+            made.Bite = Math.Min(deep, made.Thick);
         }
 
         /// <summary>The ice is gone within a ragged circle, and the pieces of it float there.</summary>

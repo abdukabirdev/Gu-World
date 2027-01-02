@@ -61,7 +61,7 @@ namespace GuWorld
             {
                 if ((type == LogType.Error || type == LogType.Exception || type == LogType.Assert) && errors.Length < 200000)
                 {
-                    errors.AppendLine("[" + type + "] " + text).AppendLine(trace);
+                    errors.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0,7:0.0}  [{1}] {2}", Time.realtimeSinceStartup, type, text)).AppendLine(trace);
                     File.WriteAllText(Path.Combine(folder, "errors.txt"), errors.ToString());
                 }
             };
@@ -147,6 +147,8 @@ namespace GuWorld
                     case "fly": yield return Fly(line); break;
                     case "strike": yield return Strike(line); break;
                     case "shot": yield return Shot(line); break;
+                    case "cave": yield return Cave(line); break;
+                    case "man": yield return Man(line); break;
                     case "beast": yield return Animal(line); break;
                     case "walk": yield return Walk(line); break;
                     case "route": yield return Route(line); break;
@@ -163,6 +165,46 @@ namespace GuWorld
                         Game.Ui.Show(UI.Ui.Page.None);
                         yield return new WaitForSecondsRealtime(0.3f);
                         break;
+                    // A page of the interface over the place one stands at: `page name what=sheet tab=0`, `what=map half=900 x= z=`, `what=loading`.
+                    case "page":
+                        CameraRig.Photo = null;
+                        EmptyMap.Instance.Hide(false);
+
+                        switch (line.Text("what", "sheet"))
+                        {
+                            case "sheet": Game.Ui.Sheet((int)line.Number("tab", 0)); break;
+                            case "map": Game.Ui.AtlasAt(line.X, line.Z, line.Number("half", 2600)); break;
+                            case "loading": Game.Ui.Loading("Гора Цинмао"); Game.Ui.LoadingProgress(0.62f, "Трава и листва"); break;
+                            default: Game.Ui.Show(UI.Ui.Page.Pause); break;
+                        }
+
+                        yield return new WaitForSecondsRealtime(line.Number("wait", 1.6f));
+                        yield return Shoot(line.Name);
+                        Game.Ui.Show(UI.Ui.Page.None);
+                        yield return new WaitForSecondsRealtime(0.3f);
+                        break;
+                    // Over the map to another place, as one does it with the mouse: the sheet opens there, two clicks in its middle.
+                    case "travel":
+                        CameraRig.Photo = null;
+                        EmptyMap.Instance.Hide(false);
+                        Game.Ui.AtlasAt(line.X, line.Z, line.Number("half", 900));
+                        yield return new WaitForSecondsRealtime(0.6f);
+                        Game.Ui.AtlasPress(new Vector2(Screen.width, Screen.height) / 2, 1);
+                        yield return new WaitForSecondsRealtime(0.4f);
+                        yield return Shoot(line.Name + "_map");
+                        Game.Ui.AtlasPress(new Vector2(Screen.width, Screen.height) / 2, 2);
+                        yield return new WaitForSecondsRealtime(line.Number("wait", 7));
+                        yield return Shoot(line.Name);
+                        Note($"{line.Name}: asked for {line.X:0} {line.Z:0}, stands at {Wanderer.Instance.transform.position.x:0} {Wanderer.Instance.transform.position.z:0}, {Wanderer.Instance.transform.position.y - Ground.SampleHeight(Wanderer.Instance.transform.position):0.0} m over the land");
+                        break;
+                    // The debug lines: `lens name on=Bodies,Soil`.
+                    case "lens":
+                    {
+                        var on = new HashSet<string>(line.Text("on", "").Split(','));
+                        (Lens.Bodies, Lens.Soil, Lens.Reach, Lens.Wind) = (on.Contains("Bodies"), on.Contains("Soil"), on.Contains("Reach"), on.Contains("Wind"));
+                        (Lens.Stream, Lens.Limbs, Lens.Aim) = (on.Contains("Stream"), on.Contains("Limbs"), on.Contains("Aim"));
+                        break;
+                    }
                     // What costs how much: the same place measured with other numbers.
                     case "tune":
                     {
@@ -304,7 +346,7 @@ namespace GuWorld
             yield return null;
             yield return null;
 
-            while (Time.realtimeSinceStartup - began < 60 && (Streamer.Instance.Missing > 0 || Forest.Missing > 0 || FarWoods.Waiting > 0 || MountainScene.Waiting > 0 || Time.realtimeSinceStartup - began < least))
+            while (Time.realtimeSinceStartup - began < 60 && (Streamer.Instance.Missing > 0 || Forest.Missing > 0 || FarWoods.Waiting > 0 || MountainScene.Waiting > 0 || Game.Rig != null && !Hollows.Ready(Game.Rig.transform.position) || Time.realtimeSinceStartup - began < least))
             {
                 yield return null;
             }
@@ -461,6 +503,55 @@ namespace GuWorld
 
         static Vector3 Eye(Line line) => new Vector3(line.X, Ground.Plan.Land.Height(line.X, line.Z) + line.Number("h", 1.7f), line.Z);
 
+        /// <summary>So many metres under the water's face, but over its bed.</summary>
+        static float Deep(Vector3 eye, float metres)
+        {
+            float top = LivingField.Top(eye.x, eye.z), bed = Ground.SampleHeight(new Vector3(eye.x, 0, eye.z));
+
+            return Mathf.Max(top - metres, Mathf.Min(bed + 0.5f, top - 0.2f));
+        }
+
+        /// <summary>
+        /// In a cave (`of=moon|lake|bear|hidden`): x, `y=` and z are metres from its sill, east, up and north; `spell=` is thrown from there along
+        /// the look, and pictures are taken `at=` so many seconds after.
+        /// </summary>
+        static IEnumerator Cave(Line line)
+        {
+            Set(line);
+            EmptyMap.Instance.Hide(true);
+            var cave = Core.Gen.Caves.All(Ground.Plan.Land.Height).Find(c => c.Name == line.Text("of", "moon"));
+            var eye = new Vector3(cave.Sill.X + line.X, cave.Sill.Y + line.Number("y", 1.7f), cave.Sill.Z + line.Z);
+            var look = Quaternion.Euler(-line.Up, line.Turn, 0);
+            CameraRig.Photo = (eye, look);
+            yield return Ready(line.Name, line.Number("wait", 2));
+            yield return Shoot(line.Name);
+
+            if (line.Text("spell", "") is string named && named != "")
+            {
+                var times = (int)line.Number("times", 1);
+
+                for (var i = 0; i < times; i++)
+                {
+                    EmptyMap.Instance.Shoot((Spell)Enum.Parse(typeof(Spell), named), eye, look * Quaternion.Euler(0, (i - (times - 1) * 0.5f) * line.Number("step", 0), 0) * Vector3.forward, Side.Level, line.Number("roll", 0));
+                    yield return new WaitForSeconds(0.25f);
+                }
+
+                var since = Time.time;
+
+                foreach (var word in line.Text("at", "0.4,3").Split(','))
+                {
+                    while (Time.time - since < float.Parse(word, CultureInfo.InvariantCulture))
+                    {
+                        yield return null;
+                    }
+
+                    yield return Shoot(line.Name + "_" + word);
+                }
+            }
+
+            yield return Pace(line.Name, line.Number("fps", 2));
+        }
+
         static IEnumerator View(Line line)
         {
             Set(line);
@@ -470,7 +561,8 @@ namespace GuWorld
             // The very ground, once its tile stands.
             var eye = Eye(line);
             eye.y = Mathf.Max(eye.y, Ground.SampleHeight(eye) + Mathf.Min(1.7f, line.Number("h", 1.7f)));
-            eye.y = Mathf.Max(eye.y, LivingField.Top(eye.x, eye.z) + Floats);
+            // `dive=3`: from so many metres under the water's face.
+            eye.y = line.Number("dive", 0) > 0 ? Deep(eye, line.Number("dive", 0)) : Mathf.Max(eye.y, LivingField.Top(eye.x, eye.z) + Floats);
             CameraRig.Photo = (eye, Quaternion.Euler(-line.Up, line.Turn, 0));
             yield return null;
             yield return Shoot(line.Name);
@@ -712,7 +804,8 @@ namespace GuWorld
         {
             Set(line);
             EmptyMap.Instance.Hide(true);
-            var kind = (ImpactKind)Enum.Parse(typeof(ImpactKind), line.Text("kind", "Lightning"));
+            // `spell=Fireball`: anything that can be thrown; `kind=Fire`: the plain one of that force.
+            var kind = line.Text("spell", "") is string named && named != "" ? (Spell)Enum.Parse(typeof(Spell), named) : Casting.Plain((ImpactKind)Enum.Parse(typeof(ImpactKind), line.Text("kind", "Lightning")));
             var place = Eye(line);
             CameraRig.Photo = (place, Quaternion.identity);
             yield return Ready(line.Name, 1.5f);
@@ -728,7 +821,7 @@ namespace GuWorld
             var far = line.Number("far", of == "tree" ? 55 : 12);
             var high = line.Number("h", 1.7f);
             var eye = line.Turn != 0 ? foot - Quaternion.Euler(0, line.Turn, 0) * Vector3.forward * far : Vantage(foot, aim, far, thick, high);
-            eye.y = Mathf.Max(Ground.SampleHeight(eye) + high, LivingField.Top(eye.x, eye.z) + Floats);
+            eye.y = line.Number("dive", 0) > 0 ? Deep(eye, line.Number("dive", 0)) : Mathf.Max(Ground.SampleHeight(eye) + high, LivingField.Top(eye.x, eye.z) + Floats);
             aim.y = of == "ground" ? LivingField.Top(aim.x, aim.z) : aim.y;
             CameraRig.Photo = (eye, Quaternion.LookRotation(aim - eye));
             yield return Ready(line.Name, 1.5f);
@@ -748,7 +841,9 @@ namespace GuWorld
                 var row = (int)line.Number("row", 99);
                 var at = aim + aside * (step * (i % row - (Mathf.Min(times, row) - 1) * 0.5f)) + deeper * (step * (i / row));
                 at.y = of == "ground" ? LivingField.Top(at.x, at.z) : at.y;
-                struck += EmptyMap.Instance.Shoot(kind, eye, (at - eye).normalized, from) ? 1 : 0;
+                // `lift=8`: it is thrown so many metres over that, into the air.
+                at.y += line.Number("lift", 0);
+                struck += EmptyMap.Instance.Shoot(kind, eye, (at - eye).normalized, from, line.Number("roll", 0)) ? 1 : 0;
 
                 if (i < times - 1)
                 {
@@ -793,6 +888,145 @@ namespace GuWorld
             }
 
             yield return Pace(line.Name, 1);
+        }
+
+        /// <summary>
+        /// The white man: <c>man name x z turn feat=11 pics=6 secs=2.5 far=3.6 side=70 high=1.1</c> (a feat of his, seen from so many degrees aside),
+        /// <c>do=go speed=5</c> (he goes ahead), <c>do=drop h=9</c> (he falls from so high), <c>do=Blast power=8 off=1.5</c> (a force strikes him),
+        /// <c>do=self run=1 fly=0</c> (oneself seen from aside, going ahead).
+        /// </summary>
+        static IEnumerator Man(Line line)
+        {
+            Set(line);
+            EmptyMap.Instance.Hide(true);
+            CameraRig.Photo = null;
+            var walker = Wanderer.Instance;
+            var at = new Vector3(line.X, 0, line.Z);
+            at.y = Mathf.Max(Ground.SampleHeight(at), LivingField.Top(at.x, at.z) - 1.38f) + 0.05f;
+            var what = line.Text("do", "feat");
+            var turn = Quaternion.Euler(0, line.Turn, 0);
+            int pics = (int)line.Number("pics", 6);
+            var secs = line.Number("secs", 2.5f);
+            walker.Fly(false);
+            walker.Stand(at, line.Turn, -line.Up);
+            WhiteMan.Call(false);
+            WhiteMan.Shows = false;
+
+            if (what == "self")
+            {
+                walker.Held = true;
+                yield return Ready(line.Name, 1.5f);
+                walker.Held = false;
+                at.y = Mathf.Max(Under(at), LivingField.Top(at.x, at.z) - 1.38f) + 0.05f;
+                walker.Stand(at, line.Turn, -line.Up);
+                WhiteMan.Become(true);
+                yield return new WaitForSeconds(0.6f);
+
+                if (line.Number("fly", 0) > 0)
+                {
+                    walker.Fly(true);
+                }
+
+                walker.Led = (new Vector2(0, line.Number("go", 1)), line.Number("run", 1) > 0, false);
+
+                for (var i = 0; i < pics; i++)
+                {
+                    yield return new WaitForSeconds(secs / pics);
+
+                    if (line.Text("cast", "") is string cast && cast != "" && i == 1)
+                    {
+                        var (eye, way) = WhiteMan.Instance.Aims(Game.Rig.transform.position, Game.Rig.transform.forward);
+                        WhiteMan.Casts(way);
+                        EmptyMap.Instance.Shoot((Spell)Enum.Parse(typeof(Spell), cast), eye, way);
+                        yield return new WaitForSeconds(0.1f);
+                    }
+
+                    yield return Shoot(line.Name + "_" + i);
+                }
+
+                Note($"{line.Name}: oneself, {WhiteMan.Instance.Told}");
+                yield return Pace(line.Name, 1);
+                walker.Led = null;
+                walker.Fly(false);
+                WhiteMan.Become(false);
+                yield break;
+            }
+
+            var far = line.Number("far", 3.6f);
+            var side = Quaternion.Euler(0, line.Turn + line.Number("side", 70), 0) * Vector3.forward;
+            Vector3 Eye(Vector3 middle)
+            {
+                var eye = middle + side * far;
+                eye.y = Mathf.Max(Ground.SampleHeight(eye), LivingField.Top(eye.x, eye.z)) + line.Number("high", 1.15f);
+
+                return eye;
+            }
+
+            var looks = at + Vector3.up * 0.95f;
+            CameraRig.Photo = (Eye(looks), Quaternion.LookRotation(looks - Eye(looks)));
+            yield return Ready(line.Name, 1.5f);
+            at.y = Mathf.Max(Under(at), LivingField.Top(at.x, at.z) - 1.38f) + 0.03f + (what == "drop" ? line.Number("h", 8) : 0);
+            yield return WhiteMan.Instance.Comes((at, line.Turn));
+            WhiteMan.Clean();
+            WhiteMan.Instance.Led = null;
+            yield return new WaitForSeconds(what == "drop" ? 0.02f : 0.7f);
+            var man = WhiteMan.Instance;
+
+            switch (what)
+            {
+                case "feat":
+                    WhiteMan.Ask(Core.Mannequin.Feats.All[(int)line.Number("feat", 11)]);
+                    break;
+                case "go":
+                    man.Led = (at + turn * Vector3.forward * line.Number("to", 40), line.Number("speed", 5));
+                    break;
+                case "drop":
+                    break;
+                default:
+                {
+                    var kind = (ImpactKind)Enum.Parse(typeof(ImpactKind), what);
+                    var way = turn * Vector3.forward;
+                    var from = man.Middle - way * line.Number("off", 1.2f) + Vector3.up * line.Number("lift", 0);
+                    LivingField.Strike(new Impact(kind, line.Number("power", 8), LivingField.To(from), LivingField.To(way), line.Number("radius", 1.5f)), kind == ImpactKind.Blast);
+                    break;
+                }
+            }
+
+            var began = Time.time;
+            var times = line.Text("at", "") is string told && told != "" ? Array.ConvertAll(told.Split(','), one => float.Parse(one, CultureInfo.InvariantCulture)) : null;
+            pics = times?.Length ?? pics;
+
+            for (var i = 0; i < pics; i++)
+            {
+                var due = times != null ? times[i] : secs * (i + 0.5f) / pics;
+
+                do
+                {
+                    looks = Vector3.Lerp(looks, man.Middle, 1 - Mathf.Exp(-8 * Time.deltaTime));
+                    CameraRig.Photo = (Eye(looks), Quaternion.LookRotation(looks - Eye(looks)));
+                    yield return null;
+                }
+                while (Time.time - began < due);
+
+                yield return Shoot(line.Name + "_" + i);
+            }
+
+            Note($"{line.Name}: {man.Told}");
+            yield return Pace(line.Name, 0.7f);
+            man.Led = null;
+        }
+
+        static float Under(Vector3 at)
+        {
+            var best = float.NegativeInfinity;
+
+            foreach (var hit in Physics.RaycastAll(at + Vector3.up * 3, Vector3.down, 30, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            {
+                // (Not on the head of whoever walks there.)
+                best = hit.collider is CharacterController ? best : Mathf.Max(best, hit.point.y);
+            }
+
+            return float.IsNegativeInfinity(best) ? Ground.SampleHeight(at) : best;
         }
 
         /// <summary>The tree or the stone nearest a place, seen from where nothing hides it, and what a force does to it.</summary>

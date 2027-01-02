@@ -282,8 +282,8 @@ namespace GuWorld.World
         // So many nodes beyond a square's own its water is mixed with, and the square with that rim.
         const int Rim = 4, Broad = Side + 2 * Rim;
         static readonly Vector4[] murks = System.Array.ConvertAll((Matter[])System.Enum.GetValues(typeof(Matter)), Murk);
-        /// <summary>The great river's own colour, yellow loess: as light as that river's own face (MountainScene.Water), or what runs out of it into a ditch is grey beside it.</summary>
-        static readonly Vector4 loess = Tint(0x7C683F, 0.36f, 1);
+        /// <summary>The great river's own colour, brown with loess: as light as that river's own face (MountainScene.Water), or what runs out of it into a ditch is grey beside it.</summary>
+        static readonly Vector4 loess = Tint(0x6A5C44, 0.36f, 1);
         /// <summary>Of each node its colour by how much it counts; how muddy it is by how deep, how deep, how much it counts.</summary>
         Vector4[] stain = new Vector4[Broad * Broad], load = new Vector4[Broad * Broad], other = new Vector4[Broad * Broad];
 

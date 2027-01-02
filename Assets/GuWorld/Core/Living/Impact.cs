@@ -24,6 +24,32 @@ namespace GuWorld.Core.Living
         public V3 Edge;
         /// <summary>It comes from every side at once: it goes round the thing and closes on it.</summary>
         public bool Round;
+        /// <summary>Of a blade on its way: this blow is so many metres of its flight, from <see cref="At"/> on, and what stands there is cut once. 0: it strikes where it is.</summary>
+        public float Flies;
+
+        /// <summary>Of water that runs on over the land: it wets what it comes by and leaves nothing standing there.</summary>
+        public bool RunsOn;
+
+        /// <summary>Whether it comes by a point on this part of its way, and not before it or after.</summary>
+        public bool Passes(V3 p)
+        {
+            var far = V3.Dot(p - At, Dir);
+
+            return Flies <= 0 || far >= 0 && far < Flies;
+        }
+
+        /// <summary>The place of a blade's edge that is nearest to a point as it comes by; a force that does not fly stays where it is.</summary>
+        public V3 Edged(V3 p)
+        {
+            if (Flies <= 0)
+            {
+                return At;
+            }
+
+            var on = At + Dir * Math.Max(0, Math.Min(Flies, V3.Dot(p - At, Dir)));
+
+            return on + Edge * Math.Max(-Radius, Math.Min(Radius, V3.Dot(p - on, Edge)));
+        }
 
         /// <summary>Where it comes from: a blow down the slope is still a blow from the side.</summary>
         public Side From => Round ? Side.Round : Dir.Y < -0.78f ? Side.Above : Dir.Y > 0.6f ? Side.Below : Side.Level;
@@ -36,6 +62,8 @@ namespace GuWorld.Core.Living
             Dir = dir.Length > 1e-4f ? dir.Normalized : new V3(0, -1, 0);
             Radius = radius;
             Round = false;
+            RunsOn = false;
+            Flies = 0;
             var side = V3.Cross(new V3(0, 1, 0), Dir);
             Edge = side.Length > 1e-3f ? side.Normalized : new V3(1, 0, 0);
         }

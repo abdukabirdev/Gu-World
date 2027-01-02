@@ -23,6 +23,16 @@ namespace GuWorld.World
         }
 
         static Shots instance;
+
+        /// <summary>All of it goes at once; what comes next begins anew.</summary>
+        public static void End()
+        {
+            if (instance != null)
+            {
+                DestroyImmediate(instance.gameObject);
+            }
+        }
+
         readonly List<Act> acts = new List<Act>();
         readonly List<Act> begun = new List<Act>();
         ParticleSystem tongues, ball, sparks, drops, mist, bits, plume;
@@ -45,7 +55,57 @@ namespace GuWorld.World
             }
         }
 
+        // ------------------------------------------------------------------ Its means, for what flies and what is called up (Flights, Phenomena)
+
+        public static float Share => Much;
+        public static void Tongue(Vector3 at, Vector3 speed, float size, float life) => Instance.One(Instance.tongues, at, speed, size, life, Color.white);
+        public static void Flare(Vector3 at, Vector3 speed, float size, float life) => Instance.One(Instance.ball, at, speed, size, life, Color.white);
+        public static void Spark(Vector3 at, Vector3 speed, float size, float life, Color colour) => Instance.One(Instance.sparks, at, speed, size, life, colour);
+        public static void Droplet(Vector3 at, Vector3 speed, float size, float life) => Instance.One(Instance.drops, at, speed, size, life, Water);
+        public static void Mist(Vector3 at, Vector3 speed, float size, float life, Color colour) => Instance.One(Instance.mist, at, speed, size, life, colour);
+        /// <summary>Thrown earth or smoke, drawn out along its flight; it falls.</summary>
+        public static void Plume(Vector3 at, Vector3 speed, float size, float life, Color colour) => Instance.One(Instance.plume, at, speed, size, life, colour);
+        public static void Bit(Vector3 at, Vector3 speed, float size, float life, Color colour) => Instance.One(Instance.bits, at, speed, size, life, colour);
+        public static void Shine(Vector3 at, Color colour, float strength, float range) => Instance.Lamp(at, colour, strength, range);
+        public static void Burst(Vector3 at, int count, float fast, Color colour) => Instance.Sparks(at, count, fast, colour);
+        public static void Dusty(Vector3 at, float radius, int count, float fast) => Instance.Skirt(at, radius, count, fast);
+        public static void Pillar(Vector3 at, float radius) => Instance.Column(at, radius);
+        public static void Opens(Vector3 at, Vector3 edge, Vector3 goes, float radius) => Instance.Slit(at, edge, goes, radius);
+        public static void Splashes(Vector3 at, float radius) => Instance.Crown(at, radius);
+        public static void Chill(Vector3 at, float radius, System.Action strike) => Instance.Frost(at, at, radius, strike);
+        public static void Blows(Vector3 hand, Vector3 at, Vector3 way, float radius) => Instance.Gust(hand, at, way, radius, null);
+        public static void Lasts(float seconds, System.Action<float, float> each, System.Action end = null) => Instance.Play(seconds, each, end);
+        public static void Later(float seconds, System.Action what) => Instance.After(seconds, what);
+        public static void Needle(Vector3 at, Vector3 up, float size, float since = 0) =>
+            Instance.needles.Add((Matrix4x4.TRS(at, Quaternion.FromToRotation(Vector3.up, up) * Quaternion.Euler(0, Random.Range(0, 360), 0), Vector3.one), "Frost_Needle_" + Random.Range(1, 4), Time.time + since, size));
+        public static GameObject Shape(string name, Mesh mesh, Material material) => Thing(name, mesh, material);
+        public static void Away(GameObject made) => Gone(made);
+        public static LineRenderer Stroke(Transform parent, int points, float wide, bool bright) => Line(parent, points, wide, bright, true);
+        /// <summary>The water that is thrown: white strands in clear water.</summary>
+        public static Material Streaming => jet = jet != null ? jet : new Material(Resources.Load<Shader>("Shaders/Jet")) { name = "Jet" };
+        /// <summary>A jet of water thrown with no aim: it goes up, over, and down where it will.</summary>
+        public static void Spout(Vector3 hand, Vector3 at, float radius, float flight, System.Action strike) => Instance.Jet(hand, at, radius, strike, flight);
+
         // ------------------------------------------------------------------ The way in
+
+        /// <summary>The right hand of one who looks that way: just under the picture's lower edge however wide it is. Nearer the middle a jet began in the air with a stump.</summary>
+        public static Vector3 Hand(Vector3 eye, Vector3 look)
+        {
+            var right = Vector3.Cross(Vector3.up, look);
+            right = right.sqrMagnitude > 1e-4f ? right.normalized : Vector3.right;
+            var view = Camera.main;
+
+            var hand = eye + look * 0.5f + right * 0.30f - Vector3.Cross(look, right).normalized * Mathf.Max(0.48f, 0.55f * Mathf.Tan((view != null ? view.fieldOfView : 60) * 0.5f * Mathf.Deg2Rad));
+            var rules = LivingField.Instance != null ? LivingField.Instance.Rules : null;
+
+            // One who swims throws over the water, not under it.
+            if (rules != null && rules.Water(hand.x, hand.z) is float face && eye.y > face && hand.y < face + 0.06f)
+            {
+                hand.y = face + 0.06f;
+            }
+
+            return hand;
+        }
 
         /// <summary>A force leaves the hand for a place; `strike` is called when it gets there.</summary>
         /// <param name="way">Where it goes as it lands.</param>
@@ -55,10 +115,7 @@ namespace GuWorld.World
             var at = LivingField.From(force.At);
             var way = LivingField.From(force.Dir);
             var self = Instance;
-            var right = Vector3.Cross(Vector3.up, look).normalized;
-            // From the right hand, just under the picture's lower edge however wide it is: nearer the middle a jet began in the air with a stump.
-            var view = Camera.main;
-            var hand = eye + look * 0.5f + right * 0.30f - Vector3.Cross(look, right).normalized * Mathf.Max(0.48f, 0.55f * Mathf.Tan((view != null ? view.fieldOfView : 60) * 0.5f * Mathf.Deg2Rad));
+            var hand = Hand(eye, look);
             var from = force.From;
 
             if (from == Side.Above && force.Kind != ImpactKind.Fire && force.Kind != ImpactKind.Water && force.Kind != ImpactKind.Cold && force.Kind != ImpactKind.Blast)
@@ -165,36 +222,36 @@ namespace GuWorld.World
         void Build()
         {
             // A fire that flies grows dark as it cools, orange, red, soot; it does not pale.
-            tongues = Fiery("Tongues", 620, Blaze.Flying, 0.7f, 2.9f);
-            ball = Fiery("Fireball", 260, Blaze.Ball, 0.6f, 2.0f);
+            tongues = Fiery("Tongues", 1100, Blaze.Flying, 0.7f, 2.9f);
+            ball = Fiery("Fireball", 420, Blaze.Ball, 0.6f, 2.0f);
             var flying = tongues.GetComponent<ParticleSystemRenderer>();
             // Drawn out along its flight, so that one runs into the next.
             flying.renderMode = ParticleSystemRenderMode.Stretch;
-            flying.velocityScale = 0.035f;
-            flying.lengthScale = 1.15f;
-            plume = System_("Plume", true, 200, 0.34f, 0.5f, 2.2f, null);
+            flying.velocityScale = 0.008f;
+            flying.lengthScale = 1;
+            plume = System_("Plume", true, 340, 0.34f, 0.5f, 2.2f, null);
             Quarters(plume, Models.Glow(Color.white, false, Blaze.Smoke));
             var thrown = plume.GetComponent<ParticleSystemRenderer>();
             thrown.renderMode = ParticleSystemRenderMode.Stretch;
             thrown.velocityScale = 0.10f;
             thrown.lengthScale = 1.1f;
-            sparks = System_("Sparks", true, 200, 0.9f, 1, 0.3f, null);
+            sparks = System_("Sparks", true, 380, 0.9f, 1, 0.3f, null);
             var thin = sparks.GetComponent<ParticleSystemRenderer>();
             thin.renderMode = ParticleSystemRenderMode.Stretch;
             // As long as a finger or a hand: longer, they were strokes of a pen.
             thin.velocityScale = 0.010f;
             thin.lengthScale = 1.3f;
-            drops = System_("Drops", false, 420, 1.1f, 1, 0.8f, null);
+            drops = System_("Drops", false, 760, 1.1f, 1, 0.8f, null);
             var drop = drops.GetComponent<ParticleSystemRenderer>();
             drop.renderMode = ParticleSystemRenderMode.Stretch;
             drop.velocityScale = 0.022f;
             drop.lengthScale = 1.3f;
-            mist = System_("Mist", false, 220, -0.01f, 0.5f, 2, null);
+            mist = System_("Mist", false, 460, -0.01f, 0.5f, 2, null);
             // Torn clouds, each one of four: round spots hung in the air as balls.
             Quarters(mist, Models.Glow(Color.white, false, Blaze.Smoke));
             var still = mist.textureSheetAnimation;
             still.frameOverTime = new ParticleSystem.MinMaxCurve(0);
-            bits = System_("Bits", false, 200, 0.05f, 1, 1, null);
+            bits = System_("Bits", false, 320, 0.05f, 1, 1, null);
             var noise = bits.noise;
             noise.enabled = true;
             noise.strength = 1.2f;
@@ -469,6 +526,38 @@ namespace GuWorld.World
             goes = far > 0.01f ? goes / far : Vector3.forward;
             edge = Vector3.ProjectOnPlane(edge, goes);
             edge = edge.sqrMagnitude > 0.01f ? edge.normalized : Vector3.Cross(Vector3.up, goes).normalized;
+            var blade = Crescent(radius, out var line);
+            blade.transform.rotation = Quaternion.LookRotation(goes, Vector3.Cross(goes, edge));
+            var fly = Mathf.Max(0.05f, far / 40);
+            var struck = false;
+            var block = new MaterialPropertyBlock();
+            Play(fly + 0.14f, (age, dt) =>
+            {
+                var t = age / fly;
+                blade.transform.position = hand + goes * (far * t);
+                blade.transform.localScale = Vector3.one * Mathf.Lerp(0.25f, 1, Mathf.Clamp01(age / 0.09f));
+
+                if (t >= 1)
+                {
+                    if (!struck)
+                    {
+                        struck = true;
+                        strike?.Invoke();
+                        Slit(at, edge, goes, radius);
+                    }
+
+                    var left = Mathf.Clamp01(1 - (age - fly) / 0.14f);
+                    block.SetColor("_BaseColor", new Color(1, 1, 1, left));
+                    blade.GetComponent<MeshRenderer>().SetPropertyBlock(block);
+                    line.startColor = line.endColor = new Color(1, 1, 1, left);
+                }
+            }, () => Gone(blade));
+            Sound.AudioDirector.Play("whoosh", hand, 0.8f, 0.12f);
+        }
+
+        /// <summary>The crescent itself: its middle is the point of its edge that flies first, its edge lies along its own x.</summary>
+        public static GameObject Crescent(float radius, out LineRenderer line)
+        {
             const int n = 20;
             var span = Mathf.Clamp(radius, 0.7f, 2.4f);
             var corners = new Vector3[(n + 1) * 3];
@@ -504,36 +593,12 @@ namespace GuWorld.World
             mesh.SetTriangles(faces, 0);
             mesh.RecalculateBounds();
             var blade = Thing("Blade", mesh, Models.Glow(Color.white, true, Texture2D.whiteTexture));
-            blade.transform.rotation = Quaternion.LookRotation(goes, Vector3.Cross(goes, edge));
             // Seen edge on it is still a line of light.
-            var line = Line(blade.transform, n + 1, 0.07f, true, true);
+            line = Line(blade.transform, n + 1, 0.07f, true, true);
             line.useWorldSpace = false;
             line.SetPositions(rim);
-            var fly = Mathf.Max(0.05f, far / 40);
-            var struck = false;
-            var block = new MaterialPropertyBlock();
-            Play(fly + 0.14f, (age, dt) =>
-            {
-                var t = age / fly;
-                blade.transform.position = hand + goes * (far * t);
-                blade.transform.localScale = Vector3.one * Mathf.Lerp(0.25f, 1, Mathf.Clamp01(age / 0.09f));
 
-                if (t >= 1)
-                {
-                    if (!struck)
-                    {
-                        struck = true;
-                        strike?.Invoke();
-                        Slit(at, edge, goes, radius);
-                    }
-
-                    var left = Mathf.Clamp01(1 - (age - fly) / 0.14f);
-                    block.SetColor("_BaseColor", new Color(1, 1, 1, left));
-                    blade.GetComponent<MeshRenderer>().SetPropertyBlock(block);
-                    line.startColor = line.endColor = new Color(1, 1, 1, left);
-                }
-            }, () => Gone(blade));
-            Sound.AudioDirector.Play("whoosh", hand, 0.8f, 0.12f);
+            return blade;
         }
 
         /// <summary>Light stands along the cut for a tenth of a second.</summary>
@@ -738,7 +803,16 @@ namespace GuWorld.World
                         var aim = at + Random.insideUnitSphere * (0.25f + far * 0.05f);
                         var t = fly * Random.Range(0.9f, 1.15f);
                         var speed = (aim - hand) / t + Vector3.up * (sag * 4 / t);
-                        One(tongues, hand + Random.insideUnitSphere * 0.08f + speed * Random.value * dt, speed, Random.Range(0.34f, 0.66f) * (1 + far * 0.03f), t * 1.2f, Color.white);
+
+                        if (Random.value < 0.42f)
+                        {
+                            // Billows between the tongues: of strokes alone it looked drawn with a pen.
+                            One(ball, hand + Random.insideUnitSphere * 0.10f + speed * Random.value * dt, speed * Random.Range(0.86f, 1), Random.Range(0.26f, 0.50f) * (1 + far * 0.035f), t * 1.15f, Color.white);
+
+                            continue;
+                        }
+
+                        One(tongues, hand + Random.insideUnitSphere * 0.08f + speed * Random.value * dt, speed, Random.Range(0.40f, 0.78f) * (1 + far * 0.03f), t * 1.2f, Color.white);
 
                         if (Random.value < 0.10f)
                         {
@@ -767,6 +841,11 @@ namespace GuWorld.World
                     Sparks(at + Vector3.up * 0.2f, 34, 3.4f, new Color(1, 0.60f, 0.22f));
                 }
 
+                if (at.y > Floor(at) + 1.6f)
+                {
+                    return;
+                }
+
                 // It runs out over the ground from where it lands.
                 for (landed += 110 * Much * dt; landed >= 1; landed--)
                 {
@@ -781,12 +860,22 @@ namespace GuWorld.World
         // ------------------------------------------------------------------ The water
 
         /// <summary>An unbroken jet from the hand: it flies, stands for a while, and its end runs after it.</summary>
-        void Jet(Vector3 hand, Vector3 at, float radius, System.Action strike)
+        /// <param name="flight">Of one thrown up with no aim: the seconds until it comes down.</param>
+        void Jet(Vector3 hand, Vector3 at, float radius, System.Action strike, float flight = 0)
         {
             var far = Mathf.Max(0.3f, (at - hand).magnitude);
             var fast = Mathf.Max(16, far / 1.3f);
             var fly = far / fast;
             var sag = far * 0.045f;
+
+            if (flight > 0)
+            {
+                // It falls as all that is thrown.
+                fly = flight;
+                fast = Mathf.Max(6, far / fly);
+                sag = 9.8f * fly * fly / 8;
+            }
+
             const float lasts = 1;
             const int around = 12;
             var along = Mathf.Clamp(Mathf.CeilToInt(far * 3.2f), 14, 56);
@@ -807,8 +896,7 @@ namespace GuWorld.World
                 }
             }
 
-            jet = jet != null ? jet : new Material(Resources.Load<Shader>("Shaders/Jet")) { name = "Jet" };
-            jet.SetFloat("_Speed", fast);
+            Streaming.SetFloat("_Speed", fast);
             var tube = Thing("Jet", mesh, jet);
             var struck = false;
             var owed = 0f;
@@ -1015,6 +1103,11 @@ namespace GuWorld.World
         static float Floor(Vector3 p)
         {
             var rules = LivingField.Instance != null ? LivingField.Instance.Rules : null;
+
+            if (Hollows.Floor(p, out var floor))
+            {
+                return floor;
+            }
 
             if (rules == null)
             {

@@ -62,6 +62,8 @@ namespace GuWorld.Core.Audio
             ["step_gravel"] = v => Step(v, 4200, 1f, 0.1f),
             ["step_mud"] = v => Step(v, 600, 0.8f, 0.12f),
             ["step_water"] = Splash,
+            // A drop from a cave's roof into a puddle.
+            ["drip"] = Drip,
             ["land"] = v => Thud(v, 60, 0.25f),
             // A limb under the hero: its groan, its snap; a hand slapping onto a ledge (ROADMAP 12.3, 12.6).
             ["creak"] = v => Struck(Modes.Wood, 96 + 7 * v, 0.7f, v, 0.35f).Normalise(0.35f),
@@ -534,6 +536,21 @@ namespace GuWorld.Core.Audio
             }
 
             return b;
+        }
+
+        static Wave Drip(int v)
+        {
+            var b = new Wave(0.5f);
+
+            for (var i = 0; i < b.Length; i++)
+            {
+                // The tick of the drop, then the bubble it drags under, ringing upwards.
+                var t = i / (float)Synth.Rate;
+                var rung = t - 0.016f;
+                b.Data[i] = 0.35f * Synth.Sine(2600 * t) * (float)Math.Exp(-t * 420) + (rung > 0 ? Synth.Sine((620 + 95 * v) * rung * (1 + rung * 9)) * (float)Math.Exp(-rung * 34) : 0);
+            }
+
+            return b.Room(0.7f, 0.35f, 0.55f, 1.4f).Normalise(0.6f);
         }
 
         static Wave Glug(int v)

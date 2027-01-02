@@ -44,7 +44,9 @@ namespace GuWorld.World
         public static float Brook => kept ? Climate.Brook(D) : 0;
 
         /// <summary>Metres of snow on level ground at a place.</summary>
-        public static float Deep(Vector3 at) => snow.At(at.y + Climate.Edge(at.x, at.z));
+        public static float Deep(Vector3 at) => Lies(at) * Thaws.Left(at.x, at.z);
+        /// <summary>How deep it lies round about, where nothing has melted it.</summary>
+        public static float Lies(Vector3 at) => snow.At(at.y + Climate.Edge(at.x, at.z));
         public static bool Snowy => snow.Any;
         /// <summary>How dry grass and fallen leaves are at a place, 0–1.</summary>
         public static float Dry(Vector3 at) => Deep(at) > 0.01f ? 0 : Climate.Dry(Rainless, Warmth(at.y));
@@ -106,6 +108,19 @@ namespace GuWorld.World
 
         /// <summary>Goes to the next season: to its middle, and in winter to a day with snow as far down as there is one.</summary>
         public static void Next() => To(Climate.NextSeason(Day));
+
+        /// <summary>To the middle of a season that is not there yet: this year's, or the next one's when it has gone by.</summary>
+        public static void Into(Season season)
+        {
+            if (season == Season)
+            {
+                return;
+            }
+
+            var day = Day;
+            var then = day - ((day - 1) % Climate.Year + Climate.Year) % Climate.Year + (int)season * Climate.Quarter + 5;
+            To(then > day ? then : then + Climate.Year);
+        }
 
         /// <summary>To the same hour of a day; the middle of winter is the whitest day about it.</summary>
         public static void To(int day)

@@ -82,13 +82,42 @@ namespace GuWorld.Core.Living
 
         static float Price(Matter wood, float radius) => (float)Math.PI * radius * radius * Matters.Of(wood).Hard;
 
+        /// <summary>A force upon a limb. What does not take it off weakens it: the next blow has so much less to do. Returns what is left of the force.</summary>
+        static float Bruise(TreeWounds tree, int limb, float price, float power, out bool off)
+        {
+            tree.Bruised.TryGetValue(limb, out var had);
+            var needs = price * (1 - had);
+            off = power >= needs;
+
+            if (off)
+            {
+                tree.Bruised.Remove(limb);
+
+                return power - needs;
+            }
+
+            tree.Bruised[limb] = had + Math.Max(0, power) / Math.Max(1e-4f, price);
+
+            return 0;
+        }
+
         /// <summary>A force upon a whole tree. Remembers what comes of it in the tree's wounds.</summary>
         /// <param name="high">How high over the ground the force is.</param>
         /// <param name="earth">How hard the ground is under it (<see cref="RootPrice"/>).</param>
         public static TreeAnswer Hit(TreeWounds tree, in TreeNear near, Impact force, float high, float earth = 1)
         {
             var side = force.From;
-            var gap = near.Gap(force.At, out var height, out var thick);
+            var struck = force.At;
+            var comes = true;
+
+            if (force.Flies > 0)
+            {
+                var on = near.Meets(force);
+                comes = force.Passes(on);
+                struck = force.Edged(on);
+            }
+
+            var gap = near.Gap(struck, out var height, out var thick);
 
             if (force.Kind == ImpactKind.Fire || force.Kind == ImpactKind.Water || force.Kind == ImpactKind.Cold || force.Kind == ImpactKind.Wind || force.Kind == ImpactKind.Lightning)
             {
@@ -111,7 +140,7 @@ namespace GuWorld.Core.Living
                 gap = up > near.Height * 0.3f && up < near.Height * 1.1f ? Math.Min(gap, Math.Max(0, (off - axis * up).Length - near.Radius)) : gap;
             }
 
-            var share = force.Kind == ImpactKind.Cut ? (gap <= Math.Max(0.4f, force.Radius) ? 1 : 0) : gap < 0.25f ? 1 : force.Fades(gap);
+            var share = force.Kind == ImpactKind.Cut ? (comes && gap <= (force.Flies > 0 ? 0.06f : Math.Max(0.4f, force.Radius)) ? 1 : 0) : gap < 0.25f ? 1 : force.Fades(gap);
             var answer = new TreeAnswer { Left = force.Power, First = tree.LimbsGone.Count };
             var limbs = near.Shape != null ? near.Shape.Limbs.Count : 0;
             var works = Matters.Works(tree.Wood, force.Kind, tree.State);
@@ -189,14 +218,17 @@ namespace GuWorld.Core.Living
                         answer.Shaken = Math.Min(1, 0.15f + force.Power / (price + 4 + 60 * tree.Radius));
                         answer.Thrown = 2.5f;
 
-                        if (price <= force.Power)
+                        answer.Left = Bruise(tree, limb, price, force.Power, out var broke);
+                        answer.Bough = true;
+
+                        if (broke)
                         {
                             Tear(tree, limb, along < 0.6f ? Fork(near, limb) : along - 0.06f, false);
-                            answer.Left = force.Power - price;
                         }
                         else
                         {
-                            answer.Left = 0;
+                            answer.Notched = tree.Bruised[limb];
+                            answer.Thick = own.Radius * near.Size;
                         }
 
                         return answer;
@@ -287,9 +319,10 @@ namespace GuWorld.Core.Living
                     {
                         var price = Price(tree.Wood, near.Shape.Limbs[i].Radius * near.Size) / Math.Max(0.1f, force.Fades(off));
 
-                        if (price <= budget)
+                        budget = Bruise(tree, i, price, budget, out var broke);
+
+                        if (broke)
                         {
-                            budget -= price;
                             Tear(tree, i, Fork(near, i), false);
                         }
                     }
@@ -413,9 +446,12 @@ namespace GuWorld.Core.Living
 
                 var at = near.World(limb.At(through.Value, out var there, out _));
 
-                if ((at - force.At).Length <= wide)
+                var off = at - force.At;
+                var far = V3.Dot(off, force.Dir);
+
+                if (force.Flies > 0 ? far >= 0 && far < force.Flies && (off - force.Dir * far).Length <= wide : off.Length <= wide)
                 {
-                    order.Add((V3.Dot(at - force.At, force.Dir), i, through.Value, there * near.Size));
+                    order.Add((far, i, through.Value, there * near.Size));
                 }
             }
 
@@ -433,23 +469,25 @@ namespace GuWorld.Core.Living
 
                     // Not through the swell over its roots: what came off there was a pancake twice as broad as the trunk. One that leans has a long foot.
                     var high = tree.Down ? height : Math.Max(height, Math.Min(1.4f, near.Radius * (3 + Math.Min(3, near.Lean.Length * 6))));
-                    Strike(tree, force.With(left), high, high > height ? near.ThickAt(high) : there, near.Lean, ref answer);
+                    Strike(tree, Aslant(force.With(left)), high, high > height ? near.ThickAt(high) : there, near.Lean, ref answer);
                     left = answer.Left;
                 }
                 else if (Has(tree, near, limb))
                 {
                     var price = Price(tree.Wood, there) / Math.Max(0.05f, works);
 
-                    if (price > left)
+                    left = Bruise(tree, limb, price, left, out var off);
+                    answer.Shaken = Math.Max(answer.Shaken, off ? 0.12f : 0.2f);
+
+                    if (off)
                     {
-                        left = 0;
-                        answer.Shaken = Math.Max(answer.Shaken, 0.2f);
+                        Tear(tree, limb, along, true);
                     }
                     else
                     {
-                        left -= price;
-                        Tear(tree, limb, along, true);
-                        answer.Shaken = Math.Max(answer.Shaken, 0.12f);
+                        answer.Bough = true;
+                        answer.Notched = Math.Max(answer.Notched, tree.Bruised[limb]);
+                        answer.Thick = there;
                     }
                 }
 
@@ -460,6 +498,22 @@ namespace GuWorld.Core.Living
             }
 
             answer.Left = left;
+        }
+
+        /// <summary>A blade on its edge does not run down a trunk along the grain: it slides off and goes through aslant.</summary>
+        static Impact Aslant(Impact force)
+        {
+            var out_ = force.Plane;
+
+            if (out_.Y >= 0.5f || new V3(out_.X, 0, out_.Z).Length < 0.05f)
+            {
+                return force;
+            }
+
+            var edge = V3.Cross(new V3(out_.X, 0, out_.Z).Normalized * 0.835f + new V3(0, 0.55f, 0), force.Dir);
+            force.Edge = edge.Length > 0.05f ? edge.Normalized : force.Edge;
+
+            return force;
         }
 
         /// <summary>Limbs go from the top down while there is strength for the next.</summary>
@@ -532,6 +586,7 @@ namespace GuWorld.Core.Living
             answer.Fell = tree.SplitWay;
             answer.Height = tree.SplitFrom;
             answer.Thick = near.ThickAt(answer.Height);
+            tree.Top = 0;
             tree.Down = true;
             tree.Halves = true;
             tree.Torn = true;
@@ -566,6 +621,7 @@ namespace GuWorld.Core.Living
 
         static void TornOut(TreeWounds tree, V3 to, float hop, ref TreeAnswer answer)
         {
+            tree.Top = 0;
             tree.Down = true;
             tree.Uprooted = true;
             tree.Torn = true;
@@ -639,7 +695,10 @@ namespace GuWorld.Core.Living
                 var limb = near.Shape.Limbs[i];
                 var high = limb.Start.Y * near.Size;
 
-                if (near.Shape.Limbs[near.Shape.Bough(i)].Start.Y * near.Size < tree.Stump || Lost(tree, near.Shape, i))
+                var grows = near.Shape.Limbs[near.Shape.Bough(i)].Start.Y * near.Size;
+
+                // What was over the place where it had been broken off before is not there to break.
+                if (grows < tree.Stump || tree.Top > 0 && grows >= tree.Top || Lost(tree, near.Shape, i))
                 {
                     continue;
                 }
@@ -673,7 +732,7 @@ namespace GuWorld.Core.Living
         }
 
         /// <summary>It is off the tree: by itself, or with the limb it grew on.</summary>
-        static bool Lost(TreeWounds tree, TreeShape shape, int limb)
+        public static bool Lost(TreeWounds tree, TreeShape shape, int limb)
         {
             foreach (var gone in tree.LimbsGone)
             {

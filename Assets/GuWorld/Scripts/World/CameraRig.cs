@@ -107,7 +107,23 @@ namespace GuWorld.World
             // Brightness: the exposure, as the settings set it (the post-processing runs from the medium preset up).
             if (volume.profile != null && volume.profile.TryGet<ColorAdjustments>(out var adjust))
             {
-                adjust.postExposure.Override(Mathf.Log(Mathf.Clamp(Prefs.Brightness, 0.5f, 2f), 2));
+                adjust.postExposure.Override(Mathf.Log(Mathf.Clamp(Prefs.Brightness, 0.5f, 2f), 2) + dazzled);
+            }
+        }
+
+        float dazzled;
+
+        /// <summary>How much brighter than it is the eyes see it for the moment, in stops: dazzled as one comes out of the dark, blind as one goes into it.</summary>
+        public void Dazzle(float stops)
+        {
+            if (Mathf.Abs(stops - dazzled) > 0.01f || stops == 0 && dazzled != 0)
+            {
+                dazzled = stops;
+
+                if (volume != null && volume.profile != null && volume.profile.TryGet<ColorAdjustments>(out var adjust))
+                {
+                    adjust.postExposure.value = Mathf.Log(Mathf.Clamp(Prefs.Brightness, 0.5f, 2f), 2) + dazzled;
+                }
             }
         }
 
@@ -136,7 +152,7 @@ namespace GuWorld.World
             if (Wanderer.Instance != null)
             {
                 // The empty map: whoever walks it carries the camera (World/Mountain/Wanderer); the pointer is free in the menu only.
-                var walks = Game.Playing && !Game.Busy && !Game.Frozen;
+                var walks = Game.Playing && !Game.Frozen && (!Game.Busy || Wanderer.Instance.Turning);
                 Cursor.lockState = walks ? CursorLockMode.Locked : CursorLockMode.None;
                 Cursor.visible = !walks;
 

@@ -44,6 +44,12 @@ namespace GuWorld.Core.Living
         public float Lies;
         /// <summary>Broken by a blow or a blast: the end is torn, not cut clean.</summary>
         public bool Torn;
+        /// <summary>It was down already when it was cut through again, lower: where it had ended till then, along what plane, and whether torn. Only what was between comes down now. 0: all of it did.</summary>
+        public float Top;
+        public V3 TopPlane = new V3(0, 1, 0);
+        public bool TopTorn;
+        /// <summary>What its limbs have borne of blows that did not take them off: the share of their strength that is gone.</summary>
+        public readonly Dictionary<int, float> Bruised = new Dictionary<int, float>();
         /// <summary>The limbs cut or torn off, by their number in the tree's own list (<see cref="TreeShape.Limbs"/>).</summary>
         public readonly List<BoughGone> LimbsGone = new List<BoughGone>();
         /// <summary>What tree it is, by its model's name.</summary>
@@ -90,6 +96,8 @@ namespace GuWorld.Core.Living
         public float Split;
         /// <summary>It leans now, so many radians.</summary>
         public float Tilts;
+        /// <summary>It was a limb that bore the blow, out where the force was, not the trunk.</summary>
+        public bool Bough;
         /// <summary>Where the trunk was struck or gave, and how thick it is there.</summary>
         public float Height, Thick;
     }
@@ -179,24 +187,38 @@ namespace GuWorld.Core.Living
                 return answer;
             }
 
-            // The blow lands in the notch nearest this height, or opens one.
+            // The blow lands in the notch nearest this height that was made from the same side and in the same way, or opens one. What other notches have taken there is gone too.
             var at = -1;
+            var others = 0f;
+            var torn = force.Kind != ImpactKind.Cut;
 
             for (var i = 0; i < tree.Notches.Count; i++)
             {
-                if (Math.Abs(tree.Notches[i].Height - height) < 0.18f + radius * 0.5f)
+                var one = tree.Notches[i];
+
+                if (Math.Abs(one.Height - height) >= 0.18f + radius * 0.5f)
+                {
+                    continue;
+                }
+
+                if (at < 0 && one.Torn == torn && Beside(one.Dir, force.Dir))
                 {
                     at = i;
-                    break;
+                }
+                else
+                {
+                    others += one.Share;
                 }
             }
 
+            others = Math.Min(0.98f, others);
             var notch = at >= 0 ? tree.Notches[at] : new Notch { Height = height, Plane = force.Kind == ImpactKind.Cut ? force.Plane : new V3(0, 1, 0), Dir = force.Dir };
-            var before = notch.Share;
-            notch.Share = Math.Min(1, before + works / whole);
+            var before = Math.Min(1, notch.Share + others);
+            notch.Share = Math.Max(notch.Share, Math.Min(1 - others, notch.Share + works / whole));
             notch.Dir = force.Dir;
-            notch.Torn = force.Kind != ImpactKind.Cut;
-            answer.Notched = notch.Share;
+            notch.Torn = torn;
+            var gone = Math.Min(1, notch.Share + others);
+            answer.Notched = gone;
 
             if (notch.Share < 0.02f)
             {
@@ -214,7 +236,7 @@ namespace GuWorld.Core.Living
             }
 
             // What it stands on shrinks with every cut and with the fire.
-            if (1 - notch.Share > Holds * (1 + tree.State.Burnt))
+            if (1 - gone > Holds * (1 + tree.State.Burnt))
             {
                 return answer;
             }
@@ -223,6 +245,7 @@ namespace GuWorld.Core.Living
             answer.Falls = true;
             answer.Left = Math.Max(0, force.Power - took);
             answer.Fell = Goes(force, notch.Plane, lean, tree.Wood);
+            Cropped(tree);
             tree.Down = true;
             tree.Stump = notch.Height;
             tree.Plane = notch.Plane;
@@ -231,6 +254,29 @@ namespace GuWorld.Core.Living
             tree.Notches.RemoveAll(n => n.Height >= notch.Height - 0.01f);
 
             return answer;
+        }
+
+        /// <summary>Whether two blows came from the same side, as one looks down on the trunk.</summary>
+        static bool Beside(V3 a, V3 b)
+        {
+            a = new V3(a.X, 0, a.Z);
+            b = new V3(b.X, 0, b.Z);
+
+            return a.Length < 0.1f || b.Length < 0.1f || V3.Dot(a.Normalized, b.Normalized) > 0.35f;
+        }
+
+        /// <summary>What is left standing of a tree is about to be cut again: where it ended till now is remembered, for that is where the piece ends that comes down.</summary>
+        static void Cropped(TreeWounds tree)
+        {
+            (tree.Top, tree.TopPlane, tree.TopTorn) = tree.Down ? (tree.Stump, tree.Plane, tree.Torn) : (0, new V3(0, 1, 0), false);
+
+            if (tree.Down)
+            {
+                // Its split was over that height: it is gone with what fell before.
+                tree.Halves = false;
+                tree.Split = 0;
+                tree.SplitFrom = 0;
+            }
         }
 
         /// <summary>Which way it goes: with the blow, down the slope of an oblique cut, a little with its own lean.</summary>

@@ -63,12 +63,19 @@ namespace GuWorld.UI
 
         void LoadingPage()
         {
+            if (WorldMode.Empty)
+            {
+                EmptyLoading();
+
+                return;
+            }
+
             var stage = UiKit.Stage(pageRoot);
             UiKit.Backdrop(stage, "蛊", 620);
             loadingShare = loadingShown = 0;
             var middle = Centre(stage, 760, 330, 300);
             UiKit.Disp(loadingText, middle, 40, UiKit.GoldText, TextAnchor.MiddleCenter).Size(50);
-            UiKit.Lbl(WorldMode.Empty ? "Преподобный Гу · пустая карта" : "Гора Цинмао · деревня Гу Юэ", middle, 11, UiKit.Muted, 0.4f, TextAnchor.MiddleCenter).Size(16);
+            UiKit.Lbl("Гора Цинмао · деревня Гу Юэ", middle, 11, UiKit.Muted, 0.4f, TextAnchor.MiddleCenter).Size(16);
             Gap(middle, 26);
 
             // The bar: a hairline and a gold fill growing to the share made.

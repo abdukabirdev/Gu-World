@@ -166,6 +166,7 @@ namespace GuWorld.Core.Gen
                 Fill(from, second, 0, second.Length);
             }
 
+            Benches.Level(made, first, second, N, Half, Cell, low, step, Courses());
             bare = first;
             soft = second;
             Dens.Read();
@@ -447,31 +448,38 @@ namespace GuWorld.Core.Gen
             return far > MarshReach * 1.3f ? 0 : Noise.Smooth(1.30f, 1.08f, far / MarshShore(x, z)) * Noise.Smooth(170.6f, 167.8f, height) * Noise.Smooth(164.6f, 165.8f, height);
         }
 
-        /// <summary>Where nothing stands and nothing grows: the villages' and the caves' places, kept for later.</summary>
-        public static readonly (Vec2 at, float radius)[] Villages = { (new Vec2(248, 1144), 300), (new Vec2(-2640, 8470), 220), (new Vec2(3592, -9296), 180) };
+        /// <summary>Where nothing stands and nothing grows: the caves' places (the villages' are in <see cref="Benches"/>).</summary>
         public static readonly Vec2[] Caves =
         {
-            new Vec2(208, 1174), new Vec2(-2800, 8420), new Vec2(3472, -9256), new Vec2(80, 2656), new Vec2(-452, 244), new Vec2(-9168, 3720), new Vec2(-11208, 1208), new Vec2(-7288, -3792),
+            new Vec2(217, 1174), new Vec2(-2786, 8420), new Vec2(3482, -9256), new Vec2(83, 2684), new Vec2(-452, 244), new Vec2(-9168, 3720), new Vec2(-11208, 1208), new Vec2(-7288, -3792),
         };
 
         /// <summary>
         /// How far it is to the edge of the nearest village's glade, metres (less than nothing inside). Until the villages stand the woods come into
-        /// their places in bays, and here and there a clump stands by itself: cut round, the glades were three plates on the map. Nothing grows within
-        /// 28 m of the middle, for one looks about from there.
+        /// their places in shallow bays, and here and there a clump stands by itself: cut round, the glades were three plates on the map. In the inner
+        /// half of a glade nothing grows, for there is to be room there.
         /// </summary>
         public static float ToVillage(float x, float z)
         {
             var nearest = float.MaxValue;
 
-            foreach (var (at, radius) in Villages)
+            foreach (var clan in Benches.Clans)
             {
-                var far = Vec2.Distance(at, new Vec2(x, z));
-                var off = far - radius;
+                var share = clan.Share(x, z);
+
+                if (share > 1.6f)
+                {
+                    nearest = Math.Min(nearest, (share - 1) * Math.Min(clan.Along, clan.Across));
+                    continue;
+                }
+
+                var radius = clan.Rim(x, z);
+                var off = (share - 1) * radius;
 
                 if (off < 45)
                 {
-                    var bay = off + radius * 0.70f * Noise.Smooth(0.22f, 0.72f, MountainWoods.Patch(x, z, radius * 0.7f, 71, 2));
-                    var clump = far > 28 ? 60 * Noise.Smooth(0.66f, 0.73f, MountainWoods.Patch(x, z, 42, 72)) - 20 : -20;
+                    var bay = off + radius * 0.30f * Noise.Smooth(0.30f, 0.74f, MountainWoods.Patch(x, z, 210, 71, 2));
+                    var clump = share > 0.5f ? 60 * Noise.Smooth(0.69f, 0.76f, MountainWoods.Patch(x, z, 42, 72)) - 20 : -20;
                     off = Math.Min(45, Math.Max(bay, clump));
                 }
 
@@ -523,78 +531,11 @@ namespace GuWorld.Core.Gen
             return made;
         }
 
-        /// <summary>
-        /// The great fall's strands as the game hangs them. Its wall bulges where the mountain in Blender was cut cleaner, so each strand
-        /// is carried out, away from the lip, until the rock is behind it all the way down. The rest is as <see cref="Sheet"/> has it.
-        /// </summary>
-        /// <param name="ground">How high the ground stands there.</param>
-        public static void Fall(Func<float, float, float> ground, out float[] corners, out float[] uv, out float[] colours, out int[] faces)
+        /// <summary>The great fall's strands as the game hangs them: on the curtain of water that comes over the edge (<see cref="Cataract"/>). The rest is as <see cref="Sheet"/> has it.</summary>
+        public static void Fall(Cataract curtain, out float[] corners, out float[] uv, out float[] colours, out int[] faces)
         {
             Sheet("fall", "QMF1", out corners, out uv, out colours, out faces);
-            // Strand after strand, each so many rows from the top of so many corners across.
-            const int wide = 5, rows = 56, strand = wide * rows;
-            const float most = 26;
-            float east = Foot.X - Lip.X, north = Foot.Z - Lip.Z;
-            var length = (float)Math.Sqrt(east * east + north * north);
-            east /= length;
-            north /= length;
-
-            if (corners.Length % (strand * 3) != 0)
-            {
-                return;
-            }
-
-            // Whether a row carried out so far has the rock behind it, and room to spare.
-            bool Free(float[] at, int row, float outward)
-            {
-                for (var k = 0; k < wide; k++)
-                {
-                    var i = (row + k) * 3;
-                    // The pool has no rock to keep clear of; at the very lip the water still lies on it.
-                    var y = Math.Max(at[i + 2], PoolLevel + 0.5f);
-                    var clear = 1.2f * Noise.Clamp01((LipLevel - y) / 10);
-
-                    if (LipLevel - y > 1.5f && (ground(at[i] + east * outward, at[i + 1] + north * outward) > y || ground(at[i] + east * (outward + clear), at[i + 1] + north * (outward + clear)) > y))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            }
-
-            for (var from = 0; from < corners.Length / 3; from += strand)
-            {
-                var push = new float[rows];
-
-                // Out where it must, then in one line instead of in steps, and out again where the line touches a rib of the rock.
-                for (var pass = 0; pass < 4; pass++)
-                {
-                    for (var row = 1; row < rows; row++)
-                    {
-                        push[row] = Math.Max(push[row], push[row - 1]);
-
-                        while (push[row] < most && !Free(corners, from + row * wide, push[row]))
-                        {
-                            push[row] += 0.3f;
-                        }
-                    }
-
-                    for (var smooth = 0; smooth < 6 && pass < 3; smooth++)
-                    {
-                        for (var row = 1; row < rows - 1; row++)
-                        {
-                            push[row] = Math.Max(push[row], (push[row - 1] + push[row] * 2 + push[row + 1]) / 4);
-                        }
-                    }
-                }
-
-                for (var i = 0; i < strand; i++)
-                {
-                    corners[(from + i) * 3] += east * push[i / wide];
-                    corners[(from + i) * 3 + 1] += north * push[i / wide];
-                }
-            }
+            curtain.Hang(corners, colours, colours.Length / Math.Max(1, corners.Length / 3));
         }
 
         /// <summary>The waterfall's jets, and the great river beyond the map's edge: corners, texture places, colours (the fall's only) and four-cornered faces.</summary>

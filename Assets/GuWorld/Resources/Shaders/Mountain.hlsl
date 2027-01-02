@@ -148,10 +148,36 @@ half2 GuLair(float3 at)
 // A bolt that stands these few frames in the sun's place (MountainAir): where it is, how many metres its light goes; w 0: none.
 float4 _GuBolt;
 
+// With the eyes under water (Scripts/World/Mountain/Depths): how high its face stands, 1 if they are under it, the share of light it drinks a metre, how clear it is.
+float4 _GuUnder;
+
+// What of the sun comes down through the water: less with every metre, and drawn together by the waves into a net of light that plays over the bottom.
+half GuSunUnder(float3 at)
+{
+    float deep = _GuUnder.x - at.y;
+
+    if (deep <= 0)
+    {
+        return 1;
+    }
+
+    float2 p = at.xz + at.y * float2(0.31, 0.47);
+    half a = GuPatch(p * 1.15 + _Time.y * float2(0.33, 0.21)), b = GuPatch(float2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y) * 1.45 - _Time.y * float2(0.24, 0.35) + 7);
+    half net = 1 - abs(a + b - 1) * 2.2;
+    net = net > 0 ? net * net * net : 0;
+
+    return exp(-deep * _GuUnder.z) * (0.50 + 2.1 * net * saturate(1.15 - deep / 20) * _GuUnder.w);
+}
+
 // How much of the sun comes down to a place: the clouds' shadows drift over, the mountain throws its own.
 half GuSunAt(float3 at)
 {
     half sun = 1;
+
+    [branch] if (_GuUnder.y > 0.5)
+    {
+        sun = GuSunUnder(at);
+    }
 
     if (_GuCover.w > 0.001)
     {
@@ -175,6 +201,8 @@ half GuSunAt(float3 at)
 half GuHaze(float3 at)
 {
     float far = distance(at, _WorldSpaceCameraPos);
+    // From under water: what stands over its face is drunk only by the water between.
+    far *= _GuUnder.y > 0.5 && at.y > _GuUnder.x ? saturate((_GuUnder.x - _WorldSpaceCameraPos.y) / max(0.01, at.y - _WorldSpaceCameraPos.y)) : 1;
     // Linear fog's own numbers: the share of what is seen = far * z + w.
     float lin = saturate(1 - (far * unity_FogParams.z + unity_FogParams.w));
     float reach = -1 / min(-1e-6, unity_FogParams.z);
@@ -208,6 +236,30 @@ half GuFar(float3 at, float deep)
 half3 GuMisted(half3 colour, half far)
 {
     return _GuCover.x == 0 ? MixFog(colour, far) : lerp(colour, unity_FogColor.rgb, far);
+}
+
+// Where the snow is gone though it lies all round (Scripts/World/Living/Thaws): the share that is gone, by dots of half a metre that come again every
+// 128 metres; the middle of what is drawn (x, z), how far it goes from there, 1 if there is any.
+TEXTURE2D(_GuThaw);
+float4 _GuThawAt;
+
+// The share of the snow that is left at a place.
+half GuThawed(float2 at)
+{
+    half left = 1;
+
+    [branch] if (_GuThawAt.w > 0.5)
+    {
+        float2 off = abs(at - _GuThawAt.xy);
+        half near = saturate((_GuThawAt.z - max(off.x, off.y)) * 0.25);
+
+        [branch] if (near > 0)
+        {
+            left = 1 - near * SAMPLE_TEXTURE2D_LOD(_GuThaw, gu_trilinear_repeat_sampler, at / 128, 0).r;
+        }
+    }
+
+    return left;
 }
 
 // Metres of snow at a height: on level ground, on boughs.
@@ -286,14 +338,14 @@ half GuSnow(float3 at, half up)
     // Far off its patches are smaller than a dot of the picture: an even edge instead of a ragged one.
     n = lerp(n, 0.5, saturate((distance(at, _WorldSpaceCameraPos) - 1500) / 4000));
 
-    return saturate((GuSnowMuch(GuSnowAt(at.y + (n - 0.5) * 140 + GuSnowEdge(at.xz)).x) - (1 - n) * 0.5) * 3) * smoothstep(0.30, 0.68, up);
+    return saturate((GuSnowMuch(GuSnowAt(at.y + (n - 0.5) * 140 + GuSnowEdge(at.xz)).x * GuThawed(at.xz)) - (1 - n) * 0.5) * 3) * smoothstep(0.30, 0.68, up);
 }
 
 // Snow on leaves, needles, boughs: by what has lately fallen, it slides off and thaws in a day or two. How much of it there is at a place: what faces up holds it.
 // On a cold clear night they are grey with rime.
 half GuSnowBoughs(float3 at)
 {
-    return max(0.4 * GuRimed(at), _GuCover.y < 0.003 ? 0 : saturate(GuSnowAt(at.y + GuSnowEdge(at.xz)).y / 0.035));
+    return max(0.4 * GuRimed(at), _GuCover.y < 0.003 ? 0 : saturate(GuSnowAt(at.y + GuSnowEdge(at.xz)).y * GuThawed(at.xz) / 0.035));
 }
 
 half GuSnowCrown(float3 at, half up)
@@ -318,7 +370,7 @@ half GuSnowLand(float3 at, half up, out half deep)
     float n = GuPatch(at.xz * 0.021) * 0.42 + GuPatch(at.xz * 0.083) * 0.34 + lerp(GuPatch(at.xz * 0.47), 0.5, saturate(d / 900)) * 0.24;
     // Far off its small patches are smaller than a dot of the picture.
     n = lerp(n, 0.5, saturate((d - 1500) / 4000));
-    half much = GuSnowMuch(GuSnowAt(at.y + (n - 0.5) * 140 + GuSnowEdge(at.xz)).x);
+    half much = GuSnowMuch(GuSnowAt(at.y + (n - 0.5) * 140 + GuSnowEdge(at.xz)).x * GuThawed(at.xz));
     half holds = smoothstep(0.50, 0.84, form.x);
     half lies = much * (lerp(0.10, 1.25, holds) + (form.y * 2 - 1) * 0.75);
     half snow = saturate((lies - (1 - n) * 0.62) * 3.2);
@@ -746,9 +798,10 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
 }
 
 // Deep under the pool the bed is not seen through the water: nothing is painted there (1: none of it).
+// (Not with the eyes under it: there the water between darkens what there is to be darkened.)
 half GuSunk(float3 at)
 {
-    return _GuPool.z > 0 && distance(at.xz, _GuPool.xy) < 62 ? smoothstep(3.4, 5.2, _GuPool.z - at.y) : 0;
+    return _GuPool.z > 0 && _GuUnder.y < 0.5 && distance(at.xz, _GuPool.xy) < 62 ? smoothstep(3.4, 5.2, _GuPool.z - at.y) : 0;
 }
 
 // The unbroken face of the land at a place: near by its layers with their bumps, from some 200 m on the picture of the whole mountain. The terrain and

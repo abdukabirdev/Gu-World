@@ -156,7 +156,10 @@ Shader "GuWorld/Flow"
                 slope += Ripples(at.xz * 1.7 + _Time.y * float2(0.23, -0.17)) * 0.010;
                 slope += Rings(at.xz) * 0.5 * saturate(deep * 30);
                 float3 struck = GuRings(at.xz);
-                slope += struck.xy * saturate(deep * 20);
+                float4 swell;
+                GuSwell(at, -view, swell);
+                struck.z = max(struck.z, swell.z);
+                slope += (struck.xy + swell.xy * 0.8) * saturate(deep * 20);
                 float3 normal = normalize(float3(-input.run.z - slope.x, 1, -input.run.w - slope.y));
 
                 // How much of what lies under it is hidden: clear water by little, brown water soon.
@@ -189,7 +192,9 @@ Shader "GuWorld/Flow"
 
                 // White where it breaks: lace that goes with the current, and a thin line of it along a bank it runs by.
                 // A thin film over the grass has not enough in it to froth up.
-                half white = max(input.water.y * (0.45 + 0.55 * saturate(deep * 28)), struck.z * 0.9);
+                // Down a steep wall it is a clear film: laid from above, the lace was drawn out there into stripes of white paint.
+                half wall = saturate(1.35 - 1.1 * length(input.run.zw));
+                half white = max(input.water.y * (0.30 + 0.45 * saturate(deep * 28)), struck.z * 0.9) * wall;
                 half foam = 0, light = 1;
 
                 [branch] if (white > 0.01)
@@ -199,7 +204,7 @@ Shader "GuWorld/Flow"
                     light = la * share + lb * (1 - share);
                 }
 
-                half edge = smoothstep(0.035, 0.008, deep) * smoothstep(0.15, 0.5, fast);
+                half edge = smoothstep(0.035, 0.008, deep) * smoothstep(0.15, 0.5, fast) * wall;
 
                 [branch] if (edge > 0.01)
                 {
@@ -222,7 +227,7 @@ Shader "GuWorld/Flow"
                 }
 
                 colour = lerp(colour, _Foam.rgb * lerp(1, 0.75 + 0.5 * own, mud) * (sun.color * (0.25 + 0.5 * open) + sky0) * 0.52 * light, foam);
-                alpha = lerp(alpha, 0.88, foam);
+                alpha = lerp(alpha, 0.72, foam);
                 // It ends in nothing, over the last centimetre.
                 // Beside a river it is there in full by the middle of the step, and only then the river's own face goes from under it.
                 alpha *= smoothstep(0, 0.012, deep) * smoothstep(0, 0.5, input.water.w);

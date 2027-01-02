@@ -45,8 +45,34 @@ static class MountainChecks
         // ---- the heights
         float edge = Massif.Half, within = edge - 100;
         // The places as their maker measured them (places.json of the map's own folder): the file is read right, and the right way round.
-        var measured = new (string name, float x, float z, float high)[] { ("the summit", -3040, 1080, 2306), ("Gu Yue", 248, 1144, 789.9f), ("Bai", -2640, 8470, 446.1f), ("Xiong", 3592, -9296, 168.3f) };
+        // (The villages' own ground is drawn out into shelves since, by Benches: these are places the shelves do not reach.)
+        var measured = new (string name, float x, float z, float high)[] { ("the summit", -3040, 1080, 2306), ("the fall's lip", Massif.Lip.X, Massif.Lip.Z, 535.5f), ("the marsh", Massif.MarshAt.X, Massif.MarshAt.Z, 166.3f) };
         check(measured.All(m => Math.Abs(Massif.Smooth(m.x, m.z) - m.high) < 0.6f), $"the map of {edge * 2 / 1000:0} x {edge * 2 / 1000:0} km, a height every {Massif.Cell:0.#} m: " + string.Join(", ", measured.Select(m => $"{m.name} {Massif.Smooth(m.x, m.z):0.0} m")));
+
+        // ---- the clans' places: four and a half times as large as the glades of 300, 220 and 180 m were, and level enough to build on
+        var glades = new[] { 300f, 220f, 180f };
+
+        foreach (var (clan, n) in Benches.Clans.Select((c, n) => (c, n)))
+        {
+            double steep = 0, open = 0, asked = 0, gentle = 0;
+
+            for (var x = -clan.Along; x <= clan.Along; x += 14)
+            {
+                for (var z = -clan.Along; z <= clan.Along; z += 14)
+                {
+                    float px = clan.At.X + x, pz = clan.At.Z + z;
+
+                    if (clan.Share(px, pz) < 0.8f)
+                    {
+                        var s = Massif.Steep(px, pz);
+                        (steep, asked, gentle, open) = (steep + s, asked + 1, gentle + (s < 12 ? 1 : 0), open + (Massif.ToVillage(px, pz) < 0 ? 1 : 0));
+                    }
+                }
+            }
+
+            var times = clan.Area / (Math.PI * glades[n] * glades[n]);
+            check(times > 4 && times < 5 && steep / asked < 6 && gentle / asked > 0.93 && open / asked > 0.85, $"the place of {clan.Name}: {clan.Area / 1e6:0.00} km2, {times:0.0} times what it was; within four fifths of its rim {steep / asked:0.0} degrees in the mean, {100 * gentle / asked:0} % flatter than twelve, {100 * open / asked:0} % open");
+        }
         var rng = new Rng(5);
         double sum = 0, square = 0;
         float most = 0, mostX = 0, mostZ = 0;
@@ -350,7 +376,8 @@ static class MountainChecks
 
         // ---- the great fall hangs before its wall, not in it
         Massif.Sheet("fall", "QMF1", out var asMade, out _, out _, out _);
-        Massif.Fall((x, z) => land.Height(x, z), out var hung, out _, out var shares, out _);
+        var curtain = Cataract.Of(plan);
+        Massif.Fall(curtain, out var hung, out _, out var shares, out _);
         int inside = 0, insideBefore = 0, under = 0;
         float furthest = 0, atFoot = 0;
         var each = shares.Length / (hung.Length / 3);
@@ -370,7 +397,18 @@ static class MountainChecks
             }
         }
 
-        check(under > 1000 && inside == 0 && furthest < 27, $"the great fall hangs before its wall: {inside} of {under} corners in the rock (as made: {insideBefore}), carried out by {furthest:0.0} m at most, {atFoot:0.0} m at its foot");
+        check(under > 1000 && inside == 0 && furthest < 34, $"the great fall hangs before its wall: {inside} of {under} corners in the rock (as made: {insideBefore}), carried out by {furthest:0.0} m at most, {atFoot:0.0} m at its foot");
+
+        // ---- its water goes on from the river over the edge, and no rock stands before it
+        int buried = 0, deep = curtain.Wet.Count(w => w > 0.5f);
+
+        for (var i = Cataract.Across * (Cataract.Bed + 1); i < curtain.Out.Length; i++)
+        {
+            var at = curtain.Place(i % Cataract.Across, curtain.Out[i]);
+            buried += curtain.High[i] > Massif.PoolLevel + 0.5f && land.Height(at.X, at.Z) > curtain.High[i] ? 1 : 0;
+        }
+
+        check(buried == 0 && deep >= 12, $"the river goes over its edge in one curtain: {deep} of {Cataract.Across} columns run deep, {buried} corners lie in the rock");
 
         Lives(plan, check);
 

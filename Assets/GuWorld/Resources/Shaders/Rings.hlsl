@@ -106,6 +106,72 @@ half GuGlitter(float2 p, float3 normal, float3 view, float3 sun, float rough, fl
     return shine;
 }
 
+// The water's true face where something struck it (World/Living/Swell): its height, its speed, its froth.
+TEXTURE2D(_GuSwell);
+SAMPLER(sampler_GuSwell);
+// The square's corner (x, z), one over its side, how far the face stands from its level at most (0: it is still).
+float4 _GuSwellAt;
+// 1: what stands over the level is drawn by itself (GuWorld/Crest), here are only the hollows.
+float _GuCrest;
+// How deep the deepest of its hollows may be: more than it is rather than less, or the look ends in the air over the bottom.
+float _GuSwellDeep;
+
+float4 GuSwellOn(float2 p)
+{
+    return SAMPLE_TEXTURE2D_LOD(_GuSwell, sampler_GuSwell, (p - _GuSwellAt.xy) * _GuSwellAt.z, 0);
+}
+
+// Follows a look on from the level face to the true one: `at` where it meets the level, `way` where it goes. Returns how many metres farther it goes
+// (less than nothing: a crest met it before). `face`: the slope there (xy), the froth (z), the height (w).
+float GuSwell(float3 at, float3 way, out float4 face)
+{
+    face = 0;
+    float goes = 0;
+
+    [branch] if (_GuSwellAt.w > 0.001)
+    {
+        float2 q = (at.xz - _GuSwellAt.xy) * _GuSwellAt.z;
+
+        [branch] if (all(q > 0.004) && all(q < 0.996))
+        {
+            float down = max(0.07, -way.y), most = _GuSwellAt.w;
+
+            // Ripples no higher than a hand's breadth need no such walk: their slope shows them.
+            [branch] if (most > 0.085)
+            {
+                // No farther than a few metres aside: at a low look a wave hides what lies behind it anyway.
+                // (As high up as it may stand: begun lower, the look cut every crest off flat.)
+                const int steps = 24;
+                float from = _GuCrest > 0.5 ? 0 : -min(0.85 * most / down, 4), to = min(max(most, _GuSwellDeep) / down, 9), each = (to - from) / steps;
+                float top = _GuCrest > 0.5 ? 0.012 : 9, before = 1, was = from;
+
+                [loop] for (int k = 0; k <= steps; k++)
+                {
+                    float t = from + each * k;
+                    float3 p = at + way * t;
+                    float over = p.y - at.y - min(top, GuSwellOn(p.xz).r);
+
+                    if (over <= 0)
+                    {
+                        goes = k == 0 ? t : was + each * before / max(1e-4, before - over);
+                        break;
+                    }
+
+                    before = over;
+                    was = t;
+                }
+            }
+
+            float2 p = at.xz + way.xz * goes;
+            const float d = 0.16;
+            float4 here = GuSwellOn(p);
+            face = float4((GuSwellOn(p + float2(d, 0)).r - GuSwellOn(p - float2(d, 0)).r) / (2 * d), (GuSwellOn(p + float2(0, d)).r - GuSwellOn(p - float2(0, d)).r) / (2 * d), here.b, here.r);
+        }
+    }
+
+    return goes;
+}
+
 // The slope of the water's face by the rings (xy), and how much froth lies there (z).
 float3 GuRings(float2 p)
 {
@@ -147,7 +213,7 @@ float3 GuRings(float2 p)
                 float wave = 0.32 + 0.10 * one.z + 0.16 * great;
                 float packet = smoothstep(-0.15, 0.1, behind) * exp(-max(0, behind) / (1.0 + one.z * 0.7));
                 sum.xy += off / max(0.05, far) * (sin(behind * 6.2831853 / wave) * packet * exp(-one.z * (1.0 - 0.21 * great)) / (1 + far * (0.28 - 0.06 * great)) * saturate(one.w) * 0.60);
-                sum.z = max(sum.z, saturate(1.2 - far / (one.w * (0.8 + 0.22 * one.z))) * saturate(1.15 - one.z / 3.2));
+                sum.z = max(sum.z, 0.42 * saturate(1.2 - far / (one.w * (0.8 + 0.22 * one.z))) * saturate(1.1 - one.z / 1.3));
             }
         }
     }

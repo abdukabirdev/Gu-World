@@ -50,6 +50,28 @@ namespace GuWorld.Core.Living
             return Math.Max(0, gap - Math.Max(thick, height < 1 ? Radius * 1.3f : 0));
         }
 
+        /// <summary>The place on the trunk a flying blade comes nearest to.</summary>
+        public V3 Meets(in Impact force)
+        {
+            var at = Foot + Turned(new V3(0, 1, 0)) * Math.Min(Height * 0.3f, 2);
+
+            for (var i = 0; i < 4; i++)
+            {
+                var on = force.At + force.Dir * V3.Dot(at - force.At, force.Dir);
+
+                if (Shape == null)
+                {
+                    at = new V3(Foot.X, Math.Max(Foot.Y, Math.Min(Foot.Y + Height, on.Y)), Foot.Z);
+                    continue;
+                }
+
+                Shape.Trunk.Gap(Own(on), out var share);
+                at = World(Shape.Trunk.At(share, out _, out _));
+            }
+
+            return at;
+        }
+
         /// <summary>How far a point is from the bark of a limb, and where along it.</summary>
         public float LimbGap(int limb, V3 at, out float share)
         {
@@ -160,6 +182,7 @@ namespace GuWorld.Core.Living
         {
             this.place = place;
             Soil = new Soil(-landHalf, place.Bed) { Broken = (x, z) => Rocks.Over(x, z, Soil.Side).Count > 0 };
+            Soil.Land = place.Land;
             Ice = new Ice(-landHalf);
             // The great river (the one a frost takes six tenths on) is yellow with loess, and what comes out of it is so too.
             Flow = new Flow(-landHalf, place.Land, Ground, place.Stream, (x, z) => Soil.MatterAt(x, z)) { Carries = (x, z) => place.Silt(x, z, Flow.Full) };
@@ -221,6 +244,9 @@ namespace GuWorld.Core.Living
         static long Metre(float x, float z) => ((long)(int)Math.Floor(x) << 32) ^ (uint)(int)Math.Floor(z);
 
         public bool Grows(float x, float z) => !Bare.TryGetValue(Metre(x, z), out var back) || back <= day;
+
+        /// <summary>A metre of the ground is buried: nothing grows there for so many days.</summary>
+        public void Buried(float x, float z, float days) => Mow(x, z, days);
 
         void Mow(float x, float z, float days)
         {
@@ -302,7 +328,13 @@ namespace GuWorld.Core.Living
                 Stones_(ref left);
                 Bushes_(ref left);
                 on = left.Power;
-                Growth_(force);
+
+                if (force.Flies <= 0)
+                {
+                    // What grows is mown by the whole flight at once (Sweep).
+                    Growth_(force);
+                }
+
                 caught = 0;
 
                 if (force.Kind == ImpactKind.Fire)
@@ -320,6 +352,11 @@ namespace GuWorld.Core.Living
                 {
                     Fires_(force);
                 }
+
+                if (force.Kind == ImpactKind.Wind)
+                {
+                    Fire.Fan(force.At, force.Dir, force.Radius, Math.Min(18, force.Power), 1.8f);
+                }
             }
             finally
             {
@@ -327,6 +364,26 @@ namespace GuWorld.Core.Living
             }
 
             return on;
+        }
+
+        /// <summary>A blade has come to the ground or the water: these alone answer, for all that stood in its way was cut as it came by.</summary>
+        public void Scar(Impact force)
+        {
+            if (force.Power <= 0 || depth >= DeepestChain)
+            {
+                return;
+            }
+
+            depth++;
+
+            try
+            {
+                Ground_(force);
+            }
+            finally
+            {
+                depth--;
+            }
         }
 
         // ------------------------------------------------------------------ Trees on fire
@@ -588,7 +645,7 @@ namespace GuWorld.Core.Living
             }
 
             bushes.Clear();
-            place.BushesNear(force.At, Math.Max(1, force.Radius) + 0.5f, bushes);
+            place.BushesNear(force.At, Math.Max(1, force.Radius) + 0.5f + force.Flies, bushes);
 
             if (bushes.Count == 0)
             {
@@ -615,8 +672,15 @@ namespace GuWorld.Core.Living
                     near.Height = near.Width * 0.6f;
                 }
 
-                var gap = Shrubs.Gap(near, force.At);
-                var share = force.Kind == ImpactKind.Cut ? (gap <= Math.Max(0.35f, force.Radius) ? 1 : 0) : gap < 0.15f ? 1 : force.Fades(gap);
+                var heart = near.Foot + new V3(0, near.Height * 0.45f, 0);
+
+                if (!force.Passes(heart))
+                {
+                    continue;
+                }
+
+                var gap = Shrubs.Gap(near, force.Edged(heart));
+                var share = force.Kind == ImpactKind.Cut ? (gap <= (force.Flies > 0 ? 0.05f : Math.Max(0.35f, force.Radius)) ? 1 : 0) : gap < 0.15f ? 1 : force.Fades(gap);
 
                 if (share <= 0.02f)
                 {
@@ -843,7 +907,7 @@ namespace GuWorld.Core.Living
             trees.Clear();
             var high = force.At.Y - Ground(force.At.X, force.At.Z);
             // Up in the crowns limbs reach far from their foot.
-            place.TreesNear(force.At, Math.Max(1, force.Radius) + (high > 1.6f ? 8 : 2.5f), trees);
+            place.TreesNear(force.At + force.Dir * (force.Flies * 0.5f), Math.Max(1, force.Radius) + force.Flies * 0.5f + (high > 1.6f ? 8 : 2.5f), trees);
 
             if (trees.Count == 0)
             {
@@ -886,10 +950,16 @@ namespace GuWorld.Core.Living
         /// <summary>What came of a tree that was struck: remembered, and told to the engine.</summary>
         void Told(TreeWounds tree, in TreeNear near, in TreeAnswer answer, V3 at, Impact by, bool was)
         {
-            if (tree.Notches.Count > 0 || tree.Down || tree.State.Burnt > 0.05f || tree.State.Frozen > 0.2f || tree.Leaves < 0.95f || tree.LimbsGone.Count > 0 || tree.Split > 0 || tree.RootsHurt > 0.1f || tree.Tilt > 0)
+            if (tree.Notches.Count > 0 || tree.Down || tree.State.Burnt > 0.05f || tree.State.Frozen > 0.2f || tree.Leaves < 0.95f || tree.LimbsGone.Count > 0 || tree.Split > 0 || tree.RootsHurt > 0.1f || tree.Tilt > 0 || tree.Bruised.Count > 0)
             {
                 tree.Day = day;
                 Trees[near.Key] = tree;
+            }
+
+            if (answer.Bough)
+            {
+                // Out on a limb: there it is seen, not at the trunk.
+                at = by.At;
             }
 
             if (answer.Shaken > 0.05f)
@@ -941,6 +1011,9 @@ namespace GuWorld.Core.Living
             }
         }
 
+        /// <summary>A stone that strikes with its own weight does not strike itself.</summary>
+        public long Spared;
+
         void Stones_(ref Impact force)
         {
             if (force.Power <= 0 || force.Kind == ImpactKind.Weight)
@@ -949,13 +1022,19 @@ namespace GuWorld.Core.Living
             }
 
             stones.Clear();
-            place.StonesNear(force.At, Math.Max(1, force.Radius) + 1, stones);
+            place.StonesNear(force.At, Math.Max(1, force.Radius) + 1 + force.Flies, stones);
 
             foreach (var near in stones.ToArray())
             {
-                var to = near.At - force.At;
+                if (near.Key == Spared && Spared != 0 || !force.Passes(near.At))
+                {
+                    continue;
+                }
+
+                var from = force.Edged(near.At);
+                var to = near.At - from;
                 var gap = Math.Max(0, to.Length - near.Size * 0.5f);
-                var share = gap < 0.25f ? 1 : force.Fades(gap);
+                var share = force.Flies > 0 ? (gap < 0.05f ? 1 : 0) : gap < 0.25f ? 1 : force.Fades(gap);
 
                 if (share <= 0.03f)
                 {
@@ -968,6 +1047,8 @@ namespace GuWorld.Core.Living
                 }
 
                 var by = force.With(force.Power * share);
+                by.At = from;
+                by.Flies = 0;
 
                 if (force.Kind == ImpactKind.Blast)
                 {
@@ -984,7 +1065,7 @@ namespace GuWorld.Core.Living
 
                 if (answer.Splits)
                 {
-                    Say(Happening.What.StoneSplit, force.At, answer.Leaves.Length > 0.1f ? answer.Leaves : by.Dir, near.Size, by.Power, by, near.Key, answer.Pieces);
+                    Say(Happening.What.StoneSplit, from, answer.Leaves.Length > 0.1f ? answer.Leaves : by.Dir, near.Size, by.Power, by, near.Key, answer.Pieces);
                 }
                 else if (answer.Moves)
                 {
@@ -992,7 +1073,7 @@ namespace GuWorld.Core.Living
                 }
                 else if (answer.Cracks)
                 {
-                    Say(Happening.What.StoneCracked, force.At, by.Dir, near.Size, stone.Cracked, by, near.Key);
+                    Say(Happening.What.StoneCracked, from, by.Dir, near.Size, stone.Cracked, by, near.Key);
                 }
             }
         }
@@ -1052,6 +1133,83 @@ namespace GuWorld.Core.Living
             }
         }
 
+        /// <summary>
+        /// A blade goes through the air over a place: what grows higher than it flies is mown, and nothing else is touched. Returns how many metres of it.
+        /// </summary>
+        /// <param name="edge">The line of its edge, and half its length.</param>
+        public int Sweep(V3 from, V3 to, V3 edge, float half, Impact by)
+        {
+            var way = to - from;
+            var length = (float)Math.Sqrt(way.X * way.X + way.Z * way.Z);
+
+            if (length < 0.05f)
+            {
+                return 0;
+            }
+
+            var middle = (from + to) * 0.5f;
+            var reach = length * 0.5f + half + 0.7f;
+            var across = way.X * edge.Z - way.Z * edge.X;
+            var gone = 0;
+
+            for (var z = (float)Math.Floor(middle.Z - reach) + 0.5f; z <= middle.Z + reach; z++)
+            {
+                for (var x = (float)Math.Floor(middle.X - reach) + 0.5f; x <= middle.X + reach; x++)
+                {
+                    float dx = x - from.X, dz = z - from.Z, high;
+
+                    if (Math.Abs(across) < 0.25f * length)
+                    {
+                        // On its edge it cuts a line.
+                        var t = (dx * way.X + dz * way.Z) / (length * length);
+                        var off = Math.Abs(dx * way.Z - dz * way.X) / length;
+
+                        if (t < 0 || t > 1 || off > 0.5f)
+                        {
+                            continue;
+                        }
+
+                        high = from.Y + way.Y * t - Math.Abs(edge.Y) * half;
+                    }
+                    else
+                    {
+                        var t = (dx * edge.Z - dz * edge.X) / across;
+                        var u = (way.X * dz - way.Z * dx) / across;
+
+                        if (t < 0 || t > 1 || Math.Abs(u) > half)
+                        {
+                            continue;
+                        }
+
+                        high = from.Y + way.Y * t + edge.Y * u;
+                    }
+
+                    if (!Grows(x, z))
+                    {
+                        continue;
+                    }
+
+                    var fuel = place.Growth(x, z);
+                    high -= Ground(x, z);
+
+                    if (fuel.Much < 0.05f || high < -0.6f || high > (fuel.Matter == Matter.Reeds ? 1.9f : 0.5f))
+                    {
+                        continue;
+                    }
+
+                    Mow(x, z, Matters.Of(fuel.Matter == Matter.Bush ? Matter.Grass : fuel.Matter).Regrows);
+                    gone++;
+                }
+            }
+
+            if (gone > 0)
+            {
+                Say(Happening.What.GrassGone, middle, way.Normalized, Math.Max(0.6f, half), gone, by);
+            }
+
+            return gone;
+        }
+
         void Ground_(Impact force)
         {
             var land = place.Land(force.At.X, force.At.Z);
@@ -1097,10 +1255,14 @@ namespace GuWorld.Core.Living
                 Icy(force, force.At);
             }
 
-            if (force.Kind == ImpactKind.Water)
+            if (force.Kind == ImpactKind.Water && force.RunsOn)
             {
-                // Forty litres for each unit of its strength, in the time the jet is seen.
-                Flow.Springs.Add(new Flow.Spring { At = force.At, Way = force.Dir, Radius = Math.Max(0.5f, Math.Min(1.2f, force.Radius * 0.35f)), Litres = 40 * force.Power, Left = 0.7f, Speed = 2.5f });
+                Soil.Splashed(force.At, force.Radius);
+            }
+            else if (force.Kind == ImpactKind.Water)
+            {
+                // A bucket or two for each unit of its strength, in the time the jet is seen: it runs off and soaks in, and leaves no pond.
+                Flow.Springs.Add(new Flow.Spring { At = force.At, Way = force.Dir, Radius = Math.Max(0.4f, Math.Min(1.2f, force.Radius * 0.3f)), Litres = 15 * force.Power, Left = 0.7f, Speed = 2.5f });
             }
 
             var reaches = force.Power * Math.Max(0.15f, 1 - Math.Max(0, high) / Math.Max(1.2f, force.Radius * 1.6f));
@@ -1131,14 +1293,14 @@ namespace GuWorld.Core.Living
             Say(force.Kind == ImpactKind.Cut ? Happening.What.Cut : Happening.What.Dug, hole.At, force.Dir, hole.Radius, hole.Depth, force, 0, 0, hole.Top);
             Undermined(hole.At, hole.Radius + 0.4f);
 
-            // Nothing grows on thrown earth for a while.
-            if (force.Kind != ImpactKind.Cut)
+            // Nothing grows on thrown earth for a while, nor where a blade has taken the turf off.
+            if (force.Kind != ImpactKind.Cut || hole.Volume > 0.05f)
             {
                 for (var z = (float)Math.Floor(hole.At.Z - hole.Radius) + 0.5f; z <= hole.At.Z + hole.Radius; z++)
                 {
                     for (var x = (float)Math.Floor(hole.At.X - hole.Radius) + 0.5f; x <= hole.At.X + hole.Radius; x++)
                     {
-                        if ((x - hole.At.X) * (x - hole.At.X) + (z - hole.At.Z) * (z - hole.At.Z) <= hole.Radius * hole.Radius * 1.1f)
+                        if ((x - hole.At.X) * (x - hole.At.X) + (z - hole.At.Z) * (z - hole.At.Z) <= hole.Radius * hole.Radius * 1.1f && (force.Kind != ImpactKind.Cut || Soil.Height(x, z) < -0.04f))
                         {
                             Mow(x, z, 4 + hole.Depth * 8);
                         }
@@ -1194,12 +1356,12 @@ namespace GuWorld.Core.Living
                     if (force.Kind == ImpactKind.Blast || force.Kind == ImpactKind.Blow)
                     {
                         // What is thrown up comes down again, wider.
-                        var up = Flow.Take(at, wide, force.Kind == ImpactKind.Blast ? 0.9f : 0.4f);
+                        var up = Flow.Take(at, wide * 0.8f, force.Kind == ImpactKind.Blast ? 0.55f : 0.3f);
 
                         if (up > 1)
                         {
-                            Flow.Springs.Add(new Flow.Spring { At = at, Way = new V3(0, -1, 0), Radius = wide * 1.8f, Litres = up * 0.75f, Left = 0.5f, Wait = 0.8f });
-                            Soil.Splashed(at, wide * 2.1f);
+                            Flow.Springs.Add(new Flow.Spring { At = at, Way = new V3(0, -1, 0), Radius = wide * 1.1f, Litres = up * 0.92f, Left = 0.45f, Wait = 0.15f });
+                            Soil.Splashed(at, wide * 1.4f);
                         }
                     }
 
@@ -1223,7 +1385,7 @@ namespace GuWorld.Core.Living
 
             if (broke.Any && (broke.Through || force.Kind != ImpactKind.Water && force.Kind != ImpactKind.Wind))
             {
-                Say(broke.Through ? Happening.What.IceBroke : Happening.What.IceCracked, at, new V3(0, 1, 0), Math.Max(0.4f, broke.Radius), broke.Thick, force, 0, broke.Pieces);
+                Say(broke.Through ? Happening.What.IceBroke : Happening.What.IceCracked, at, new V3(0, 1, 0), Math.Max(0.4f, broke.Radius), broke.Through ? broke.Thick : broke.Bite, force, 0, broke.Pieces);
             }
 
             return broke;
@@ -1358,8 +1520,8 @@ namespace GuWorld.Core.Living
 
         /// <summary>How far a blow of cold spreads over water, and how thick a skin it makes in the middle.</summary>
         static float Spread(Impact force) => Math.Min(9, force.Radius + force.Power * 0.06f);
-        /// <summary>1.4 cm for each unit of its strength on standing water; a current takes some of it away.</summary>
-        float Skin(Impact force, V3 at) => 0.014f * force.Power * (Flow.DeepAt(at.X, at.Z) > 0.03f ? 1 : place.Current(at.X, at.Z).chill);
+        /// <summary>1.4 cm for each unit of its strength on standing water, and of a great cold three more for each unit over fourteen: that goes down into the water, not only over it. A current takes some of it away.</summary>
+        float Skin(Impact force, V3 at) => (0.014f * force.Power + 0.03f * Math.Max(0, force.Power - 14)) * (Flow.DeepAt(at.X, at.Z) > 0.03f ? 1 : place.Current(at.X, at.Z).chill);
 
         /// <summary>How far over its bed's edge a stream's face is drawn (Shapes.River, and a pool's in MountainScene): wherever the land there is lower than it, it is seen under water.</summary>
         const float Banks = 2.4f;

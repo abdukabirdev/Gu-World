@@ -179,7 +179,7 @@ Shader "GuWorld/Grass"
                 // They come and go one by one.
                 stands = own < time.x ? stands : foot - float3(0, 0.1, 0);
                 stands.y = foot.y + (stands.y - foot.y) * time.y;
-                stands.y -= lain > 0.01 ? GuSnowAt(foot.y + GuSnowEdge(foot.xz)).x * lain : 0;
+                stands.y -= lain > 0.01 ? GuSnowAt(foot.y + GuSnowEdge(foot.xz)).x * GuThawed(foot.xz) * lain : 0;
                 // The nearer the fire came, the less of a stem is left.
                 stands.y = foot.y + (stands.y - foot.y) * lerp(1, 0.38, smoothstep(0.35, 0.75, ground.r));
                 output.positionWS = Bowed(stands, foot, input.colour.a * (1 - 0.8 * ground.b), ground.a);

@@ -83,6 +83,49 @@ namespace GuWorld.UI
             ["meat"] = p => Union(Ellipse(p, V(-0.15f, 0.12f), V(0.6f, 0.45f)), Union(Segment(p, V(0.25f, -0.15f), V(0.7f, -0.62f), 0.1f), Circle(p, V(0.75f, -0.7f), 0.14f))),
             ["sand"] = p => Union(Union(Circle(p, V(-0.45f, -0.4f), 0.22f), Circle(p, V(0.1f, -0.45f), 0.25f)), Union(Union(Circle(p, V(0.55f, -0.35f), 0.2f), Circle(p, V(-0.15f, 0.1f), 0.24f)), Circle(p, V(0.35f, 0.25f), 0.2f))),
             ["coal"] = p => Polygon(p, new[] { V(-0.75f, -0.4f), V(-0.4f, 0.45f), V(0.2f, 0.65f), V(0.75f, 0.2f), V(0.6f, -0.55f), V(-0.1f, -0.7f) }),
+
+            // The forces of the empty map (World/Living/Casting), each by its own sign.
+            ["force Blade"] = p => Cut(Circle(p, V(-0.42f, -0.42f), 1.22f), Circle(p, V(-0.66f, -0.66f), 1.30f)),
+            ["force Blow"] = Fist,
+            ["force Blast"] = p => Cut(Polygon(p, Star(9, 0.92f, 0.50f)), Ring(Circle(p, Vector2.zero, 0.27f), 0.06f)),
+            ["force Boulder"] = p => Cut(Polygon(p, new[] { V(-0.8f, -0.55f), V(-0.62f, 0.3f), V(-0.1f, 0.74f), V(0.55f, 0.52f), V(0.84f, -0.12f), V(0.5f, -0.7f), V(-0.3f, -0.78f) }),
+                Union(Segment(p, V(-0.1f, 0.74f), V(0.06f, 0.06f), 0.04f), Union(Segment(p, V(0.06f, 0.06f), V(0.84f, -0.12f), 0.04f), Segment(p, V(0.06f, 0.06f), V(-0.3f, -0.78f), 0.04f)))),
+            ["force Fireball"] = p => Cut(Union(Circle(p, V(-0.28f, -0.28f), 0.46f), Polygon(p, new[] { V(-0.64f, 0.00f), V(0.02f, 0.88f), V(0.04f, 0.40f), V(0.88f, 0.88f), V(0.40f, 0.04f), V(0.88f, 0.02f), V(0.00f, -0.64f) })), Circle(p, V(-0.28f, -0.28f), 0.20f)),
+            ["force Flames"] = p => Cut(Union(Circle(p, V(0, -0.34f), 0.50f), Union(Polygon(p, new[] { V(-0.47f, -0.20f), V(-0.56f, 0.34f), V(-0.24f, 0.10f), V(0.06f, 0.94f), V(0.26f, 0.20f), V(0.50f, 0.44f), V(0.48f, -0.24f) }), Box(p, V(0, -0.3f), V(0.3f, 0.3f)))),
+                Union(Circle(p, V(0.02f, -0.50f), 0.19f), Polygon(p, new[] { V(-0.17f, -0.44f), V(0.03f, 0.04f), V(0.20f, -0.44f) }))),
+            ["force Meteor"] = p => Union(Cut(Circle(p, V(-0.36f, -0.36f), 0.46f), Union(Circle(p, V(-0.48f, -0.26f), 0.10f), Circle(p, V(-0.22f, -0.50f), 0.13f))),
+                Union(Segment(p, V(0.12f, 0.12f), V(0.82f, 0.82f), 0.075f), Union(Segment(p, V(-0.14f, 0.34f), V(0.28f, 0.76f), 0.065f), Segment(p, V(0.34f, -0.14f), V(0.76f, 0.28f), 0.065f)))),
+            ["force Lava"] = p => Union(Cut(Polygon(p, new[] { V(-0.92f, -0.74f), V(-0.34f, 0.16f), V(0.34f, 0.16f), V(0.92f, -0.74f) }),
+                Union(Segment(p, V(-0.10f, 0.20f), V(-0.20f, -0.30f), 0.07f), Segment(p, V(0.14f, 0.20f), V(0.24f, -0.12f), 0.07f))), Union(Circle(p, V(0, 0.62f), 0.15f), Union(Circle(p, V(-0.36f, 0.48f), 0.10f), Circle(p, V(0.36f, 0.46f), 0.11f)))),
+            ["force WaterBall"] = p => Union(Ring(Circle(p, Vector2.zero, 0.76f), 0.075f), Max(Circle(p, Vector2.zero, 0.58f), (p.y + 0.02f - 0.10f * Mathf.Sin(p.x * 6.2f)) * 0.85f)),
+            ["force Jet"] = Spurt,
+            ["force Wave"] = p => Union(Waves(p, 0.40f), Union(Waves(p, 0), Waves(p, -0.40f))),
+            ["force Frost"] = p => Union(Flake(p, 0), Union(Flake(p, 60), Flake(p, 120))),
+            ["force Icicle"] = p => Cut(Polygon(p, new[] { V(0.90f, 0.90f), V(0.26f, 0.62f), V(-0.88f, -0.88f), V(0.62f, 0.26f) }), Segment(p, V(0.90f, 0.90f), V(-0.30f, -0.30f), 0.035f)),
+            ["force Spikes"] = p => Union(Polygon(p, new[] { V(-0.34f, -0.72f), V(0.02f, 0.90f), V(0.34f, -0.72f) }), Union(Polygon(p, new[] { V(-0.90f, -0.72f), V(-0.66f, 0.20f), V(-0.42f, -0.72f) }), Polygon(p, new[] { V(0.42f, -0.72f), V(0.70f, 0.34f), V(0.92f, -0.72f) }))),
+            ["force Hail"] = p => Union(Cloud(p, 0.26f), Union(Circle(p, V(-0.44f, -0.44f), 0.14f), Union(Circle(p, V(0.02f, -0.66f), 0.14f), Circle(p, V(0.46f, -0.42f), 0.14f)))),
+            ["force Bolt"] = p => Union(Cut(Cloud(p, 0.34f), Polygon(p, new[] { V(0.24f, 0.30f), V(-0.42f, -0.34f), V(0.60f, -0.34f) })), Polygon(p, new[] { V(0.16f, 0.16f), V(-0.30f, -0.36f), V(-0.04f, -0.36f), V(-0.20f, -0.92f), V(0.34f, -0.20f), V(0.06f, -0.20f) })),
+            ["force Arc"] = p => Union(Line(p, 0.085f, V(-0.90f, -0.10f), V(-0.46f, 0.30f), V(-0.22f, -0.22f), V(0.20f, 0.28f), V(0.42f, -0.20f), V(0.90f, 0.16f)), Union(Line(p, 0.05f, V(-0.22f, -0.22f), V(-0.06f, -0.62f), V(0.16f, -0.78f)), Line(p, 0.05f, V(0.20f, 0.28f), V(0.34f, 0.68f), V(0.62f, 0.80f)))),
+            ["force Gust"] = p => Union(Curl(p, V(0.24f, 0.44f), 0.24f, 0.20f, -0.90f), Union(Curl(new Vector2(p.x, -p.y), V(0.10f, 0.52f), 0.20f, 0.32f, -0.60f), Segment(p, V(-0.90f, -0.06f), V(0.86f, -0.06f), 0.075f))),
+            ["force Whirl"] = p => Union(Union(Segment(p, V(-0.72f, 0.74f), V(0.72f, 0.74f), 0.085f), Segment(p, V(-0.50f, 0.38f), V(0.60f, 0.38f), 0.085f)),
+                Union(Segment(p, V(-0.30f, 0.02f), V(0.44f, 0.02f), 0.085f), Union(Segment(p, V(-0.16f, -0.34f), V(0.24f, -0.34f), 0.085f), Segment(p, V(-0.10f, -0.70f), V(0.04f, -0.70f), 0.085f)))),
+            ["force Fog"] = p => Union(Cloud(p, 0.30f), Union(Segment(p, V(-0.70f, -0.36f), V(0.40f, -0.36f), 0.07f), Union(Segment(p, V(0.66f, -0.36f), V(0.74f, -0.36f), 0.07f), Segment(p, V(-0.34f, -0.68f), V(0.72f, -0.68f), 0.07f)))),
+            ["force Quake"] = p => Cut(Union(Box(p, V(-0.48f, -0.16f), V(0.42f, 0.46f)), Box(p, V(0.50f, -0.36f), V(0.42f, 0.46f))), Line(p, 0.07f, V(0.02f, 0.80f), V(-0.10f, 0.14f), V(0.12f, -0.12f), V(-0.06f, -0.44f), V(0.06f, -0.90f))),
+
+            // The sky.
+            ["sky Clear"] = Sun,
+            ["sky Cloudy"] = p => Union(Cut(Circle(p, V(0.38f, 0.40f), 0.34f), Cloud(p + V(0.06f, 0.20f), 0.10f) - 0.10f), Cloud(p + V(0.06f, 0.20f), 0.10f)),
+            ["sky Rain"] = p => Union(Cloud(p, 0.28f), Union(Segment(p, V(-0.36f, -0.34f), V(-0.50f, -0.70f), 0.07f), Union(Segment(p, V(0.06f, -0.34f), V(-0.08f, -0.70f), 0.07f), Segment(p, V(0.48f, -0.34f), V(0.34f, -0.70f), 0.07f)))),
+            ["sky Storm"] = p => Union(Cut(Cloud(p, 0.34f), Polygon(p, new[] { V(0.24f, 0.30f), V(-0.42f, -0.34f), V(0.60f, -0.34f) })), Polygon(p, new[] { V(0.16f, 0.16f), V(-0.30f, -0.36f), V(-0.04f, -0.36f), V(-0.20f, -0.92f), V(0.34f, -0.20f), V(0.06f, -0.20f) })),
+            ["sky Fog"] = p => Union(Union(Segment(p, V(-0.70f, 0.48f), V(0.46f, 0.48f), 0.08f), Segment(p, V(-0.44f, 0.16f), V(0.78f, 0.16f), 0.08f)), Union(Segment(p, V(-0.78f, -0.16f), V(0.40f, -0.16f), 0.08f), Segment(p, V(-0.36f, -0.48f), V(0.66f, -0.48f), 0.08f))),
+            ["sky Snow"] = p => Union(Cloud(p, 0.30f), Union(Circle(p, V(-0.42f, -0.40f), 0.10f), Union(Circle(p, V(0.02f, -0.68f), 0.10f), Circle(p, V(0.44f, -0.42f), 0.10f)))),
+            ["sky Own"] = p => Union(Max(Ring(Circle(p, Vector2.zero, 0.64f), 0.085f), -Box(p, V(0.66f, 0.30f), V(0.34f, 0.26f))), Polygon(p, new[] { V(0.34f, 0.20f), V(0.90f, 0.26f), V(0.66f, 0.74f) })),
+
+            // The map and the sheet.
+            ["heading"] = p => Polygon(p, new[] { V(0, 0.92f), V(0.66f, -0.76f), V(0, -0.42f), V(-0.66f, -0.76f) }),
+            ["more"] = p => Union(Box(p, Vector2.zero, V(0.66f, 0.09f)), Box(p, Vector2.zero, V(0.09f, 0.66f))),
+            ["less"] = p => Box(p, Vector2.zero, V(0.66f, 0.09f)),
+            ["cross"] = p => Union(Segment(p, V(-0.5f, -0.5f), V(0.5f, 0.5f), 0.085f), Segment(p, V(-0.5f, 0.5f), V(0.5f, -0.5f), 0.085f)),
         };
 
         /// <summary>A thing's own colour, for its icon in a cell (a Gu's crystal blue, jade's green…); white for the menus' marks.</summary>
@@ -264,6 +307,80 @@ namespace GuWorld.UI
             var eye = Ellipse(q, V(0.28f, 0.05f), V(0.09f, 0.05f));
 
             return Cut(head, eye);
+        }
+
+        /// <summary>A cloud whose middle is so high up.</summary>
+        static float Cloud(Vector2 p, float up)
+        {
+            p.y -= up;
+            var d = Union(Circle(p, V(-0.36f, -0.06f), 0.29f), Union(Circle(p, V(0.02f, 0.14f), 0.38f), Circle(p, V(0.44f, -0.04f), 0.30f)));
+
+            return Union(d, Box(p, V(0.02f, -0.20f), V(0.46f, 0.10f)) - 0.05f);
+        }
+
+        static float Sun(Vector2 p)
+        {
+            var d = Circle(p, Vector2.zero, 0.38f);
+
+            for (var i = 0; i < 8; i++)
+            {
+                var way = V(Mathf.Cos(i * Mathf.PI / 4), Mathf.Sin(i * Mathf.PI / 4));
+                d = Union(d, Segment(p, way * 0.58f, way * 0.80f, 0.07f));
+            }
+
+            return d;
+        }
+
+        /// <summary>A spurt that rises, falls, and grows as it goes; drops where it comes down.</summary>
+        static float Spurt(Vector2 p)
+        {
+            var d = float.PositiveInfinity;
+
+            for (var i = 0; i < 9; i++)
+            {
+                float a = i / 9f, b = (i + 1) / 9f;
+                Vector2 At(float t) => V(-0.86f + 1.34f * t, -0.20f + 2.9f * t * (0.94f - t));
+                d = Union(d, Segment(p, At(a), At(b), 0.05f + 0.13f * b));
+            }
+
+            return Union(d, Union(Circle(p, V(0.12f, -0.66f), 0.10f), Union(Circle(p, V(0.84f, -0.52f), 0.11f), Circle(p, V(0.52f, -0.80f), 0.08f))));
+        }
+
+        static float Waves(Vector2 p, float up)
+        {
+            var turn = p.x * 5.4f;
+            var d = Mathf.Abs(p.y - up - 0.13f * Mathf.Sin(turn)) / Mathf.Sqrt(1 + Mathf.Pow(0.70f * Mathf.Cos(turn), 2)) - 0.085f;
+
+            return Max(d, Mathf.Abs(p.x) - 0.86f);
+        }
+
+        /// <summary>One of a snowflake's three beams, with its barbs.</summary>
+        static float Flake(Vector2 p, float turn)
+        {
+            float s = Mathf.Sin(turn * Mathf.Deg2Rad), c = Mathf.Cos(turn * Mathf.Deg2Rad);
+            var q = V(Mathf.Abs(p.x * c + p.y * s), Mathf.Abs(p.y * c - p.x * s));
+
+            return Union(Segment(q, V(0, 0), V(0, 0.84f), 0.065f), Segment(q, V(0, 0.44f), V(0.24f, 0.68f), 0.055f));
+        }
+
+        static float Line(Vector2 p, float thick, params Vector2[] points)
+        {
+            var d = float.PositiveInfinity;
+
+            for (var i = 1; i < points.Length; i++)
+            {
+                d = Union(d, Segment(p, points[i - 1], points[i], thick));
+            }
+
+            return d;
+        }
+
+        /// <summary>A breath of wind: a line from the left that curls up and back at its end.</summary>
+        static float Curl(Vector2 p, Vector2 middle, float radius, float line, float from)
+        {
+            var round = Max(Ring(Circle(p, middle, radius), 0.075f), -Union(p.x - middle.x, 9) - (p.y < middle.y ? 0 : 0.14f));
+
+            return Union(round, Segment(p, V(from, line), V(middle.x, middle.y - radius), 0.075f));
         }
 
         // ── Distance functions (shapes' units, negative inside) ───────

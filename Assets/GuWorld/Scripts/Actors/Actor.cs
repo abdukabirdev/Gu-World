@@ -13,6 +13,7 @@ namespace GuWorld.Actors
         public static bool LeftDown => Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame;
         public static bool LeftHeld => Mouse.current != null && Mouse.current.leftButton.isPressed;
         public static bool RightDown => Mouse.current != null && Mouse.current.rightButton.wasPressedThisFrame;
+        public static bool RightHeld => Mouse.current != null && Mouse.current.rightButton.isPressed;
         public static bool MiddleDown => Mouse.current != null && Mouse.current.middleButton.wasPressedThisFrame;
         public static Vector2 Look => Mouse.current != null ? Mouse.current.delta.ReadValue() : Vector2.zero;
         public static float Scroll => Mouse.current != null ? Mouse.current.scroll.ReadValue().y : 0;

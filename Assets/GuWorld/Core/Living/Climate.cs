@@ -593,7 +593,9 @@ namespace GuWorld.Core.Living
 
                 if (deep > 0)
                 {
-                    var melts = 0.0022f * Math.Max(0, warmth) * (pours > 0 && warmth > Climate.Rains ? 1.6f : 1) * (sky == Sky.Clear && hour > 7 && hour < 18 ? 1.25f : 1);
+                    // The sun at noon takes some of it even in a light frost: low down it is gone in some fine days, high up it stays.
+                    var sun = sky == Sky.Clear && hour > 8.5f && hour < 16.5f ? 1.7f * (float)Math.Sin((hour - 8.5f) / 8 * Math.PI) : 0;
+                    var melts = 0.0022f * Math.Max(0, warmth + sun) * (pours > 0 && warmth > Climate.Rains ? 1.6f : 1) * (sky == Sky.Clear && hour > 7 && hour < 18 ? 1.25f : 1);
                     deep = (deep - melts * hours) * (1 - 0.0035f * hours);
                 }
 

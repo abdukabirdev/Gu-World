@@ -19,7 +19,8 @@ namespace GuWorld.World
         sealed class Mark
         {
             public GameObject Object;
-            public Mesh Mesh, Solid;
+            public Mesh Mesh, Solid, Under;
+            public MeshRenderer Below;
             public MeshCollider Collider;
             public int Version;
             public float Since;
@@ -246,6 +247,16 @@ namespace GuWorld.World
                 renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
                 mark.Collider = made.AddComponent<MeshCollider>();
                 mark.Collider.enabled = false;
+                // Its other side, down in the water: seen by whoever dives, and through clear ice from above.
+                var other = new GameObject("Ice from below");
+                other.transform.SetParent(made.transform, false);
+                mark.Under = new Mesh { name = "Ice from below" };
+                other.AddComponent<MeshFilter>().sharedMesh = mark.Under;
+                mark.Below = other.AddComponent<MeshRenderer>();
+                mark.Below.sharedMaterial = Solid;
+                mark.Below.shadowCastingMode = ShadowCastingMode.Off;
+                mark.Below.lightProbeUsage = LightProbeUsage.Off;
+                mark.Below.reflectionProbeUsage = ReflectionProbeUsage.Off;
             }
 
             mark.Version = -1;
@@ -271,6 +282,7 @@ namespace GuWorld.World
                     var face = from?.Level[k] ?? 0;
                     level = face != 0 ? face : level;
                     at[j * Side + i] = new Vector3(i * Ice.Step, level == 0 ? float.NaN : level, j * Ice.Step);
+                    pits[j * Side + i] = from?.Pit[k] ?? 0;
                     ice.Add(new Vector4(thick, from?.Rime[k] ?? 0, from?.Crack[k] ?? 0, 1));
                 }
             }
@@ -328,7 +340,7 @@ namespace GuWorld.World
 
             for (var v = 0; v < at.Length; v++)
             {
-                at[v].y += 0.012f + ice[v].x * 0.09f - middle;
+                at[v].y += 0.012f + (ice[v].x + pits[v]) * 0.09f - pits[v] - middle;
             }
 
             foreach (var (v, _, _) in under)
@@ -385,13 +397,75 @@ namespace GuWorld.World
             Fill(mark.Mesh, faces);
             mark.Mesh.SetUVs(0, ice);
             mark.Collider.enabled = false;
+            Body(mark, corner);
 
             if (solid.Count > 0)
             {
-                Fill(mark.Solid, solid);
+                // One bumps one's head against it from below.
+                var n = at.Length;
+                both_.Clear();
+                both_.AddRange(at);
+                both_.AddRange(low);
+
+                for (int k = 0, all = solid.Count; k < all; k += 3)
+                {
+                    solid.Add(solid[k] + n);
+                    solid.Add(solid[k + 2] + n);
+                    solid.Add(solid[k + 1] + n);
+                }
+
+                mark.Solid.Clear();
+                mark.Solid.SetVertices(both_);
+                mark.Solid.SetTriangles(solid, 0);
+                mark.Solid.RecalculateBounds();
                 mark.Collider.sharedMesh = mark.Solid;
                 mark.Collider.enabled = true;
             }
+        }
+
+        readonly Vector3[] low = new Vector3[Side * Side];
+        readonly float[] pits = new float[Side * Side];
+        readonly List<Vector3> both_ = new List<Vector3>();
+        readonly Color[] bodies = new Color[Side * Side];
+        readonly List<int> turned = new List<int>();
+
+        /// <summary>How the ice ends below: as thick as the rules say, in lumps and teeth where it is thick.</summary>
+        void Body(Mark mark, Vector3 corner)
+        {
+            var most = 0f;
+
+            for (var v = 0; v < at.Length; v++)
+            {
+                var thick = ice[v].x;
+                float x = corner.x + at[v].x, z = corner.z + at[v].z;
+                var lumps = 0.72f + 0.56f * Mathf.PerlinNoise(x * 1.3f + 91, z * 1.3f + 17) + 0.34f * Mathf.Max(0, Mathf.PerlinNoise(x * 3.7f + 5, z * 3.7f + 41) * 2 - 1.1f);
+                low[v] = at[v] - Vector3.up * (thick * Mathf.Lerp(1, lumps, Mathf.Clamp01(thick * 4)) + 0.004f);
+                bodies[v] = new Color(1, 1, 1, Mathf.Clamp01(0.25f + thick * 1.6f));
+                most = Mathf.Max(most, thick);
+            }
+
+            mark.Below.enabled = most > 0.03f;
+
+            if (!mark.Below.enabled)
+            {
+                return;
+            }
+
+            turned.Clear();
+
+            for (var k = 0; k < faces.Count; k += 3)
+            {
+                turned.Add(faces[k]);
+                turned.Add(faces[k + 2]);
+                turned.Add(faces[k + 1]);
+            }
+
+            mark.Under.Clear();
+            mark.Under.SetVertices(low);
+            mark.Under.SetColors(bodies);
+            mark.Under.SetTriangles(turned, 0);
+            mark.Under.RecalculateNormals();
+            mark.Under.RecalculateBounds();
         }
 
         void Fill(Mesh mesh, List<int> of)

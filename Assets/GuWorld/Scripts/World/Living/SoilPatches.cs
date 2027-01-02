@@ -68,6 +68,9 @@ namespace GuWorld.World
 
         public void Close() => Streamer.Changed -= Lost;
 
+        /// <summary>The tiles something is cut out of now.</summary>
+        public List<Terrain> Holed => new List<Terrain>(holed);
+
         /// <summary>A terrain goes to another part of the land: its holes are filled and its patches put away.</summary>
         void Lost(Terrain terrain)
         {
@@ -122,7 +125,7 @@ namespace GuWorld.World
                 var square = pair.Value;
                 var middle = Middle(square.X, square.Z);
 
-                if ((middle - new Vector2(hero.x, hero.z)).sqrMagnitude < Near * Near)
+                if ((middle - new Vector2(hero.x, hero.z)).sqrMagnitude < Near * Near && !Hollows.Keeps(middle, Soil.Side))
                 {
                     order.Add(pair.Key);
                 }

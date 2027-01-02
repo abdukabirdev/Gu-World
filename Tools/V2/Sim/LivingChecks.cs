@@ -80,6 +80,12 @@ static partial class Program
         Part("beasts", () => BeastChecks.Run(Check, notes));
         Part("water", () => WaterChecks.Run(Check, notes));
         Part("climate", () => ClimateChecks.Run(Check, notes));
+        Part("cast", () => CastChecks.Run(Check, notes, () =>
+        {
+            var place = new Meadow();
+
+            return (new LivingWorld(place, 10000), (kind, x, z, height, radius) => place.Plant(kind, x, z, height, radius));
+        }));
     }
 
     static void Forces()
@@ -204,15 +210,33 @@ static partial class Program
             Check(bed.Number == i && bed.Of.Length == bed.To.Length + 1 && bed.Of.Length <= 5 && bed.To.SequenceEqual(bed.To.OrderBy(t => t)), $"beds: {bed.Name} ({i}) is in order");
         }
 
-        Impact Of(ImpactKind kind) => kind == ImpactKind.Cut ? new Impact(kind, 14, new V3(0, 0, 0), new V3(1, -0.3f, 0), 1.2f) : kind == ImpactKind.Blow ? new Impact(kind, 40, new V3(0, 0, 0), Down, 1.2f)
+        Impact Of(ImpactKind kind) => kind == ImpactKind.Cut ? new Impact(kind, 14, new V3(0, 0, 0), new V3(1, -0.3f, 0), 1.2f) { Edge = new V3(0.287f, 0.958f, 0) } : kind == ImpactKind.Blow ? new Impact(kind, 40, new V3(0, 0, 0), Down, 1.2f)
             : kind == ImpactKind.Blast ? new Impact(kind, 18, new V3(0, 0, 0), Down, 5) : kind == ImpactKind.Water ? new Impact(kind, 8, new V3(0, 0, 0), Down, 2.6f) : new Impact(kind, 8, new V3(0, 0, 0), Down, 2);
 
-        // Place; how deep a cut, a blow, a blast, water and lightning go, metres.
+        // A blade on its edge scores a trench along its way; one that lies goes under the turf and takes it off as wide as it is; into a steep bank it goes far in, and leaves a ledge.
+        {
+            var level = new Soil(-512);
+            var shaved = level.Strike(new Impact(ImpactKind.Cut, 14, new V3(20, 0, 20), new V3(1, -0.3f, 0), 1.2f));
+            var bank = new Soil(-512) { Land = (x, z) => Math.Max(0, x - 20) * 1.2f };
+            var ledge = bank.Strike(new Impact(ImpactKind.Cut, 14, new V3(20.3f, 0.36f, 20), new V3(1, 0, 0), 1.2f));
+            float wide = 0, inward = 0;
+
+            for (var s = -3f; s <= 3; s += 0.12f)
+            {
+                wide += level.Height(20.35f, 20 + s) < -0.03f ? 0.12f : 0;
+                inward += bank.Height(20.3f + Math.Max(0, s), 20) < -0.05f ? 0.06f : 0;
+            }
+
+            Check(shaved.Depth > 0.06f && shaved.Depth < 0.3f && wide > 1.2f && wide < 3.2f, $"cut: a lying blade takes the turf off as wide as it is ({shaved.Depth:0.00} deep, {wide:0.0} wide)");
+            Check(ledge.Depth > shaved.Depth * 1.6f, $"cut: in a steep bank it leaves a ledge ({ledge.Depth:0.00} deep, {inward:0.0} in)");
+        }
+
+        // Place; how deep a cut, a blow, a blast, water and lightning go, metres. Water only washes the turf off: no one wants a pit where a wave has been.
         var table = new (int bed, float[] deep)[]
         {
-            (Beds.Meadow, new[] { 0.64f, 0.26f, 0.92f, 0.27f, 0.69f }), (Beds.Forest, new[] { 0.64f, 0.26f, 1.12f, 0.28f, 0.70f }), (Beds.Bank, new[] { 0.27f, 0.26f, 1.25f, 0.27f, 0.69f }),
-            (Beds.Flood, new[] { 0.50f, 0.26f, 1.02f, 0.39f, 0.65f }), (Beds.Marsh, new[] { 0.78f, 0.26f, 1.30f, 0.31f, 0.79f }), (Beds.Slope, new[] { 0.29f, 0.26f, 0.55f, 0.25f, 0.40f }),
-            (Beds.Scree, new[] { 0.21f, 0.26f, 0.82f, 0.23f, 0.42f }),
+            (Beds.Meadow, new[] { 0.64f, 0.26f, 0.92f, 0.08f, 0.69f }), (Beds.Forest, new[] { 0.64f, 0.26f, 1.12f, 0.08f, 0.70f }), (Beds.Bank, new[] { 0.27f, 0.26f, 1.25f, 0.08f, 0.69f }),
+            (Beds.Flood, new[] { 0.50f, 0.26f, 1.02f, 0.08f, 0.65f }), (Beds.Marsh, new[] { 0.78f, 0.26f, 1.30f, 0.08f, 0.79f }), (Beds.Slope, new[] { 0.29f, 0.26f, 0.55f, 0.08f, 0.40f }),
+            (Beds.Scree, new[] { 0.21f, 0.26f, 0.82f, 0.08f, 0.42f }),
         };
         var kinds = new[] { ImpactKind.Cut, ImpactKind.Blow, ImpactKind.Blast, ImpactKind.Water, ImpactKind.Lightning };
         var far = "";
@@ -1100,7 +1124,7 @@ static partial class Program
         world.Strike(new Impact(ImpactKind.Water, 8, new V3(250, 100, 100), new V3(1, -0.4f, 0), 2.6f));
         For(world, 1.5f);
         var poured = world.Flow.Litres(250, 100, 9);
-        Check(poured > 200 && poured < 330, $"chain: water of the hand is there on the ground after it ({poured:0} litres of 320)");
+        Check(poured > 75 && poured < 125, $"chain: water of the hand is there on the ground after it ({poured:0} litres of 120)");
 
         // A boulder in the way of a blast.
         place.Rocks.Add(new StoneNear { Key = LivingWorld.KeyOf(400, 400), At = new V3(400, 100.5f, 400), Size = 1.2f });

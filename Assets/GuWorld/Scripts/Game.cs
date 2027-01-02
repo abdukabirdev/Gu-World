@@ -1042,7 +1042,7 @@ namespace GuWorld
             // Only if nothing else (a page that stops time) changed it meanwhile.
             if (Mathf.Approximately(Time.timeScale, HitStopScale))
             {
-                Time.timeScale = 1;
+                Time.timeScale = UI.Ui.Tempo;
             }
 
             hitStopping = false;

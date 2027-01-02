@@ -127,7 +127,11 @@ Shader "GuWorld/Rock"
                 float3 positionWS = input.away + _WorldSpaceCameraPos;
                 half4 state = GuBeside(_State, input.ground, input.normalWS.y, 0);
                 float3 at = input.own / _Tile;
-                float3 share = pow(abs(normalize(input.normalOS)), 5);
+                // Where a facet stands edge on to a side, that side is left out: near a stone's upper edge its rounded normal looks up while the face itself
+                // falls sheer, and the picture laid from above ran down it in long smears.
+                float3 facet = cross(ddy(input.own), ddx(input.own));
+                facet = abs(facet) / max(1e-12, length(facet));
+                float3 share = pow(abs(normalize(input.normalOS)), 5) * smoothstep(0.10, 0.42, facet) + 0.01 * facet;
                 share /= share.x + share.y + share.z;
                 half3 rock = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, at.zy).rgb * share.x + SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, at.xz).rgb * share.y + SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, at.xy).rgb * share.z;
                 half height0 = SAMPLE_TEXTURE2D(_HeightMap, sampler_BaseMap, at.zy).r * share.x + SAMPLE_TEXTURE2D(_HeightMap, sampler_BaseMap, at.xz).r * share.y + SAMPLE_TEXTURE2D(_HeightMap, sampler_BaseMap, at.xy).r * share.z;

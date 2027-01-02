@@ -794,6 +794,21 @@ namespace GuWorld.World
         }
 
         /// <summary>What the stones of the woods are drawn with, outside and on their broken faces; null while their shapes are made in code.</summary>
+        /// <summary>The shape of some boulder, to make another like it: of one that lies near a place, else one made in code.</summary>
+        public static Mesh AnyStone(Vector3 about)
+        {
+            if (instance == null)
+            {
+                return null;
+            }
+
+            var near = new List<Stand>();
+            Near(about, 70, false, near);
+            near.RemoveAll(one => one.Stone == null || one.Radius < 0.35f);
+
+            return near.Count > 0 ? near[Random.Range(0, near.Count)].Stone : instance.Shape(new Instance { Kind = Strewn.Boulder, Seed = Random.Range(0, 6) });
+        }
+
         public static Material StoneMaterial(bool inner) => instance != null && instance.missing.Count == 0 ? MaterialFor(Trees.WildPlum, inner ? "rock:rock_inner" : "rock:rock") : null;
 
         /// <summary>A level of detail as one mesh, a sub-mesh per material.</summary>

@@ -133,6 +133,12 @@ namespace GuWorld.World
         {
             if (Plan != null)
             {
+                // In a cave it is the cave's own floor that counts, not the land over it.
+                if (Hollows.Floor(at, out var floor))
+                {
+                    return floor;
+                }
+
                 return Streamer.Instance != null ? Streamer.Instance.Height(at) : Plan.Land.Height(at.x, at.z);
             }
 
@@ -187,6 +193,11 @@ namespace GuWorld.World
             if (Plan == null)
             {
                 return RoadDistance(at.x, at.z) < 2.2f ? "step_stone" : "step_grass";
+            }
+
+            if (Hollows.In(at + Vector3.up * 0.9f))
+            {
+                return "step_stone";
             }
 
             var p = new Core.Gen.Vec2(at.x, at.z);

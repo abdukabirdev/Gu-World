@@ -43,6 +43,8 @@ namespace GuWorld.World
         public sealed class Cutting
         {
             public Arrays Stands, Falls, Other, StandsSolid, FallsSolid, OtherSolid;
+            /// <summary>What comes down as the cutter has it: it may be cut again (<see cref="Logs"/>).</summary>
+            public CutMesh Fell, FellToo;
             public Arrays[] Limbs;
             /// <summary>How thick the trunk is where it was cut (own space), and the middle of it there.</summary>
             public float Radius;
@@ -106,6 +108,7 @@ namespace GuWorld.World
             done.Stands = stands != null ? Pack(stands) : null;
             done.Falls = falls != null ? Pack(falls) : null;
             done.Other = other != null ? Pack(other) : null;
+            (done.Fell, done.FellToo) = (falls, other);
             done.Faces = (stands ?? falls).Faces;
             done.Middle = TreeCut.Foot(shape, order.Down && !order.Uprooted ? order.Cut : 0);
             done.Radius = done.Radius > 0.01f ? done.Radius : shape.ThickAt(order.Cut);

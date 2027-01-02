@@ -916,15 +916,45 @@ namespace GuWorld.Core.Living
                     stub.Owner[v] = gone[k].Number;
                 }
 
-                rest.Append(stub);
+                // A stub stays on what it grew from: if that bough is off too, it goes with it (on the trunk's mesh it hung in the air).
+                var on = Carried(shape, gone, of, gone[k].Number);
+
+                if (on < 0)
+                {
+                    rest.Append(stub);
+                }
+                else
+                {
+                    limbs[on]?.Append(stub);
+                }
+
                 limbs[k] = k >= wanted ? limb_ : null;
             }
 
             return (rest, limbs);
         }
 
+        /// <summary>Which of the limbs that are gone carries this one, for it grows on it beyond its break; -1: none, it is on what is left.</summary>
+        static int Carried(TreeShape shape, IReadOnlyList<BoughGone> gone, int[] of, int limb)
+        {
+            for (var guard = 0; shape.Limbs[limb].Parent >= 0 && guard < 64; guard++)
+            {
+                var on = shape.Limbs[limb].Parent;
+
+                if (of[on] >= 0 && gone[of[on]].Number == on)
+                {
+                    return shape.Limbs[limb].On >= gone[of[on]].From ? of[on] : -1;
+                }
+
+                limb = on;
+            }
+
+            return -1;
+        }
+
         /// <summary>Cuts a tree through its trunk. Its limbs are not cut by the blade's plane: each goes whole with the part it grows from.</summary>
-        public static (CutMesh below, CutMesh above, float radius) Through(CutMesh mesh, bool[] card, TreeShape shape, V3 at, V3 normal)
+        /// <param name="wave">How far the cut strays from the plane (<see cref="MeshCut.Cut"/>); <paramref name="into"/>: the part its faces go into.</param>
+        public static (CutMesh below, CutMesh above, float radius) Through(CutMesh mesh, bool[] card, TreeShape shape, V3 at, V3 normal, Func<V3, float> wave = null, int into = -1)
         {
             normal = normal.Normalized;
             var sides = new float[shape.Limbs.Count];
@@ -934,7 +964,7 @@ namespace GuWorld.Core.Living
                 sides[i] = V3.Dot(shape.Limbs[shape.Bough(i)].Start - at, normal) > 0 ? 1 : -1;
             }
 
-            return MeshCut.Cut(mesh, at, normal, card, false, sides);
+            return MeshCut.Cut(mesh, at, normal, card, false, sides, into, 0, wave);
         }
 
         /// <summary>

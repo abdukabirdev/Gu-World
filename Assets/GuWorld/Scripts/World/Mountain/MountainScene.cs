@@ -482,10 +482,10 @@ namespace GuWorld.World
             Shader.SetGlobalTexture("_GuFoamMap", Resources.Load<Texture2D>("Ground/foam"));
             var clear = Of(shader, "Mountain water", new Color(0.02f, 0.10f, 0.11f), new Color(0.12f, 0.29f, 0.26f), 1.9f, 1.8f, 0.16f, 0.12f, 1.3f);
             clear.SetFloat("_Sparks", 0.119f);
-            // The Yellow Dragon carries the loess of its upper lands: 7C683F (the same that runs out of it into a ditch, FlowSheets), by its banks a little paler,
-            // so that in the sun it is seen there as A48E5E. Given that colour itself it shone by the bank like custard.
-            var muddy = Of(shader, "Muddy water", new Color(0.424f, 0.357f, 0.216f), new Color(0.547f, 0.474f, 0.310f), 0.5f, 1.1f, 0.08f, 0.88f, 0.5f);
-            muddy.SetColor("_MirrorTint", new Color(0.94f, 0.86f, 0.70f));
+            // The Yellow Dragon carries the loess of its upper lands: a brown with a little yellow in it, 6A5C44 (the same that runs out of it into a ditch, FlowSheets),
+            // by its banks a little paler. Any yellower it shone like custard.
+            var muddy = Of(shader, "Muddy water", new Color(0.392f, 0.341f, 0.255f), new Color(0.494f, 0.439f, 0.341f), 0.5f, 1.1f, 0.08f, 0.88f, 0.5f);
+            muddy.SetColor("_MirrorTint", new Color(0.92f, 0.88f, 0.80f));
             muddy.SetFloat("_Muddy", 1);
             // A brook runs on in its own bed some way into the great river: that one's face goes over it.
             muddy.renderQueue++;
@@ -509,12 +509,37 @@ namespace GuWorld.World
                 const int piece = 50;
                 var great = river.Def.Id == Massif.Great;
                 var mouth = great ? null : Mouth(plan, river);
+                var stains = great ? null : Stains(river, mouth, plan);
+                var first = 0;
 
-                for (var from = 0; from < river.Points.Count - 1; from += piece)
+                // The brook that runs out of the marsh begins at its rim: within it its clear strip lay upon the black water.
+                while (first < river.Points.Count - 2 && Massif.InMarsh(river.Points[first + 1].X, river.Points[first + 1].Z))
+                {
+                    first++;
+                }
+
+                for (var from = first; from < river.Points.Count - 1; from += piece)
                 {
                     var to = Mathf.Min(from + piece + 1, river.Points.Count);
                     var data = Shapes.River(river.Points, river.Levels, river.Widths, from, to);
                     var mesh3 = Meshes.From(data, river.Def.Id + " " + from);
+
+                    if (stains != null)
+                    {
+                        var across = mesh3.vertexCount / (to - from);
+                        var places = mesh3.uv;
+                        var told = new List<Vector4>(places.Length);
+
+                        for (var v = 0; v < places.Length; v++)
+                        {
+                            // Beside its place, where a mesh that tells nothing of it reads 0 and 1 (GuWorld/Water).
+                            var stain = stains[Mathf.Min(from + v / across, to - 1)];
+                            told.Add(new Vector4(places[v].x, places[v].y, stain.x, 1 - stain.y));
+                        }
+
+                        mesh3.SetUVs(0, told);
+                    }
+
                     var part = Models.Part(river.Def.Name, root, mesh3, great ? muddy : clear, Vector3.zero, Vector3.one);
                     var renderer = part.GetComponent<MeshRenderer>();
                     Plain(renderer, great ? muddy : clear);
@@ -648,8 +673,48 @@ namespace GuWorld.World
         }
 
         Material loess, brooks, cascade;
+        Cataracts fall;
         readonly List<(Transform part, float level)> pools = new List<(Transform, float)>();
         Vector4 stands = new Vector4(-9, 0, 0, 0);
+
+        /// <summary>
+        /// What the water of a brook carries at each of its points: loess toward the great river (x), for the low land there is of it and every rain washes it in,
+        /// and the marsh's black water below the marsh (y). Each comes and goes over hundreds of metres, not at a line. Null: it is clear all the way.
+        /// </summary>
+        static Vector2[] Stains(Waters.River brook, float[] mouth, WorldPlan plan)
+        {
+            var count = brook.Points.Count;
+            var of = new Vector2[count];
+            var any = false;
+
+            if (mouth != null)
+            {
+                var up = 0f;
+
+                for (var p = count - 1; p >= 0 && up < 900; p--)
+                {
+                    of[p].x = Mathf.Pow(1 - up / 900, 1.6f);
+                    // Where it lies in the great river's own bed already it is as that one is.
+                    up += p > 0 && mouth[p] < 0.999f ? Vec2.Distance(brook.Points[p], brook.Points[p - 1]) : 0;
+                    any = true;
+                }
+            }
+
+            var down = float.MaxValue;
+
+            for (var p = 0; p < count; p++)
+            {
+                down = Massif.InMarsh(brook.Points[p].X, brook.Points[p].Z) ? 0 : down < 1000 ? down + Vec2.Distance(brook.Points[p], brook.Points[p - 1]) : down;
+
+                if (down < 480)
+                {
+                    of[p].y = Mathf.SmoothStep(1, 0, down / 480);
+                    any = true;
+                }
+            }
+
+            return any ? of : null;
+        }
 
         /// <summary>Of a brook that runs out into the great river: by how much each of its points stands as that one does, 1 at the mouth and none ninety metres up from it.</summary>
         static float[] Mouth(WorldPlan plan, Waters.River brook)
@@ -801,62 +866,31 @@ namespace GuWorld.World
 
         void Fall(Transform root, WorldPlan plan)
         {
-            Massif.Fall((x, z) => plan.Land.Height(x, z), out var corners, out var uv, out var colours, out var quads);
-            var count = corners.Length / 3;
-            var wide = colours.Length / Mathf.Max(1, count);
-            var at = new Vector3[count];
-            var on = new Vector2[count];
-            var tint = new Color[count];
+            fall = new Cataracts(root, plan, brooks);
+            cascade = fall.Curtain;
 
-            for (var i = 0; i < count; i++)
+            if (fall.Edge != null)
             {
-                at[i] = new Vector3(corners[i * 3], corners[i * 3 + 2], corners[i * 3 + 1]);
-                on[i] = new Vector2(uv[i * 2], uv[i * 2 + 1]);
-                tint[i] = new Color(colours[i * wide], colours[i * wide + 1], colours[i * wide + 2], wide > 3 ? colours[i * wide + 3] : 0);
-            }
-
-            var faces = new int[quads.Length / 4 * 6];
-
-            for (int i = 0, f = 0; i < quads.Length; i += 4)
-            {
-                faces[f++] = quads[i]; faces[f++] = quads[i + 2]; faces[f++] = quads[i + 1];
-                faces[f++] = quads[i]; faces[f++] = quads[i + 3]; faces[f++] = quads[i + 2];
-            }
-
-            var mesh = new Mesh { name = "The great fall" };
-            mesh.vertices = at;
-            mesh.uv = on;
-            mesh.colors = tint;
-            mesh.triangles = faces;
-            mesh.RecalculateBounds();
-            var material = new Material(Resources.Load<Shader>("Shaders/Cascade")) { name = "The great fall" };
-            cascade = material;
-            Plain(Models.Part("The great fall", root, mesh, material, Vector3.zero, Vector3.one).GetComponent<MeshRenderer>(), material);
-
-            // Where the water comes down now that it hangs clear of the wall.
-            var foot = Vector3.zero;
-            var low = 0;
-
-            for (var i = 0; i < count; i++)
-            {
-                if (tint[i].r > 0.97f)
+                foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>())
                 {
-                    foot += at[i];
-                    low++;
+                    if (renderer.sharedMaterial == cascade || renderer == fall.Edge)
+                    {
+                        Plain(renderer, renderer.sharedMaterial);
+                    }
                 }
+
+                // It rises and falls by the time of the year with the river it goes on from.
+                waters.Add(new Reach { Centre = new Vector2(Massif.Lip.X, Massif.Lip.Z), Far = 900, Renderer = fall.Edge, Great = 0 });
             }
 
             foreach (var made in plan.Waters.Falls)
             {
-                var fall = made;
-
-                if (low > 0)
-                {
-                    fall.Foot = new Vec2(foot.x / low, foot.z / low);
-                }
-
-                Places.Spray(root, fall);
-                Mist(root, fall, true);
+                var one = made;
+                // Where the water comes down now that it hangs clear of the wall.
+                one.Foot = fall.Edge != null ? new Vec2(fall.Foot.x, fall.Foot.y) : one.Foot;
+                Places.Spray(root, one);
+                Mist(root, one, true);
+                Churn(root, one, fall);
             }
 
             // The small ones have theirs too, but only while one is near enough to see it.
@@ -903,7 +937,8 @@ namespace GuWorld.World
 
             var sky = RenderSettings.ambientSkyColor;
             var lit = sky * 0.95f + lamp.color * (lamp.intensity * 0.09f);
-            vapour.SetColor(TintId, new Color(Mathf.Min(1, lit.r), Mathf.Min(1, lit.g), Mathf.Min(1, lit.b), 1));
+            // While the fall is cut off by ice hardly any of it is thrown up.
+            vapour.SetColor(TintId, new Color(Mathf.Min(1, lit.r), Mathf.Min(1, lit.g), Mathf.Min(1, lit.b), fall == null ? 1 : Mathf.Lerp(0.15f, 1, fall.Flows)));
         }
 
         /// <summary>What a pool mirrors: how high the land stands round it by 64 ways from its middle, and where the fall comes down.</summary>
@@ -940,6 +975,65 @@ namespace GuWorld.World
                 {
                     water.SetVector("_FallWay", new Vector4(Mathf.Atan2(to.x, to.y) / (Mathf.PI * 2), fall.Width * 0.5f / Mathf.Max(10, pool.Radius) / (Mathf.PI * 2), (fall.Top - fall.Bottom) / Mathf.Max(10, pool.Radius), pool.Level));
                 }
+            }
+        }
+
+        /// <summary>Where the curtain strikes the pool: white billows that stand there as long as it falls, and drops thrown up out of them.</summary>
+        static void Churn(Transform root, Waters.Fall fall, Cataracts of)
+        {
+            if (of.Edge == null)
+            {
+                return;
+            }
+
+            var away = of.Away;
+
+            for (var k = 0; k < 2; k++)
+            {
+                var drops = k == 1;
+                var made = new GameObject(drops ? "Drops under the fall" : "Billows under the fall");
+                made.transform.SetParent(root, false);
+                made.transform.position = new Vector3(of.Foot.x, fall.Bottom + 0.2f, of.Foot.y) + away * 0.8f;
+                made.transform.rotation = Quaternion.LookRotation(Vector3.up * 1.5f + away, -away);
+                var particles = made.AddComponent<ParticleSystem>();
+                var main = particles.main;
+                main.loop = true;
+                main.prewarm = true;
+                main.simulationSpace = ParticleSystemSimulationSpace.World;
+                main.startLifetime = drops ? new ParticleSystem.MinMaxCurve(0.6f, 1.5f) : new ParticleSystem.MinMaxCurve(1.1f, 2.6f);
+                main.startSpeed = drops ? new ParticleSystem.MinMaxCurve(3, 9.5f) : new ParticleSystem.MinMaxCurve(1.2f, 4.4f);
+                main.startSize = drops ? new ParticleSystem.MinMaxCurve(0.06f, 0.26f) : new ParticleSystem.MinMaxCurve(1.6f, 4.6f);
+                main.startRotation = new ParticleSystem.MinMaxCurve(0, Mathf.PI * 2);
+                main.startColor = new Color(0.93f, 0.97f, 1, drops ? 0.75f : 0.34f);
+                main.gravityModifier = drops ? 0.95f : 0.10f;
+                main.maxParticles = (drops ? 240 : 110) / (Quality.Level >= 1 ? 1 : 2);
+                var emission = particles.emission;
+                emission.rateOverTime = (drops ? 190 : 52) / (Quality.Level >= 1 ? 1 : 2);
+                var shape = particles.shape;
+                shape.shapeType = ParticleSystemShapeType.Box;
+                shape.scale = new Vector3(of.Breadth * 2, 2.2f, 0.4f);
+                shape.randomDirectionAmount = drops ? 0.30f : 0.22f;
+                var colour = particles.colorOverLifetime;
+                colour.enabled = true;
+                var gradient = new Gradient();
+                gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) }, new[] { new GradientAlphaKey(0, 0), new GradientAlphaKey(1, 0.12f), new GradientAlphaKey(0, 1) });
+                colour.color = gradient;
+                var size = particles.sizeOverLifetime;
+                size.enabled = !drops;
+                size.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.Linear(0, 0.45f, 1, 1.5f));
+                var renderer = made.GetComponent<ParticleSystemRenderer>();
+                renderer.sharedMaterial = Models.Glow(Color.white, false);
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.maxParticleSize = 0.8f;
+
+                if (drops)
+                {
+                    renderer.renderMode = ParticleSystemRenderMode.Stretch;
+                    renderer.velocityScale = 0.05f;
+                    renderer.lengthScale = 1.3f;
+                }
+
+                of.Spouts.Add(particles);
             }
         }
 
@@ -988,6 +1082,7 @@ namespace GuWorld.World
         void Update()
         {
             wait -= Time.unscaledDeltaTime;
+            fall?.Update(Time.deltaTime);
 
             if (wait > 0)
             {
@@ -1104,6 +1199,8 @@ namespace GuWorld.World
 
         void OnDestroy()
         {
+            fall?.Close();
+
             if (instance == this)
             {
                 instance = null;
