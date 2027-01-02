@@ -44,6 +44,8 @@ namespace GuWorld.UI
         Slot[] slots;
         /// <summary>How far the slots have stepped aside before the sheet, 0–1.</summary>
         float aside;
+        /// <summary>What is written over the slots.</summary>
+        RectTransform[] over;
         readonly List<Dot> dots = new List<Dot>();
         Text veilName;
         RectTransform veilFill;
@@ -443,6 +445,16 @@ namespace GuWorld.UI
             // (With the sheet open the last of them lay behind it, and one could not put a force there.)
             aside = Mathf.Lerp(aside, Game.Ui.Open == Ui.Page.Sheet ? 1 : 0, 1 - Mathf.Exp(-14 * dt));
             var shift = Mathf.Min(0, all.rect.width / 2 - Ui.SheetWide - 36 - slots[slots.Length - 1].Home - SlotSide / 2) * aside;
+
+            // What is said over them goes with them, and the place's name stands in the middle of what is still to be seen.
+            over ??= new[] { held.rectTransform, how.rectTransform, does.rectTransform, (RectTransform)toast.transform };
+
+            foreach (var one in over)
+            {
+                one.anchoredPosition = new Vector2(shift, one.anchoredPosition.y);
+            }
+
+            ((RectTransform)place.transform).anchoredPosition = new Vector2(-Ui.SheetWide / 2 * aside, 0);
 
             for (var i = 0; i < slots.Length; i++)
             {

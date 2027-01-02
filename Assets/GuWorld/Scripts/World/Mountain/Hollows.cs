@@ -127,6 +127,11 @@ namespace GuWorld.World
             Inside = null;
             Dark = 0;
             Instance = Instance == this ? null : Instance;
+
+            if (Game.Rig != null)
+            {
+                Game.Rig.Dazzle(0);
+            }
         }
 
         /// <summary>Beside the main thread: the walls' net, the light, the cells of the terrain that are to be open.</summary>
@@ -474,7 +479,14 @@ namespace GuWorld.World
             Dark = Mathf.MoveTowards(Dark, 1 - Mathf.SmoothStep(0, 1, day * 1.25f), Time.unscaledDeltaTime * (CameraRig.Photo.HasValue ? 9 : 1.1f));
             // The eyes follow more slowly than the light changes: out of doors all is white for a moment, within one sees the better the longer one is there.
             used = CameraRig.Photo.HasValue ? Dark : Mathf.Lerp(used, Dark, 1 - Mathf.Exp(-Time.unscaledDeltaTime * (used > Dark ? 1.1f : 0.7f)));
-            Game.Rig.Dazzle(Mathf.Abs(used - Dark) < 0.01f ? 0 : (used - Dark) * (used > Dark ? 1.5f : 0.9f));
+
+            if (Game.Rig != null)
+            {
+                // (Quite used to it, one sees a little more than there is light for.)
+                var off = Mathf.Abs(used - Dark) < 0.01f ? 0 : (used - Dark) * (used > Dark ? 1.5f : 0.9f);
+                Game.Rig.Dazzle(off + 0.40f * Mathf.Min(used, Dark));
+            }
+
             // The mouth is lit as it is out of doors, however dark it is where one stands.
             Shader.SetGlobalVector(SkyId, RenderSettings.ambientSkyColor * 0.95f);
             Mood(eye);
@@ -526,7 +538,7 @@ namespace GuWorld.World
         {
             if (Dark > 0.001f)
             {
-                var left = Mathf.Lerp(1, 0.21f, Dark);
+                var left = Mathf.Lerp(1, 0.26f, Dark);
                 RenderSettings.ambientSkyColor *= left;
                 RenderSettings.ambientEquatorColor *= left;
                 RenderSettings.ambientGroundColor *= left;

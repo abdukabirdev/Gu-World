@@ -804,15 +804,15 @@ namespace GuWorld.World
                         var t = fly * Random.Range(0.9f, 1.15f);
                         var speed = (aim - hand) / t + Vector3.up * (sag * 4 / t);
 
-                        if (Random.value < 0.42f)
+                        if (Random.value < 0.62f)
                         {
                             // Billows between the tongues: of strokes alone it looked drawn with a pen.
-                            One(ball, hand + Random.insideUnitSphere * 0.10f + speed * Random.value * dt, speed * Random.Range(0.86f, 1), Random.Range(0.26f, 0.50f) * (1 + far * 0.035f), t * 1.15f, Color.white);
+                            One(ball, hand + Random.insideUnitSphere * 0.10f + speed * Random.value * dt, speed * Random.Range(0.86f, 1), Random.Range(0.26f, 0.54f) * (1 + far * 0.035f), t * 1.06f, Color.white);
 
                             continue;
                         }
 
-                        One(tongues, hand + Random.insideUnitSphere * 0.08f + speed * Random.value * dt, speed, Random.Range(0.40f, 0.78f) * (1 + far * 0.03f), t * 1.2f, Color.white);
+                        One(tongues, hand + Random.insideUnitSphere * 0.08f + speed * Random.value * dt, speed, Random.Range(0.32f, 0.62f) * (1 + far * 0.03f), t * 1.03f, Color.white);
 
                         if (Random.value < 0.10f)
                         {

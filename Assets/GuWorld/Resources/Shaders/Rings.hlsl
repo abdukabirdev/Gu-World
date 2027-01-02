@@ -143,9 +143,16 @@ float GuSwell(float3 at, float3 way, out float4 face)
                 // (As high up as it may stand: begun lower, the look cut every crest off flat.)
                 const int steps = 24;
                 float from = _GuCrest > 0.5 ? 0 : -min(0.85 * most / down, 4), to = min(max(most, _GuSwellDeep) / down, 9), each = (to - from) / steps;
-                float top = _GuCrest > 0.5 ? 0.012 : 9, before = 1, was = from;
+                float top = _GuCrest > 0.5 ? 0.012 : 9, before = 1, was = from, hollow = 0;
 
-                [loop] for (int k = 0; k <= steps; k++)
+                // Most of the square is all but level: five glances at its coarse picture (a dot is over a metre) spare the walk there.
+                for (int c = 0; c < 5; c++)
+                {
+                    float rough = SAMPLE_TEXTURE2D_LOD(_GuSwell, sampler_GuSwell, (at.xz + way.xz * lerp(from, to, c * 0.25) - _GuSwellAt.xy) * _GuSwellAt.z, 4).r;
+                    hollow = max(hollow, _GuCrest > 0.5 ? -rough : abs(rough));
+                }
+
+                [loop] for (int k = 0; k <= steps && hollow > 0.022; k++)
                 {
                     float t = from + each * k;
                     float3 p = at + way * t;

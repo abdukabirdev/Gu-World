@@ -148,6 +148,7 @@ namespace GuWorld
                     case "strike": yield return Strike(line); break;
                     case "shot": yield return Shot(line); break;
                     case "cave": yield return Cave(line); break;
+                    case "meet": yield return Meet(line); break;
                     case "man": yield return Man(line); break;
                     case "beast": yield return Animal(line); break;
                     case "walk": yield return Walk(line); break;
@@ -500,6 +501,32 @@ namespace GuWorld
 
         /// <summary>The eyes of one who swims are so high over the water (see Wanderer): no picture is taken from under it.</summary>
         const float Floats = 0.32f;
+
+        /// <summary>Two forces one after the other, as the sheet's buttons send them: `meet name x z turn pair=3 at=1,4,8`.</summary>
+        static IEnumerator Meet(Line line)
+        {
+            Set(line);
+            EmptyMap.Instance.Hide(true);
+            var eye = Eye(line);
+            var way = Quaternion.Euler(line.Number("down", 7), line.Turn, 0) * Vector3.forward;
+            CameraRig.Photo = (eye, Quaternion.LookRotation(way));
+            yield return Ready(line.Name, 1.5f);
+            var pair = Meetings.All[(int)line.Number("pair", 0)];
+            Meetings.Show(pair, () => (eye, way));
+            var since = Time.time;
+
+            foreach (var word in line.Text("at", "1,4,8").Split(','))
+            {
+                while (Time.time - since < float.Parse(word, CultureInfo.InvariantCulture))
+                {
+                    yield return null;
+                }
+
+                yield return Shoot(line.Name + "_" + word);
+            }
+
+            Note($"{line.Name}: {pair.Name}, {Phenomena.Count} still going on");
+        }
 
         static Vector3 Eye(Line line) => new Vector3(line.X, Ground.Plan.Land.Height(line.X, line.Z) + line.Number("h", 1.7f), line.Z);
 

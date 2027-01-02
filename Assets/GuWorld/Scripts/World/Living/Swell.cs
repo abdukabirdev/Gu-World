@@ -113,7 +113,7 @@ namespace GuWorld.World
 
         static RenderTexture Picture(string name)
         {
-            var made = new RenderTexture(Dots, Dots, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear) { name = name, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, useMipMap = false };
+            var made = new RenderTexture(Dots, Dots, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear) { name = name, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, useMipMap = true, autoGenerateMips = false };
             made.Create();
 
             return made;
@@ -220,6 +220,8 @@ namespace GuWorld.World
                 return;
             }
 
+            // By its coarse pictures the river's shader knows where there is nothing to look into.
+            now.GenerateMips();
             Shader.SetGlobalTexture(PictureId, now);
             Shader.SetGlobalVector(AtId, new Vector4(corner.x, corner.y, 1 / Side, Mathf.Max(0.02f, high)));
             Shader.SetGlobalFloat(DeepestId, deepest);

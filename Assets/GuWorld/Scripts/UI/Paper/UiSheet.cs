@@ -396,6 +396,23 @@ namespace GuWorld.UI
             });
             Paper.Switch(column, "Нагрузка", "Процессор, видеокарта, память; кадры при этом не ограничены", numbers.Shown, numbers.Show);
             Paper.Switch(column, "Что под прицелом", "Порода, размер, глубина, состояние", Lens.Aim, on => Lens.Aim = on);
+            Paper.Heading("Что с чем встречается", column);
+            var meets = Meetings.All;
+
+            for (var i = 0; i < meets.Length; i += 2)
+            {
+                var pair = SheetPair(column, 44);
+                pair.GetComponent<HorizontalLayoutGroup>().spacing = 6;
+
+                for (var k = i; k < i + 2 && k < meets.Length; k++)
+                {
+                    var one = meets[k];
+                    Paper.Button(pair, one.Name, () => Meetings.Show(one), null, null, 15, 40);
+                }
+
+                Paper.Gap(column, 2);
+            }
+
             Paper.Heading("Линии в мире", column);
             Paper.Switch(column, "Границы тел", "Хитбоксы стволов, брёвен, камней, льда, человека", Lens.Bodies, on => Lens.Bodies = on);
             Paper.Switch(column, "Сетка земли", "Метр на метр; цвет — мокро, горело, замёрзло, истоптано", Lens.Soil, on => Lens.Soil = on);

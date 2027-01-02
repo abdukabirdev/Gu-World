@@ -130,7 +130,8 @@ Shader "GuWorld/Cave"
                 albedo *= lerp(0.80, 1.06, band);
                 // What is walked on lies under sand and dust that has come down from the roof.
                 half floor = input.colour.b * saturate(0.82 + 0.45 * (fine - 0.5) - (height - 0.5) * 0.55);
-                albedo = lerp(albedo, half3(0.200, 0.178, 0.148) * (0.80 + 0.28 * fine + 0.20 * broad), floor * 0.78);
+                // (It takes on the rock's hue: pale, it lay on every ledge of a green wall like a smear.)
+                albedo = lerp(albedo, half3(0.185, 0.166, 0.140) * lerp(half3(1, 1, 1), _Hue.rgb, 0.6) * (0.80 + 0.28 * fine + 0.20 * broad), floor * 0.74);
                 half wet = saturate(input.colour.r * 1.5 - 0.35 + (broad - 0.5) * 0.9);
                 albedo *= 1 - 0.45 * wet;
 

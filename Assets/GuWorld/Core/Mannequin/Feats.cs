@@ -228,9 +228,9 @@ namespace GuWorld.Core.Mannequin
                         }
                     })
                     .Ends(0.4f),
-                new Feat("Уголок и прыжок", force) { Late = 0.02f, Up = 0.50f, Down = 1.02f }
+                new Feat("Уголок и прыжок", force) { Late = 0.02f, Up = 0.62f, Down = 1.14f }
                     .Then(0.34f).Hips(0.60f, -0.08f).Tip(36).Bend(16).Nod(-20).Arm(Both, -56, 14, 14).Foot(Both, 0.11f, 0, 0, 4)
-                    .Then(0.16f).Hips(1.06f).Tip(-2).Bend(-8).Nod(-6).Arm(Both, 120, 10, 14).Foot(Both, 0.11f, 0, 52, 4)
+                    .Then(0.28f).Hips(1.06f).Tip(-2).Bend(-8).Nod(-6).Arm(Both, 84, 10, 14).Foot(Both, 0.11f, 0, 52, 4)
                     .Then(0.26f).Hips(1.52f, 0.04f).Tip(14).Bend(36).Nod(6).Leg(Both, 0.55f, 0.06f, 1, 0.98f, 30).Knee(Both, 0, 1, 0).Reach(Both, 0.22f, -0.12f, 0.50f)
                     .Then(0.26f).Hips(1.00f, 0.04f).Tip(4).Bend(6).Nod(-6).Foot(Both, 0.13f, 0.06f, 40, 6).Knee(Both, 0.1f, 0, 1).Arm(Both, 40, 20, 50)
                     .Then(0.18f).Hips(0.64f, 0).Tip(32).Bend(16).Nod(-18).Foot(Both, 0.13f, 0.06f, 0, 6).Arm(Both, 50, 24, 24)

@@ -64,6 +64,17 @@ namespace GuWorld.World
 
         public static int Count => instance != null ? instance.all.Count : 0;
 
+        /// <summary>Where the last one that was called up is now.</summary>
+        public static Vector3? Newest
+        {
+            get
+            {
+                var from = instance == null ? null : instance.born.Count > 0 ? instance.born : instance.all;
+
+                return from != null && from.Count > 0 ? from[from.Count - 1].At : (Vector3?)null;
+            }
+        }
+
         static void Told(Impact force)
         {
             if (instance == null)

@@ -86,6 +86,7 @@ static partial class Program
 
             return (new LivingWorld(place, 10000), (kind, x, z, height, radius) => place.Plant(kind, x, z, height, radius));
         }));
+        Part("man", () => ManChecks.Run(Check, notes));
     }
 
     static void Forces()

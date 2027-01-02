@@ -156,9 +156,13 @@ namespace GuWorld.World
             mesh.SetTriangles(order, 0);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
-            var made = Models.Part("The heap at the fall's foot", root, mesh, Forest.StoneMaterial(false), middle, Vector3.one);
+            // (By hand, not by `Models.Part`: the stones' material is not read yet, it is taken when one first dives.)
+            var made = new GameObject("The heap at the fall's foot");
+            made.transform.SetParent(root, false);
+            made.transform.localPosition = middle;
+            made.AddComponent<MeshFilter>().sharedMesh = mesh;
             made.AddComponent<MeshCollider>().sharedMesh = mesh;
-            var shown = made.GetComponent<MeshRenderer>();
+            var shown = made.AddComponent<MeshRenderer>();
             shown.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             shown.enabled = false;
 

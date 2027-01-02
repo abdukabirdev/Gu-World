@@ -109,10 +109,11 @@ Shader "GuWorld/Fire"
                 half stands = smoothstep(foot - 0.02, foot + 0.26, v);
                 half rim = stands * smoothstep(0, 0.22, 1 - v) * smoothstep(0, 0.25, 1 - abs(aside));
                 half heat = saturate(body * 1.05 + 0.04 - v * 0.30 - 0.30 * (1 - stands));
-                // Dying it grows thin, not dark: brown strokes stood in the sky where it had been.
+                // Dying it grows thin, not dark: it still glows, but hides nothing any more. Brown strokes stood in the sky where it had been.
+                half dying = smoothstep(0.40, 0.85, age);
                 half cover = smoothstep(0, 0.55, body) * rim * strong * (1 - 0.75 * smoothstep(0.5, 0.95, age));
 
-                return half4(Hue(heat) * (cover * _Bright), cover * lerp(0.30 - 0.26 * smoothstep(0.3, 0.7, age), 0.90, heat));
+                return half4(Hue(heat) * (cover * _Bright), cover * lerp(0.30 - 0.28 * dying, 0.90 - 0.60 * dying, heat));
             }
 
             // A low fire along the ground: as many licks side by side as it is long for its height.
@@ -150,7 +151,7 @@ Shader "GuWorld/Fire"
                 half heat = saturate(body * 1.1 + _Hot - age * _Cools + (torn - 0.5) * 0.5);
                 half cover = smoothstep(0.05, 0.65, body) * smoothstep(0, 0.35, 1 - far) * strong;
                 half soot = saturate(1 - heat * 3.2);
-                half solid = cover * lerp(0.55, 0.85, heat);
+                half solid = cover * lerp(0.36, 0.85, heat);
                 half3 colour = lerp(Hue(heat) * _Bright, half3(0.085, 0.075, 0.066) * _Day, soot * soot);
 
                 // Smoke takes the place of what is behind it, fire gives more than it takes.
