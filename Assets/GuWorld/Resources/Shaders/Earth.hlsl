@@ -1,6 +1,6 @@
 // The thirteen earths of Qing Mao as they look once they are opened or thrown: turf, litter, blue-black soil, clay, sand,
 // pebbles, silt, peat, scree, rubble, pale and dark rock, frozen ground (Core/Living/Beds.cs, in the same order; their pictures
-// one over another in two arrays, Scripts/World/Living/EarthLook). Shared by the opened ground (Soil) and the lumps that fly from it (Clod).
+// one over another in two arrays, Scripts/World/Living/EarthLook; over them all, the fourteenth, sand as it lies level). Shared by the opened ground (Soil) and the lumps that fly from it (Clod).
 #ifndef GU_EARTH_INCLUDED
 #define GU_EARTH_INCLUDED
 
@@ -84,11 +84,19 @@ GuEarth GuEarthAt(int n, float3 at, float3 px, float3 py, half3 normal, half dam
         half3 k = SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarthReliefs, sampler_GuEarths, on, n, dx, dy).rgb;
         half2 leans = (k.xy * 2 - 1) * w.y;
         half3 top = SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarths, sampler_GuEarths, on, n, dx, dy).rgb;
-        // On the floor of a pit one layer lies open, not all of them side by side.
-        half level = n == 4 ? smoothstep(0.90, 0.98, abs(normal.y)) : 0;
-        [branch] if (level > 0.01) { top = lerp(top, GuSandLevel(on, dx, dy), level); }
+        leans = aside ? leans.yx : leans;
+        // What looks up out of it is not a cut through its layers, but one of them: its own picture, as on a bank, with the ripples half trodden out.
+        half level = n == 4 ? smoothstep(0.64, 0.78, normal.y) : 0;
+
+        [branch] if (level > 0.01)
+        {
+            const float to = 2 / 2.6;
+            top = lerp(top, SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarths, sampler_GuEarths, at.xz * to, 13, px.xz * to, py.xz * to).rgb, level);
+            leans = lerp(leans, (SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarthReliefs, sampler_GuEarths, at.xz * to, 13, px.xz * to, py.xz * to).xy * 2 - 1) * (0.4 * w.y), level);
+        }
+
         c += top * w.y;
-        lie.xz += aside ? leans.yx : leans;
+        lie.xz += leans;
         high += k.z * w.y;
     }
 

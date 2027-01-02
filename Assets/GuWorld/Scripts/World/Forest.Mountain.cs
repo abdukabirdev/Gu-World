@@ -505,6 +505,15 @@ namespace GuWorld.World
 
             var model = ModelOf(key);
             float x = thing.At.X, z = thing.At.Z, wide = model.Width * size, high = model.Height * size;
+
+            if (model.Name.StartsWith("Marsh_"))
+            {
+                // They stand in the black water, and its face is where they begin.
+                at = new Vector3(x, Massif.MarshLevel, z);
+
+                return;
+            }
+
             // Of a stone the very rim must lie in the slope (on a steep one it stood there as if put down); of a crag its foot.
             var r = Mathf.Clamp(wide * Mathf.Lerp(0.5f, 0.36f, Mathf.InverseLerp(3, 8, wide)), 0.12f, 7);
             float e = Ground.HeightAt(x + r, z), w = Ground.HeightAt(x - r, z), n = Ground.HeightAt(x, z + r), s = Ground.HeightAt(x, z - r);

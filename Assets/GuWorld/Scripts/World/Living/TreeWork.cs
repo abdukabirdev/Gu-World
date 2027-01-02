@@ -160,7 +160,7 @@ namespace GuWorld.World
 
             if (order.Halves)
             {
-                var (below, back, front) = TreeCut.Split(whole, cards, shape, order.Cut, order.SplitWay, out grain, fine, order.Seared, order.Seed);
+                var (below, back, front) = TreeCut.Split(whole, cards, shape, order.Cut, order.SplitWay, out grain, fine, order.Seared, order.Seed, true);
                 radius = shape.Trunk.ThickOn(Mathf.Clamp01(order.Cut / Mathf.Max(0.1f, shape.Trunk.Tip.Y)));
 
                 return (below, front, back);

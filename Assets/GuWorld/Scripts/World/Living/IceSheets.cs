@@ -284,7 +284,8 @@ namespace GuWorld.World
                 }
             }
 
-            // At the bank it goes on under the ground: it ends where the land comes out of it, not a step before, in a saw's teeth.
+            // At the bank it goes on level under the ground, and every corner there knows how high it lies over the land (below nought under it): the shader ends it
+            // where that is nought, on the very line where the land comes out of it, and not by the squares of the net.
             under.Clear();
 
             for (var v = 0; v < ice.Count; v++)
@@ -330,10 +331,24 @@ namespace GuWorld.World
                 at[v].y += 0.012f + ice[v].x * 0.09f - middle;
             }
 
-            // It is frozen to the bank: there it bends down into the ground. It stands a finger out of the water, and on a flat shore its last nodes hung over the sand in teeth.
             foreach (var (v, _, _) in under)
             {
-                at[v].y = Mathf.Min(at[v].y, field.Rules.Ground(corner.x + at[v].x, corner.z + at[v].z) - 0.01f - middle);
+                int i = v % Side, j = v / Side;
+
+                for (var b = Mathf.Max(0, j - 1); b <= Mathf.Min(Side - 1, j + 1); b++)
+                {
+                    for (var a = Mathf.Max(0, i - 1); a <= Mathf.Min(Side - 1, i + 1); a++)
+                    {
+                        var n = b * Side + a;
+                        var one = ice[n];
+
+                        if (one.w == 1)
+                        {
+                            one.w = Mathf.Clamp(at[n].y + middle - field.Rules.Ground(corner.x + at[n].x, corner.z + at[n].z), -0.9f, 0.9f);
+                            ice[n] = one;
+                        }
+                    }
+                }
             }
 
             faces.Clear();

@@ -43,8 +43,10 @@ static class MountainChecks
         var land = plan.Land;
 
         // ---- the heights
-        check(Math.Abs(Massif.Smooth(112, 1536) - 2235f) < 0.1f, $"the peak is {Massif.Smooth(112, 1536):0.00} m at (112, 1536)");
-        check(Math.Abs(Massif.Smooth(-8000, -8000) - 95.06f) < 0.1f && Math.Abs(Massif.Smooth(8000, 8000) - 138.79f) < 0.3f, $"the corners are {Massif.Smooth(-8000, -8000):0.00} and {Massif.Smooth(8000, 8000):0.00} m");
+        float edge = Massif.Half, within = edge - 100;
+        // The places as their maker measured them (places.json of the map's own folder): the file is read right, and the right way round.
+        var measured = new (string name, float x, float z, float high)[] { ("the summit", -3040, 1080, 2306), ("Gu Yue", 248, 1144, 789.9f), ("Bai", -2640, 8470, 446.1f), ("Xiong", 3592, -9296, 168.3f) };
+        check(measured.All(m => Math.Abs(Massif.Smooth(m.x, m.z) - m.high) < 0.6f), $"the map of {edge * 2 / 1000:0} x {edge * 2 / 1000:0} km, a height every {Massif.Cell:0.#} m: " + string.Join(", ", measured.Select(m => $"{m.name} {Massif.Smooth(m.x, m.z):0.0} m")));
         var rng = new Rng(5);
         double sum = 0, square = 0;
         float most = 0, mostX = 0, mostZ = 0;
@@ -52,8 +54,8 @@ static class MountainChecks
 
         for (var i = 0; i < many; i++)
         {
-            var x = rng.Range(-7900f, 7900f);
-            var z = rng.Range(-7900f, 7900f);
+            var x = rng.Range(-within, within);
+            var z = rng.Range(-within, within);
             var off = Massif.Relief(x, z) - Massif.Smooth(x, z);
             sum += off;
             square += off * off;
@@ -70,7 +72,7 @@ static class MountainChecks
 
         for (var i = 0; i < 100000; i++)
         {
-            keep += land.Height(rng.Range(-7900f, 7900f), rng.Range(-7900f, 7900f));
+            keep += land.Height(rng.Range(-within, within), rng.Range(-within, within));
         }
 
         var one = clock.Elapsed.TotalMilliseconds / 100;
@@ -78,10 +80,11 @@ static class MountainChecks
 
         // ---- the tiles: how much height one of them must hold
         var worst = 0f;
+        var tiles = (int)Math.Round(edge * 2 / 500);
 
-        for (var tz = 0; tz < 32; tz++)
+        for (var tz = 0; tz < tiles; tz++)
         {
-            for (var tx = 0; tx < 32; tx++)
+            for (var tx = 0; tx < tiles; tx++)
             {
                 float low = float.MaxValue, high = float.MinValue;
 
@@ -89,7 +92,7 @@ static class MountainChecks
                 {
                     for (var i = 0; i <= 50; i++)
                     {
-                        var h = Massif.Smooth(-8000 + tx * 500 + i * 10, -8000 + tz * 500 + j * 10);
+                        var h = Massif.Smooth(-edge + tx * 500 + i * 10, -edge + tz * 500 + j * 10);
                         low = Math.Min(low, h);
                         high = Math.Max(high, h);
                     }
@@ -115,6 +118,14 @@ static class MountainChecks
                 }
 
                 var p = river.Points[i];
+
+                // A brook's course ends out in the river it runs into: there, and where its bank goes down into that one's, it has none of its own.
+                if (plan.Waters.Nearest(p, out var into, out _, out var broad, out var whose) && plan.Waters.Rivers[whose] != river && into < broad * 0.5f
+                    || i + 40 > river.Points.Count && river.Points.Skip(i).Take(5 + (int)(river.Widths[i] / 4)).Any(q => plan.Waters.Nearest(q, out var far, out _, out var wide, out var of) && plan.Waters.Rivers[of] != river && far < wide * 0.5f))
+                {
+                    continue;
+                }
+
                 var bed = land.Height(p);
 
                 if (bed > river.Levels[i] - 0.05f)
@@ -123,12 +134,12 @@ static class MountainChecks
                     wrong = wrong == "" ? $" (first at {p.X:0}, {p.Z:0}: bed {bed:0.00}, water {river.Levels[i]:0.00})" : wrong;
                 }
 
-                // Water that would stand over its banks: the land three metres and more past the edge lies under it.
+                // Water that would end in the air: the land under the edge of the river's face lies lower than it.
                 var way = (river.Points[Math.Min(i + 1, river.Points.Count - 1)] - river.Points[Math.Max(i - 1, 0)]).Normalized.Right;
 
                 foreach (var side in new[] { -1, 1 })
                 {
-                    if (i < river.Points.Count - 4 && land.Height(p + way * (side * (river.Widths[i] * 0.5f + 1.2f))) < river.Levels[i] - 0.02f)
+                    if (i < river.Points.Count - 4 && land.Height(p + way * (side * (river.Widths[i] * 0.5f + Shapes.Beyond(river.Widths[i])))) < river.Levels[i] - 0.02f)
                     {
                         over++;
                     }
@@ -138,6 +149,52 @@ static class MountainChecks
             check(up < 0.001f && dry <= river.Points.Count * 0.01f && over <= river.Points.Count * 0.04f,
                 $"{river.Def.Name}: {river.Length:0} m, {river.Levels[0]:0} → {river.Levels[river.Levels.Count - 1]:0} m; uphill {up:0.000}, dry {dry}, over the banks {over} of {river.Points.Count * 2}{wrong}");
         }
+
+        // ---- the great river: half a kilometre of nothing but water
+        var dragon = plan.Waters.Rivers.Find(r => r.Def.Id == Massif.Great);
+
+        if (dragon != null)
+        {
+            int drowned = 0, seen = 0, lost = 0;
+            var which = "";
+
+            for (var i = 60; i < dragon.Points.Count; i += 97)
+            {
+                foreach (var off in new[] { -0.9f, -0.5f, 0, 0.5f, 0.9f })
+                {
+                    var right = (dragon.Points[i] - dragon.Points[i - 1]).Normalized.Right;
+                    var p = dragon.Points[i] + right * (off * dragon.Widths[i] * 0.5f);
+
+                    if (Math.Max(Math.Abs(p.X), Math.Abs(p.Z)) > Massif.Half - 70)
+                    {
+                        continue;
+                    }
+
+                    // From every part of it its own water is the nearest.
+                    lost += plan.Waters.Nearest(p, out _, out var level, out _, out var of) && plan.Waters.Rivers[of] == dragon && Math.Abs(level - dragon.Levels[i]) < 1 ? 0 : 1;
+
+                    foreach (var thing in MountainWoods.Cell(plan, (int)Math.Floor(p.X / Scatter.CellSize), (int)Math.Floor(p.Z / Scatter.CellSize)))
+                    {
+                        if (thing.Kind == Strewn.Boulder)
+                        {
+                            continue;
+                        }
+
+                        seen++;
+
+                        if (plan.Waters.Nearest(thing.At, out var to, out _, out var wide, out _) && to < wide * 0.5f - 0.5f)
+                        {
+                            drowned++;
+                            which = $"; the first: {thing.Kind} at {thing.At.X:0}, {thing.At.Z:0}";
+                        }
+                    }
+                }
+            }
+
+            check(drowned == 0 && lost == 0, $"the great river ({dragon.Widths.Min():0}…{dragon.Widths.Max():0} m broad): {drowned} of {seen} things that grow stand in its water{which}; {lost} places of it do not know it");
+        }
+
+        check(plan.Waters.Steps.Count > 0, $"{plan.Waters.Steps.Count} small falls: " + string.Join(", ", plan.Waters.Steps.Select(f => $"{f.Top - f.Bottom:0} m at {f.Foot.X:0}, {f.Foot.Z:0}")));
 
         check(plan.Waters.Wet(Massif.PoolAt, out var pool) && land.Height(Massif.PoolAt) < pool - 1, $"the pool: water {pool:0.0}, bottom {land.Height(Massif.PoolAt):0.0}");
         var marsh = 0;
@@ -155,7 +212,8 @@ static class MountainChecks
         var bad = new List<string>();
         var cells = 0;
         var took = System.Diagnostics.Stopwatch.StartNew();
-        var spots = new (string name, float x, float z)[] { ("broad", 2797, 1020), ("maple", 2250, 1041), ("low", 6200, -5000), ("fir", 600, 3000), ("fall", 1120, 4540), ("marsh", 4900, 3850), ("river", 5560, 5790), ("grove", 2286, 1069), ("top", 300, 1500), ("west", -1500, -500), ("bai", 1130, 5600) };
+        // Places of every sort: the slope woods, the maples, the foot, the firs, the great fall, the marsh, the yellow river, a grove by a brook, the top, the eagle's fall, the plain.
+        var spots = new (string name, float x, float z)[] { ("broad", -502, 385), ("maple", -96, 2768), ("low", 7649, 1011), ("fir", -2200, 2100), ("fall", -2320, 8060), ("marsh", 5508, 5850), ("river", -11604, -10832), ("grove", -466, 413), ("top", -2900, 1250), ("west", 11887, -1306), ("bai", -2640, 8470), ("plain", -7844, 7132) };
 
         foreach (var (name, x, z) in spots)
         {
@@ -208,8 +266,8 @@ static class MountainChecks
 
         check(bad.Count == 0, bad.Count == 0 ? "nothing stands in the water, in a village or outside its cell" : bad.Count + " stand wrong: " + string.Join("; ", bad.Take(3)));
         check(took.Elapsed.TotalMilliseconds / cells < 25, $"a cell of the woods takes {took.Elapsed.TotalMilliseconds / cells:0.0} ms");
-        var again = plan.Scatter.Cell(43, 15);
-        var twice = plan.Scatter.Cell(43, 15);
+        var again = plan.Scatter.Cell(-8, 6);
+        var twice = plan.Scatter.Cell(-8, 6);
         check(again.Count == twice.Count && again.Zip(twice).All(p => p.First.At.X == p.Second.At.X && p.First.Seed == p.Second.Seed), "the same cell is always the same");
         Console.WriteLine("  " + string.Join(", ", kinds.OrderByDescending(p => p.Value).Select(p => p.Key + " " + p.Value)));
 
@@ -221,14 +279,17 @@ static class MountainChecks
             }
         }
 
-        // ---- the whole mountain, one cell of every hundred: how much there is of the great things
+        // ---- the whole mountain, one cell of every fifty: how much there is of the great things
         {
             int seen = 0, high = 0, crags = 0, great = 0, trees = 0, stones = 0, bushes = 0;
             var giant = Biomes.KindIndex("great_oak");
 
-            for (var cz = -120; cz < 120; cz += 7)
+            // As many cells whatever the map's size; the great things are so rare that a thousand cells would find two.
+            int last = (int)(edge / 64) - 5, by = Math.Max(1, last * 2 / 70);
+
+            for (var cz = -last; cz < last; cz += by)
             {
-                for (var cx = -120; cx < 120; cx += 7)
+                for (var cx = -last; cx < last; cx += by)
                 {
                     seen++;
                     var up = Massif.Smooth((cx + 0.5f) * 64, (cz + 0.5f) * 64);
@@ -320,7 +381,7 @@ static class MountainChecks
 
         for (var i = 0; i < 40000; i++)
         {
-            var p = new Vec2(rng.Range(-7900f, 7900f), rng.Range(-7900f, 7900f));
+            var p = new Vec2(rng.Range(-within, within), rng.Range(-within, within));
             plan.Surface.Paint(p, Massif.Smooth(p.X, p.Z), 0.2f, weights);
 
             if (Math.Abs(weights.Sum() - 1) > 0.001f)
@@ -332,12 +393,12 @@ static class MountainChecks
 
         check(clock.Elapsed.TotalMilliseconds / 40 < 15, $"a point's paint costs {clock.Elapsed.TotalMilliseconds / 40:0.0} µs");
         clock.Restart();
-        Grass.Plant(plan, 2784, 1008, 24, 2.6f, tuft);
+        Grass.Plant(plan, -96, 2760, 24, 2.6f, tuft);
         check(tuft.Count > 60, $"a cell of grass: {tuft.Count} tufts in {clock.Elapsed.TotalMilliseconds:0} ms");
 
         if (paint)
         {
-            Paint(plan, Path.Combine(folder, "land.png"), Path.Combine(folder, "land_year.png"));
+            Paint(plan, Path.Combine(folder, "land.png"), Path.Combine(folder, "land_year.png"), Path.Combine(folder, "rock.png"));
         }
     }
 
@@ -576,18 +637,14 @@ static class MountainChecks
         }
 
         var streams = new List<BeastHome>();
+        // The cells the streams run through, some four hundred of them evenly.
+        var runs = plan.Waters.Rivers.SelectMany(r => r.Points).Select(p => ((int)Math.Floor(p.X / Beasts.CellSize), (int)Math.Floor(p.Z / Beasts.CellSize))).Distinct().ToList();
 
-        for (var cz = -250; cz < 250; cz++)
+        foreach (var (cx, cz) in runs.Where((_, i) => i % Math.Max(1, runs.Count / 400) == 0))
         {
-            for (var cx = -250; cx < 250; cx++)
-            {
-                if (plan.Waters.Rivers.Any(r => r.Points.Any(p => (int)Math.Floor(p.X / Beasts.CellSize) == cx && (int)Math.Floor(p.Z / Beasts.CellSize) == cz)))
-                {
-                    var homes = new List<BeastHome>();
-                    Beasts.Cell(plan, cx, cz, homes);
-                    streams.AddRange(homes.Where(h => h.Kind == Beast.Fish));
-                }
-            }
+            var homes = new List<BeastHome>();
+            Beasts.Cell(plan, cx, cz, homes);
+            streams.AddRange(homes.Where(h => h.Kind == Beast.Fish));
         }
 
         var aground = streams.Count(f => land.Height(f.At.X, f.At.Z) > f.At.Y);
@@ -603,9 +660,9 @@ static class MountainChecks
         int maple = Biomes.KindIndex("young_maple"), oak = Biomes.KindIndex("young_oak");
         var woods = new List<(int maples, int oaks, float x, float z)>();
 
-        for (var cz = -60; cz < 90; cz += 1)
+        for (var cz = -20; cz < 130; cz += 1)
         {
-            for (var cx = -40; cx < 60; cx += 1)
+            for (var cx = -60; cx < 40; cx += 1)
             {
                 float x = cx * 64 + 32, z = cz * 64 + 32;
 
@@ -642,13 +699,35 @@ static class MountainChecks
     static double Linear(int c) => Math.Pow(c / 255.0, 2.2);
 
     /// <summary>The mountain in full summer, and beside it what of each dot goes with the year: its turf, its trees that shed their leaves, its maples (Mountain.hlsl, GuOfYear).</summary>
-    static void Paint(WorldPlan plan, string file, string yearly)
+    /// <param name="kinds">What rock it is there (limestone, granite, slate, sandstone), as a colour to multiply by: 0.5 leaves it as it is.</param>
+    static void Paint(WorldPlan plan, string file, string yearly, string kinds)
     {
-        const int size = 2048;
+        var (kind, kindSize) = File.Exists(kinds) ? Unpng(File.ReadAllBytes(kinds)) : (null, 0);
+
+        // The colour of the rock at a place, between four dots of its picture.
+        void Rock(float x, float z, out double r, out double g, out double b)
+        {
+            (r, g, b) = (1, 1, 1);
+
+            if (kind == null)
+            {
+                return;
+            }
+
+            double u = Math.Max(0, Math.Min(kindSize - 1.001, (x / (Massif.Half * 2) + 0.5) * kindSize - 0.5)), v = Math.Max(0, Math.Min(kindSize - 1.001, (0.5 - z / (Massif.Half * 2)) * kindSize - 0.5));
+            int i = (int)u, j = (int)v;
+            double a = u - i, c = v - j;
+            double At(int of) => ((kind[(j * kindSize + i) * 4 + of] * (1 - a) + kind[(j * kindSize + i + 1) * 4 + of] * a) * (1 - c)
+                + (kind[((j + 1) * kindSize + i) * 4 + of] * (1 - a) + kind[((j + 1) * kindSize + i + 1) * 4 + of] * a) * c) / 127.5;
+            (r, g, b) = (At(0), At(1), At(2));
+        }
+
+        // A dot for every eight metres or a little less.
+        var size = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Ceiling(Massif.Half * 2 / 8));
         var pixels = new byte[size * size * 3];
         // At half the size: what grows there changes more slowly than its light.
         var shares = new float[size / 2 * (size / 2) * 3];
-        var each = 16000f / size;
+        var each = Massif.Half * 2 / size;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var wood = 0L;
         // Two rows of the one make a row of the other.
@@ -667,29 +746,34 @@ static class MountainChecks
                 // Four looks into each pixel, so its patches have soft edges.
                 for (var s = 0; s < 4; s++)
                 {
-                    var x = -8000 + (i + 0.25f + 0.5f * (s & 1)) * each;
-                    var z = -8000 + (j + 0.25f + 0.5f * (s >> 1)) * each;
+                    var x = -Massif.Half + (i + 0.25f + 0.5f * (s & 1)) * each;
+                    var z = -Massif.Half + (j + 0.25f + 0.5f * (s >> 1)) * each;
                     var h = Massif.Smooth(x, z);
                     var at = MountainWoods.Look(plan.Waters, x, z, h);
                     MountainGround.Paint(plan.Waters, new Vec2(x, z), h, (float)Math.Tan(at.Steep * Math.PI / 180), weights);
                     double pr = 0, pg = 0, pb = 0;
 
+                    Rock(x, z, out var kr, out var kg, out var kb);
+
                     for (var k = 0; k < weights.Length; k++)
                     {
-                        pr += Linear(Layers[k] >> 16) * weights[k];
-                        pg += Linear(Layers[k] >> 8 & 255) * weights[k];
-                        pb += Linear(Layers[k] & 255) * weights[k];
+                        var stone = k == Surface.Rock;
+                        pr += Linear(Layers[k] >> 16) * weights[k] * (stone ? kr : 1);
+                        pg += Linear(Layers[k] >> 8 & 255) * weights[k] * (stone ? kg : 1);
+                        pb += Linear(Layers[k] & 255) * weights[k] * (stone ? kb : 1);
                     }
 
                     // The crowns over the ground, each pixel of them a little lighter or darker.
-                    var cover = Noise.Smooth(0.08f, 0.75f, at.Wood) * (0.52 + 0.42 * at.Thick) * (at.Grove > 0.35f ? 1 : 0.92);
+                    // (In clumps, as they stand: by 0.25 of the clumps' noise they hide six hundredths of the ground, from 0.65 on all of it.)
+                    var cover = Noise.Smooth(0.08f, 0.75f, at.Wood) * (0.52 + 0.42 * at.Thick) * (at.Grove > 0.35f ? 1 : 1.05 * Noise.Smooth(0.25f, 0.58f, MountainWoods.Clump(x, z)));
                     var crown = cover > 0.01 ? (float)cover : 0;
                     var green = (weights[Surface.Grass] + 0.6f * weights[Surface.Moss]) * (1 - crown);
 
                     if (cover > 0.01)
                     {
                         var c = crowns[at.Most];
-                        var light = 0.40 + 0.46 * Noise.Hash01((int)Math.Floor(x / 4), (int)Math.Floor(z / 4), 77);
+                        // A crown is as broad as a dot: one stands in the light, the next in its shadow. (By squares of four metres the four looks evened them out, and a wood was a smooth lawn.)
+                        var light = 0.27 + 0.50 * Noise.Hash01(i, j, 77);
                         double cr = Linear(c >> 16), cg = Linear(c >> 8 & 255), cb = Linear(c & 255);
                         pr += (cr * light - pr) * cover;
                         pg += (cg * light - pg) * cover;
@@ -706,8 +790,8 @@ static class MountainChecks
                     // Water: the great river muddy, the brooks dark with white in them, the marsh black.
                     if (plan.Waters.Nearest(new Vec2(x, z), out var to, out _, out var width, out var river) && to < width * 0.5f + 1.5f)
                     {
-                        var foot = plan.Waters.Rivers[river].Def.Id == "Foot";
-                        (pr, pg, pb) = foot ? (0.20, 0.165, 0.09) : (0.16, 0.20, 0.20);
+                        var foot = plan.Waters.Rivers[river].Def.Id == Massif.Great;
+                        (pr, pg, pb) = foot ? (0.205, 0.150, 0.068) : (0.16, 0.20, 0.20);
                         crown = green = 0;
                     }
                     else if (Vec2.Distance(new Vec2(x, z), Massif.PoolAt) < Massif.PoolRadius)
@@ -752,6 +836,62 @@ static class MountainChecks
         double Mean(int of) => shares.Where((_, i) => i % 3 == of).Average(s => (double)s);
         Console.WriteLine($"  what goes with the year: {yearly}, {new FileInfo(yearly).Length / 1024} KB, turf {Mean(0):0%}, broad trees {Mean(1):0%}, maples {Mean(2):0%}");
         Console.WriteLine($"  the mountain from afar: {file}, {new FileInfo(file).Length / 1024} KB, woods on {wood / 4.0 / size / size:0%}, {clock.Elapsed.TotalSeconds:0} s");
+    }
+
+    /// <summary>The dots of a picture (eight bits, with or without alpha, not interlaced) as red, green, blue, alpha; its first row is the top.</summary>
+    static (byte[] dots, int size) Unpng(byte[] file)
+    {
+        int At(int i) => file[i] << 24 | file[i + 1] << 16 | file[i + 2] << 8 | file[i + 3];
+        int wide = At(16), tall = At(20), many = file[25] == 6 ? 4 : file[25] == 2 ? 3 : 0;
+
+        if (many == 0 || file[24] != 8 || file[28] != 0 || wide != tall)
+        {
+            throw new InvalidDataException("not a picture of this kind");
+        }
+
+        using var packed = new MemoryStream();
+
+        for (var i = 8; i < file.Length; i += At(i) + 12)
+        {
+            if (file[i + 4] == 'I' && file[i + 5] == 'D' && file[i + 6] == 'A' && file[i + 7] == 'T')
+            {
+                packed.Write(file, i + 8, At(i));
+            }
+        }
+
+        packed.Position = 0;
+        using var open = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionMode.Decompress);
+        using var all = new MemoryStream();
+        open.CopyTo(all);
+        var raw = all.GetBuffer();
+        var row = wide * many;
+        var dots = new byte[wide * tall * 4];
+        byte[] line = new byte[row], over = new byte[row];
+
+        for (var y = 0; y < tall; y++)
+        {
+            var from = y * (row + 1);
+
+            for (var x = 0; x < row; x++)
+            {
+                int left = x >= many ? line[x - many] : 0, up = over[x], corner = x >= many ? over[x - many] : 0;
+                var guess = left + up - corner;
+                int dl = Math.Abs(guess - left), du = Math.Abs(guess - up), dc = Math.Abs(guess - corner);
+                line[x] = (byte)(raw[from + 1 + x] + raw[from] switch { 1 => left, 2 => up, 3 => (left + up) / 2, 4 => dl <= du && dl <= dc ? left : du <= dc ? up : corner, _ => 0 });
+            }
+
+            for (var x = 0; x < wide; x++)
+            {
+                for (var c = 0; c < 4; c++)
+                {
+                    dots[(y * wide + x) * 4 + c] = c < many ? line[x * many + c] : (byte)255;
+                }
+            }
+
+            (line, over) = (over, line);
+        }
+
+        return (dots, wide);
     }
 
     static byte Byte(double linear) => (byte)Math.Max(0, Math.Min(255, Math.Pow(Math.Max(0, linear), 1 / 2.2) * 255 + 0.5));

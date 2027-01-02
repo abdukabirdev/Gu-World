@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using GuWorld.Actors;
+using GuWorld.Core.Gen;
 using GuWorld.Core.Living;
 using GuWorld.Fx;
 using UnityEngine;
@@ -42,8 +43,11 @@ namespace GuWorld.World
             fx.Loose = new Debris { Falls = fx.Falls };
             fx.chips = fx.Solid("Chips", solid, Splinter(), (int)(160 * much), 1.4f);
             fx.shards = fx.Solid("Shards", solid, Lump(7), (int)(160 * much), 1.5f);
-            fx.leaves = fx.Solid("Leaves", solid, Leaf(), (int)(320 * much), 0.07f);
-            fx.dust = fx.Soft("Dust", veil, (int)(160 * much), 0.01f, 1.8f);
+            var thin = new Material(solid) { name = "Leaves in the air" };
+            thin.SetFloat("_Through", 0.8f);
+            fx.leaves = fx.Solid("Leaves", thin, Leaf(), (int)(320 * much), 0.07f);
+            // (Ragged like the smoke: round and soft, its puffs hung in the sky as brown squares.)
+            fx.dust = fx.Ragged(fx.Soft("Dust", Models.Glow(Color.white, false, Blaze.Smoke), (int)(160 * much), 0.01f, 1.8f));
             // Thrown up in a moment, it hangs after that.
             var held = fx.dust.limitVelocityOverLifetime;
             held.enabled = true;
@@ -435,7 +439,7 @@ namespace GuWorld.World
                 var speed = low ? new Vector3(around.x, 0, around.y).normalized * Random.Range(3, 6.5f) + Vector3.up * 0.5f : new Vector3(around.x * (0.6f + 2.4f * high), 2 + 9 * high, around.y * (0.6f + 2.4f * high));
                 // Dust in the sun is lighter than the earth it comes from: darker it hung in the sky as smoke.
                 var colour = Color.Lerp(earth * 0.85f, Color.Lerp(earth, Color.white, 0.25f), Random.value) * day;
-                colour.a = low ? 0.42f : 0.62f;
+                colour.a = low ? 0.36f : 0.45f;
                 One(dust, at + new Vector3(around.x * radius * 0.5f, 0.2f + high * 0.5f, around.y * radius * 0.5f), speed * (0.6f + 0.4f * burst), radius * Random.Range(1.2f, 2.3f), Random.Range(1.3f, 3), colour);
             }
         }
@@ -461,14 +465,39 @@ namespace GuWorld.World
             }
         }
 
-        static Color LeafOf(Matter wood) => wood == Matter.Pine ? Models.Rgb(0x4E6B34) : wood == Matter.Bamboo ? Models.Rgb(0x86A24A) : wood == Matter.DeadWood ? Models.Rgb(0x7A5F3E) : Models.Rgb(0x6E8F3C);
+        // In the full sun they come out twice as bright as they are told here: the green of a crown, not of a lime.
+        static Color LeafOf(Matter wood) => wood == Matter.Pine ? Models.Rgb(0x2C4021) : wood == Matter.Bamboo ? Models.Rgb(0x4F6431) : wood == Matter.DeadWood ? Models.Rgb(0x4A3822) : Models.Rgb(0x405827);
 
-        /// <summary>Leaves shaken down round a point; `amount` 0–1.</summary>
-        public void Leaves(Vector3 at, float amount, Matter wood)
+        /// <summary>A green leaf of what is called so as this day of the year has it, and how many of them are left to fly (0–1): off a red maple come red ones, off a bare one none. `number`: the tree's own (<see cref="Climate.NumberOf"/>).</summary>
+        static (Color colour, float left) Turned(Color green, string kind, float height, float number)
         {
+            var leafy = Massif.On && kind != null ? Climate.LeafyOf(kind) : -1;
+
+            if (leafy < 0)
+            {
+                return (green, 1);
+            }
+
+            var c = green.linear;
+            var (left, now) = Climate.Leaf((Climate.Leafy)leafy, Seasons.D, height, number, (c.r, c.g, c.b));
+
+            return (new Color(now.r, now.g, now.b).gamma, left);
+        }
+
+        /// <summary>Leaves shaken down round a point; `amount` 0–1, `kind`: the tree's model by name, `scale`: how large it stands.</summary>
+        public void Leaves(Vector3 at, float amount, Matter wood, string kind = null, float scale = 1)
+        {
+            var colour = LeafOf(wood);
+
             if (wood == Matter.DeadWood)
             {
                 amount *= 0.2f;
+            }
+            else
+            {
+                float left;
+                (colour, left) = Turned(colour, kind, at.y, Climate.NumberOf(scale));
+                amount *= left;
             }
 
             var n = Mathf.Clamp((int)(amount * 40), 0, 60);
@@ -476,7 +505,7 @@ namespace GuWorld.World
             for (var i = 0; i < n; i++)
             {
                 var from = Random.insideUnitSphere * 2.4f;
-                One(leaves, at + new Vector3(from.x, Mathf.Abs(from.y), from.z), Random.insideUnitSphere * 1.4f, Random.Range(0.07f, 0.14f), Random.Range(3.5f, 7), Vary(LeafOf(wood), 0.28f), 200);
+                One(leaves, at + new Vector3(from.x, Mathf.Abs(from.y), from.z), Random.insideUnitSphere * 1.4f, Random.Range(0.07f, 0.14f), Random.Range(3.5f, 7), Vary(colour, 0.28f), 200);
             }
         }
 
@@ -485,14 +514,14 @@ namespace GuWorld.World
         {
             switch (bush)
             {
-                case "Azalea": return (0x4F6A36, 0xC2557F, 0.30f);
-                case "Wild_Rose": return (0x56703A, 0xE3C3CB, 0.22f);
-                case "Red_Berry": return (0x5A7038, 0xA8281F, 0.15f);
-                case "Dwarf_Bamboo": return (0x7C9648, 0xA9A560, 0.2f);
-                case "Bare_Thicket": return (0x8A7350, 0x6E5A40, 0.5f);
-                case "Shrub_Low": return (0x5F7A34, 0x7A8A3E, 0.3f);
-                case "Shrub_Tall": return (0x557536, 0x6E8A40, 0.3f);
-                default: return (0x56732F, 0x748C3E, 0.3f);
+                case "Azalea": return (0x304121, 0xC2557F, 0.30f);
+                case "Wild_Rose": return (0x344524, 0xE3C3CB, 0.22f);
+                case "Red_Berry": return (0x374522, 0xA8281F, 0.15f);
+                case "Dwarf_Bamboo": return (0x4C5C2C, 0x676539, 0.2f);
+                case "Bare_Thicket": return (0x544631, 0x433727, 0.5f);
+                case "Shrub_Low": return (0x3A4B20, 0x4A5426, 0.3f);
+                case "Shrub_Tall": return (0x344821, 0x435427, 0.3f);
+                default: return (0x34461D, 0x475626, 0.3f);
             }
         }
 
@@ -500,13 +529,14 @@ namespace GuWorld.World
         public void Foliage(Vector3 at, float reach, int count, string bush, Vector3 carried)
         {
             var (leaf, bloom, share) = LookOf(bush);
+            var (green, _) = Turned(Models.Rgb(leaf), bush, at.y, 0.5f);
             var n = (int)(Mathf.Min(count, 90) * (Quality.Level >= 2 ? 1 : Quality.Level == 1 ? 0.75f : 0.4f));
 
             for (var i = 0; i < n; i++)
             {
                 var from = Random.insideUnitSphere * reach;
                 var speed = from.normalized * Random.Range(0.4f, 2) + carried * Random.Range(0.2f, 1) + Vector3.up * Random.Range(0.3f, 1.8f);
-                One(leaves, at + new Vector3(from.x, from.y * 0.7f, from.z), speed, Random.Range(0.045f, 0.09f), Random.Range(2.5f, 6), Vary(Models.Rgb(Random.value < share ? bloom : leaf), 0.22f), 260);
+                One(leaves, at + new Vector3(from.x, from.y * 0.7f, from.z), speed, Random.Range(0.045f, 0.09f), Random.Range(2.5f, 6), Vary(Random.value < share ? Models.Rgb(bloom) : green, 0.22f), 260);
             }
         }
 
@@ -532,7 +562,7 @@ namespace GuWorld.World
             for (var i = 0; i < n; i++)
             {
                 var around = Random.insideUnitCircle * h.Radius;
-                One(leaves, at + new Vector3(around.x, 0.3f, around.y), way * Random.Range(0.5f, 2.5f) + Vector3.up * Random.Range(1, 2.4f), Random.Range(0.06f, 0.12f), Random.Range(1.4f, 2.6f), Vary(Models.Rgb(0x6F8F3A), 0.25f), 400);
+                One(leaves, at + new Vector3(around.x, 0.3f, around.y), way * Random.Range(0.5f, 2.5f) + Vector3.up * Random.Range(1, 2.4f), Random.Range(0.06f, 0.12f), Random.Range(1.4f, 2.6f), Vary(Models.Rgb(0x445724), 0.25f), 400);
             }
         }
 
@@ -1274,7 +1304,11 @@ namespace GuWorld.World
 
         static Mesh Splinter() => Flat("Splinter", new[] { new Vector3(-0.5f, 0, 0), new Vector3(0, 0.10f, 0.13f), new Vector3(0.55f, 0.02f, 0), new Vector3(0, -0.08f, -0.12f) }, new[] { 0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2 }, 1);
 
-        static Mesh Leaf() => Flat("Leaf", new[] { new Vector3(-0.5f, 0, 0), new Vector3(0, 0.06f, 0.24f), new Vector3(0.5f, 0, 0), new Vector3(0, 0.06f, -0.24f) }, new[] { 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 }, 1);
+        // Broadest behind its middle, folded along its vein, its tip bent down. Of four corners it was a green tile in the air.
+        static Mesh Leaf() => Flat("Leaf", new[]
+        {
+            new Vector3(-0.50f, 0, 0), new Vector3(-0.15f, 0.06f, 0.20f), new Vector3(0.20f, 0.04f, 0.17f), new Vector3(0.50f, -0.06f, 0), new Vector3(0.20f, 0.04f, -0.17f), new Vector3(-0.15f, 0.06f, -0.20f),
+        }, new[] { 0, 1, 3, 1, 2, 3, 0, 3, 5, 5, 3, 4, 0, 3, 1, 1, 3, 2, 0, 5, 3, 5, 4, 3 }, 1);
 
         /// <summary>A mesh of flat faces, white, for the particle's own colour to tint.</summary>
         static Mesh Flat(string name, Vector3[] points, int[] faces, float scale)

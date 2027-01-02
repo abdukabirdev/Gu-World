@@ -13,6 +13,7 @@ namespace GuWorld.Core.Gen
     public sealed class Waters
     {
         public const float Step = 6;
+        /// <summary>So far from its middle a river is known of; a broader one (the Yellow Dragon is half a kilometre of water) some fifty metres beyond its banks.</summary>
         public const float Reach = 80;
 
         public sealed class River
@@ -22,6 +23,30 @@ namespace GuWorld.Core.Gen
             public List<float> Levels = new List<float>();
             public List<float> Widths = new List<float>();
             public float Length;
+            /// <summary>How broad it is where it is broadest.</summary>
+            public float Widest;
+            /// <summary>The corners of what the river runs through, its banks left out.</summary>
+            public Vec2 Low = new Vec2(float.MaxValue, float.MaxValue), High = new Vec2(float.MinValue, float.MinValue);
+
+            /// <summary>Whether any of its points may lie in a square, or that near it: what looks along every river asks this first.</summary>
+            public bool Near(float x0, float z0, float side, float off)
+            {
+                return Low.X < x0 + side + off && High.X >= x0 - off && Low.Z < z0 + side + off && High.Z >= z0 - off;
+            }
+
+            public void Bound()
+            {
+                foreach (var w in Widths)
+                {
+                    Widest = Math.Max(Widest, w);
+                }
+
+                foreach (var p in Points)
+                {
+                    Low = new Vec2(Math.Min(Low.X, p.X), Math.Min(Low.Z, p.Z));
+                    High = new Vec2(Math.Max(High.X, p.X), Math.Max(High.Z, p.Z));
+                }
+            }
         }
 
         public struct Fall
@@ -36,6 +61,9 @@ namespace GuWorld.Core.Gen
 
         public struct Pool
         {
+            /// <summary>So many metres past its radius the land has come out of its water all round, in spring as well: so far its face is drawn and known.</summary>
+            public const float Rim = 9;
+
             public Vec2 At;
             public float Radius;
             public float Level;
@@ -43,8 +71,10 @@ namespace GuWorld.Core.Gen
 
         public readonly List<River> Rivers = new List<River>();
         public readonly List<Fall> Falls = new List<Fall>();
+        /// <summary>Where the bare mountain's brooks come down a wall of rock by more than a dozen metres: small falls, with a mist at their foot. The great one is in <see cref="Falls"/>.</summary>
+        public readonly List<Fall> Steps = new List<Fall>();
         public readonly List<Pool> Pools = new List<Pool>();
-        readonly SegmentIndex index = new SegmentIndex(Regions.Half, 64, Reach);
+        readonly SegmentIndex index = new SegmentIndex(Regions.Edge, 64, Reach);
 
         public Waters(Land land)
         {
@@ -64,6 +94,7 @@ namespace GuWorld.Core.Gen
             foreach (var def in order)
             {
                 var river = Build(def, land, noise);
+                river.Bound();
                 index.Add(river.Points, Rivers.Count);
                 Rivers.Add(river);
             }
@@ -103,8 +134,32 @@ namespace GuWorld.Core.Gen
                 }
 
                 river.Length = Lines.Length(river.Points);
-                index.Add(river.Points, Rivers.Count);
+                river.Bound();
+                index.Add(river.Points, Rivers.Count, river.Widths);
                 Rivers.Add(river);
+                float Lean(int k) => (river.Levels[k] - river.Levels[k + 1]) / Math.Max(0.1f, Vec2.Distance(river.Points[k], river.Points[k + 1]));
+
+                for (var i = 0; i + 1 < count; i++)
+                {
+                    if (Lean(i) <= 0.8f)
+                    {
+                        continue;
+                    }
+
+                    var foot = i + 1;
+
+                    while (foot + 1 < count && Lean(foot) > 0.55f)
+                    {
+                        foot++;
+                    }
+
+                    if (river.Levels[i] - river.Levels[foot] > 12 && Vec2.Distance(river.Points[i], Massif.Lip) > 60)
+                    {
+                        Steps.Add(new Fall { River = course.Name, Lip = river.Points[i], Foot = river.Points[foot], Top = river.Levels[i], Bottom = river.Levels[foot], Width = river.Widths[i] });
+                    }
+
+                    i = foot;
+                }
             }
 
             Falls.Add(new Fall { River = "Upper", Lip = Massif.Lip, Foot = Massif.Foot, Top = Massif.LipLevel, Bottom = Massif.PoolLevel, Width = Massif.FallWidth });

@@ -5,6 +5,7 @@
 // with the light of its own 8 m heights. Set once for all by Scripts/World/Mountain/MountainScene.
 #ifndef GU_MOUNTAIN_INCLUDED
 #define GU_MOUNTAIN_INCLUDED
+#include "Noise.hlsl"
 
 TEXTURE2D(_GuM0); SAMPLER(sampler_GuM0);
 TEXTURE2D(_GuM1);
@@ -63,23 +64,17 @@ TEXTURE2D(_GuDenMap);
 float4 _GuDen;
 float4 _GuDenSheet;
 
-#define GU_HALF 8000.0
+// Half the map's side, metres (MountainScene tells it).
+float _GuHalf;
+#define GU_HALF _GuHalf
 
+// The number of one cell, or of any other place that asks for one of its own.
 float GuCell(float2 p)
 {
     p = frac(p * float2(0.1031, 0.1030));
     p += dot(p, p.yx + 33.33);
 
     return frac((p.x + p.y) * p.x);
-}
-
-float GuPatch(float2 p)
-{
-    float2 i = floor(p);
-    float2 f = frac(p);
-    f = f * f * (3 - 2 * f);
-
-    return lerp(lerp(GuCell(i), GuCell(i + float2(1, 0)), f.x), lerp(GuCell(i + float2(0, 1)), GuCell(i + 1), f.x), f.y);
 }
 
 // The spray of the great fall: round its pool all is wet for ever.
@@ -183,7 +178,10 @@ half GuHaze(float3 at)
     // Linear fog's own numbers: the share of what is seen = far * z + w.
     float lin = saturate(1 - (far * unity_FogParams.z + unity_FogParams.w));
     float reach = -1 / min(-1e-6, unity_FogParams.z);
-    float thin = 1 - exp(-1.1 * max(0, far - (unity_FogParams.w - 1) * reach) / reach);
+    // From above the summit one looks down through thin air: the whole massif lies there, only the edge of it is lost in the blue.
+    float over = saturate((_WorldSpaceCameraPos.y - 2500) / 2500);
+    float thin = 1 - exp(-1.1 * (1 - 0.6 * over) * max(0, far - (unity_FogParams.w - 1) * reach) / reach);
+    thin = max(thin, over * smoothstep(18000, 34000, far));
     // The air is thinner over the peaks.
     thin *= 1 - 0.35 * saturate((at.y - 300) / 1800);
 
@@ -247,15 +245,6 @@ half GuSnowMuch(float depth)
 half3 GuSnowy(half bright)
 {
     return half3(0.87, 0.925, 1) * bright / (1 + 0.24 * dot(_MainLightColor.rgb, half3(0.3, 0.59, 0.11)));
-}
-
-// The noise of GuPatch with how it leans: its value (x), its slope along both sides of `p` (y, z).
-float3 GuPatchLean(float2 p)
-{
-    float2 i = floor(p), f = frac(p), u = f * f * (3 - 2 * f), d = 6 * f * (1 - f);
-    float a = GuCell(i), b = GuCell(i + float2(1, 0)), c = GuCell(i + float2(0, 1)), e = a - b - c + GuCell(i + 1);
-
-    return float3(a + (b - a) * u.x + (c - a) * u.y + e * u.x * u.y, d * (float2(b - a, c - a) + e * u.yx));
 }
 
 // What the wind makes of deep snow: long low drifts across its way, smaller ones on them from two hundred metres on, ripples at one's feet.
@@ -343,8 +332,17 @@ half GuSnowLand(float3 at, half up, out half deep)
         snow = lerp(snow, smoothstep(0.40, 0.60, snow + (torn - 0.5) * 0.9), close);
     }
 
-    // Near by, a facet that hangs over or stands upright is bare.
-    snow *= lerp(smoothstep(0.02, 0.30, up), 1, saturate((d - 120) / 400));
+    // Farther off it is torn as well, in patches as large as are still seen there (finer ones would only flicker): left soft, it looked out of focus.
+    half mid = saturate((1100 - d) / 500) * (1 - close);
+
+    [branch] if (mid > 0 && snow > 0.004 && snow < 0.996)
+    {
+        half torn = GuPatch(at.xz * 0.42) * 0.45 + lerp(0.5, GuPatch(at.xz * 1.7), saturate((700 - d) / 350)) * 0.35 + lerp(0.5, GuPatch(at.xz * 5.3), saturate((300 - d) / 150)) * 0.20;
+        snow = lerp(snow, smoothstep(0.43, 0.57, snow + (torn - 0.5) * 0.95), mid);
+    }
+
+    // Steeper than fifty-five degrees none of it holds; from afar that is not asked, or the peak would be striped.
+    snow *= lerp(1, smoothstep(0.42, 0.56, up), saturate((700 - d) / 400));
     deep = snow * saturate(lies - 0.35);
 
     return snow;
@@ -374,10 +372,24 @@ struct GuFace
     half2 lie;
     // How much of the shine any ground has it keeps: loose black soil has next to none.
     half gleam;
+    // How much of it is a wood's floor: there crowns stand over it.
+    half roof;
 };
 
 // The rock of Qing Mao is grey and cold: its pictures were taken in warm light, and looked like sand.
 static const half3 GU_ROCK = half3(0.76, 0.84, 0.92);
+
+// What kind of rock the mountain is made of there: its hue over the grey of the pictures (rgb, one half: none) and how many of its beds are dark (w).
+// Pale limestone, grey granite, dark slate, reddish sandstone: one kind goes over into another within some hundred metres.
+TEXTURE2D(_GuRockKind);
+
+half4 GuRockKind(float3 at)
+{
+    return SAMPLE_TEXTURE2D_LOD(_GuRockKind, gu_trilinear_repeat_sampler, clamp(at.xz / (GU_HALF * 2) + 0.5, 0.001, 0.999), 0);
+}
+
+// How dark a dark bed is.
+#define GU_BED_DARK 0.38
 
 // What the time of the year makes of a colour of full summer, by what grows there (`of`: turf, broad trees, maples, each its share) and how high up:
 // in the woods from above or from below.
@@ -423,6 +435,21 @@ half3 GuAfar(float3 at, out half3 normal)
     // Its dots are eight metres: nearer than a kilometre or two the layers' own pictures, many times enlarged, give back the grain.
     float near = saturate((3400 - d) / 2400);
 
+    // Great walls are built of beds and streaked by what runs down them: without that the peak, from two or three kilometres, was as smooth as clay.
+    half sheer = smoothstep(0.88, 0.66, normal.y) * smoothstep(200, 700, d);
+
+    [branch] if (sheer > 0.01)
+    {
+        float2 wall = abs(normal.x) > abs(normal.z) ? at.zy : at.xy;
+        half fold = GuPatch(at.xz * 0.0031);
+        float lie = at.y + dot(at.xz, float2(0.13, 0.08)) + fold * 60 + GuPatch(at.xz * 0.014 + 7) * 14 + GuPatch(wall * 0.05 + 3) * 6;
+        half beds = GuPatch(float2(lie * 0.030, 0.5)) * 0.6 + GuPatch(float2(lie * 0.095, 7.5)) * 0.4;
+        half shown = smoothstep(0.30, 0.60, GuPatch(float2(lie * 0.010 + 40, fold * 4 + (at.x - at.z) * 0.0035)));
+        half stain = GuPatch(float2(wall.x * 0.040 + GuPatch(wall * 0.011 + 5) * 1.6, wall.y * 0.0055)) * 0.6 + GuPatch(float2(wall.x * 0.11 + 21, wall.y * 0.014 + 2)) * 0.4;
+        half great = SAMPLE_TEXTURE2D(_GuM2, gu_trilinear_repeat_sampler, mul(float2x2(0.79, -0.61, 0.61, 0.79), wall) / 310).g / max(0.02, SAMPLE_TEXTURE2D_LOD(_GuM2, gu_trilinear_repeat_sampler, float2(0.5, 0.5), 9).g);
+        c *= (1 - 0.22 * smoothstep(0.48, 0.68, beds) * shown * sheer) * (1 + (stain - 0.5) * 0.55 * sheer) * (1 + (clamp(great, 0.4, 1.8) - 1) * 0.40 * sheer * (1 - 0.65 * near));
+    }
+
     [branch] if (near > 0)
     {
         c *= 1 + near * ((GuPatch(at.xz * 0.19) - 0.5) * 0.35 + (GuPatch(at.xz * 0.055) - 0.5) * 0.35);
@@ -434,10 +461,15 @@ half3 GuAfar(float3 at, out half3 normal)
 
         [branch] if (steep > 0.01)
         {
-            // Rock from the side it faces: its cracks and its relief.
+            // Rock from the side it faces: its cracks and its relief. In two sizes as well, one turned: a single one hung the wall by the great fall in even folds, like a curtain.
             float2 side = abs(normal.x) > abs(normal.z) ? at.zy : at.xy;
-            half hard = SAMPLE_TEXTURE2D(_GuM2, gu_trilinear_repeat_sampler, side / 46).g / max(0.02, SAMPLE_TEXTURE2D_LOD(_GuM2, gu_trilinear_repeat_sampler, float2(0.5, 0.5), 9).g);
+            const float2x2 round = float2x2(0.79, -0.61, 0.61, 0.79);
+            float2 wide = mul(round, side) / 117;
+            half turn = 0.3 + 0.7 * smoothstep(0.36, 0.64, GuPatch(side * 0.0125 + 3.1) * 0.65 + GuPatch(side * 0.041 + 9) * 0.35);
+            half hard = lerp(SAMPLE_TEXTURE2D(_GuM2, gu_trilinear_repeat_sampler, side / 46).g, SAMPLE_TEXTURE2D(_GuM2, gu_trilinear_repeat_sampler, wide).g, turn);
+            hard /= max(0.02, SAMPLE_TEXTURE2D_LOD(_GuM2, gu_trilinear_repeat_sampler, float2(0.5, 0.5), 9).g);
             half2 bump = UnpackNormal(SAMPLE_TEXTURE2D(_GuN2, gu_trilinear_repeat_sampler, side / 46)).xy;
+            bump = lerp(bump, mul(UnpackNormal(SAMPLE_TEXTURE2D(_GuN2, gu_trilinear_repeat_sampler, wide)).xy, (half2x2)round), turn);
             grain = lerp(soft, hard, steep);
             half3 along = abs(normal.x) > abs(normal.z) ? half3(0, bump.y, bump.x) : half3(bump.x, bump.y, 0);
             normal = normalize(normal + along * (1.5 * steep * near));
@@ -465,16 +497,8 @@ TEXTURE2D_ARRAY(_GuEarths); SAMPLER(sampler_GuEarths);
 TEXTURE2D_ARRAY(_GuEarthReliefs);
 #endif
 
-// Sand that lies level. Its picture is of a cut through it, in slanting layers that do not run on from one tile to the next: laid flat it was a floor of boards
-// with a seam across them every few steps. Here only the grain of it is taken, each layer is brought to the tone of them all, and every other tile is turned over.
-half3 GuSandLevel(float2 uv, float2 dx, float2 dy)
-{
-    uv = abs(frac(uv * 0.5) * 2 - 1);
-    float blurred = max(4.5, 10 + 0.5 * log2(max(1e-12, max(dot(dx, dx), dot(dy, dy)))));
-    half3 layer = SAMPLE_TEXTURE2D_ARRAY_LOD(_GuEarths, sampler_GuEarths, uv, 4, blurred).rgb, all = SAMPLE_TEXTURE2D_ARRAY_LOD(_GuEarths, sampler_GuEarths, float2(0.5, 0.5), 4, 10).rgb;
-
-    return SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarths, sampler_GuEarths, uv, 4, dx, dy).rgb / max(0.02, layer) * all;
-}
+// Sand that lies level has a picture of its own, the last in the arrays (EarthLook): the other is of a cut through it, in slanting layers, and laid flat it was a floor of boards.
+#define GU_SAND_TOP 13
 
 // `hue`: what the time of the year makes of its colour (it takes no more and no less of the ground for that).
 void GuLay(inout half4 sum, inout half2 lie, inout half all, float share, half4 c, half4 packed, half strong, half shine, half3 hue)
@@ -513,6 +537,16 @@ void GuWall(float2 p, float2 px, float2 py, out half4 c, out half2 n)
     }
 }
 
+// At arm's length a dot of these pictures is as large as a finger-nail. The same picture once more, several times finer and turned, gives the stone and
+// the turf their grain back: how much lighter or darker than the whole it is at `p` (`size`: its side there, metres).
+half GuGrain(TEXTURE2D_PARAM(map, sam), float2 p, float2 px, float2 py, float size)
+{
+    const float2x2 round = float2x2(0.79, -0.61, 0.61, 0.79);
+    half fine = SAMPLE_TEXTURE2D_GRAD(map, sam, mul(round, p) / size, mul(round, px) / size, mul(round, py) / size).g;
+
+    return clamp(fine / max(0.02, SAMPLE_TEXTURE2D_LOD(map, gu_trilinear_repeat_sampler, float2(0.5, 0.5), 9).g), 0.25, 2.2) - 1;
+}
+
 // The near face by its weights: a is grass, floor, rock, scree; b moss, soil, mud. `away` is the same place from the eye: far from the middle of the map
 // `at` is told too roughly for the steps from dot to dot.
 GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
@@ -528,6 +562,7 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
     half all = 0.0001;
     bool year = _GuYear.w > 0.5;
     half3 turf = year ? _GuEarthHue.rgb : half3(1, 1, 1);
+    half close = 1 - smoothstep(2, 7, length(away));
 
     [branch] if (a.x > 0.01)
     {
@@ -541,6 +576,8 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
             meadow = lerp(meadow, SAMPLE_TEXTURE2D_GRAD(_GuM0, sampler_GuM0, mul(round, at.xz) / 15.7, mul(round, dx) / 15.7, mul(round, dy) / 15.7), wide);
         }
 
+        [branch] if (close > 0.01) { meadow.rgb *= 1 + 0.6 * close * GuGrain(TEXTURE2D_ARGS(_GuM0, sampler_GuM0), at.xz, dx, dy, 1.16); }
+
         GuLay(sum, lie, all, a.x, meadow, GU_TAKE(_GuN0, sampler_GuN0, 4.3), 0.7, 0.05, turf);
     }
 
@@ -553,15 +590,28 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
         [branch] if (rolled < 0.99)
         {
             half4 scree = GU_TAKE(_GuM3, sampler_GuM0, 5.2);
+            // As with the grass: from some way off its stones stood in rows, the same ones again and again. A larger and turned one lies over it there.
+            half wide = smoothstep(12, 48, length(away)) * 0.66;
+
+            [branch] if (wide > 0.01)
+            {
+                const float2x2 round = float2x2(0.79, -0.61, 0.61, 0.79);
+                scree = lerp(scree, SAMPLE_TEXTURE2D_GRAD(_GuM3, sampler_GuM0, mul(round, at.xz) / 14.3, mul(round, dx) / 14.3, mul(round, dy) / 14.3), wide);
+            }
+
             // The great white slabs of that picture came again and again in a row, like sheets of paper laid out.
-            scree.rgb /= 1 + 2.6 * max(0, dot(scree.rgb, half3(0.3, 0.59, 0.11)) - 0.20);
-            GuLay(sum, lie, all, a.w * (1 - rolled), scree, GU_TAKE(_GuN3, sampler_GuN0, 5.2), 1.1, 0.12, year ? half3(0.87, 0.95, 1.11) : half3(1, 1, 1));
+            scree.rgb /= 1 + 4.0 * max(0, dot(scree.rgb, half3(0.3, 0.59, 0.11)) - 0.20);
+
+            [branch] if (close > 0.01) { scree.rgb *= 1 + 0.7 * close * GuGrain(TEXTURE2D_ARGS(_GuM2, sampler_GuM0), at.xz, dx, dy, 1.42); }
+
+            GuLay(sum, lie, all, a.w * (1 - rolled), scree, GU_TAKE(_GuN3, sampler_GuN0, 5.2), 1.1 * (1 - 0.8 * wide), 0.12, year ? half3(0.87, 0.95, 1.11) : half3(1, 1, 1));
         }
 
         [branch] if (rolled > 0.01)
         {
             // Pebbles, and sand in the quiet places; wet along the water.
-            half sandy = smoothstep(0.50, 0.60, GuPatch(at.xz * 0.11 + 5) * 0.72 + GuPatch(at.xz * 0.7) * 0.28);
+            // Sand lies where the ground is nearly level, up to some eighteen degrees; on the sheer rock of a fall it hung like paint.
+            half sandy = smoothstep(0.50, 0.60, GuPatch(at.xz * 0.11 + 5) * 0.72 + GuPatch(at.xz * 0.7) * 0.28) * smoothstep(0.88, 0.95, normal.y);
             half wet = smoothstep(0.66, 0.84, a.w);
             half3 bank = 0;
             half2 leans = 0;
@@ -576,23 +626,18 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
             {
                 const float2x2 round = float2x2(0.34, -0.94, 0.94, 0.34);
                 float2 p = mul(round, at.xz);
-                half3 sand = GuSandLevel(p / 2.6, mul(round, dx) / 2.6, mul(round, dy) / 2.6) * (0.90 + 0.20 * GuPatch(p * 0.43 + 3));
-                // Under the water it is combed into ripples, half a foot apart, which bend and run into one another; higher up the wind has smoothed them.
-                half combed = sandy * smoothstep(0.35, 0.95, wet) * saturate(1.6 - 40 * max(length(dx), length(dy))) * smoothstep(0.30, 0.60, GuPatch(p * 0.37 + 11));
-
-                [branch] if (combed > 0.01)
-                {
-                    half2 wave;
-                    sincos(6.2832 * (p.x / 0.14 + 0.9 * sin(p.y * 1.7 + 2.3 * GuPatch(p * 0.6)) + 2.2 * GuPatch(p * 0.9 + 5)), wave.x, wave.y);
-                    sand *= 1 + 0.10 * combed * wave.x;
-                    leans += half2(0.34, -0.94) * (0.30 * combed * wave.y);
-                }
-
-                bank += sand * half3(0.74, 0.76, 0.80) * sandy;
+                float2 px = mul(round, dx) / 2.6, py = mul(round, dy) / 2.6;
+                half3 sand = SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarths, sampler_GuEarths, p / 2.6, GU_SAND_TOP, px, py).rgb * (0.90 + 0.20 * GuPatch(p * 0.43 + 3));
+                // The water has combed it into ripples; higher up the wind has smoothed them.
+                half2 combed = (SAMPLE_TEXTURE2D_ARRAY_GRAD(_GuEarthReliefs, sampler_GuEarths, p / 2.6, GU_SAND_TOP, px, py).xy * 2 - 1) * (sandy * lerp(0.45, 1, wet));
+                leans += half2(0.34, -0.94) * combed.x + half2(0.94, 0.34) * combed.y;
+                // Ground from the mountain's grey rock, it is greyer than the picture.
+                bank += sand * half3(0.64, 0.72, 0.90) * sandy;
             }
 
             bank *= lerp(0.86, 0.52, wet);
-            half k = a.w * rolled * (0.12 + 2.6 * dot(bank, half3(0.3, 0.59, 0.11)));
+            // Where it is too steep for pebbles to lie, the rock that is there has the word.
+            half k = a.w * rolled * max(0.02, smoothstep(0.74, 0.84, normal.y)) * (0.12 + 2.6 * dot(bank, half3(0.3, 0.59, 0.11)));
             sum += half4(bank, lerp(0.16, 0.42, wet)) * k;
             lie += leans * k;
             all += k;
@@ -639,9 +684,22 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
             n += half2(t.x, t.y * sign(normal.z) * 0.6) * w.z;
         }
 
-        // Beds of paler and darker stone, one over another.
-        half bed = GuPatch(float2(at.y * 0.23 + GuPatch(at.xz * 0.02) * 3, 0.5)) - 0.5;
-        c.rgb *= (1 + bed * 0.35) * GU_ROCK;
+        [branch] if (close > 0.01)
+        {
+            bool top = w.y > max(w.x, w.z), aside = w.x > w.z;
+            c.rgb *= 1 + 0.75 * close * GuGrain(TEXTURE2D_ARGS(_GuM2, sampler_GuM0), top ? at.xz : aside ? at.zy : at.xy, top ? px.xz : aside ? px.zy : px.xy, top ? py.xz : aside ? py.zy : py.xy, 1.42);
+        }
+
+        // Beds of paler and darker stone, one over another: they dip and bend, and come out of the wall here and there, not in one line from end to end of it.
+        half fold = GuPatch(at.xz * 0.05);
+        float beds = at.y + dot(at.xz, float2(0.13, 0.08)) + fold * 3.1 + GuPatch(at.xz * 0.31 + 11) * 0.8;
+        half bed = GuPatch(float2(beds * 0.23, 0.5)) - 0.5;
+        half4 kind = GuRockKind(at);
+        half layer = GuPatch(float2(beds * 0.71, 3.5));
+        half shown = smoothstep(0.28, 0.62, GuPatch(float2(beds * 0.17 + 40, fold * 4 + (at.x - at.z) * 0.02)));
+        // The picture's own cracks and faces tear its edge (0.162: how light the picture is as a whole).
+        half dark = smoothstep(-0.14, 0.22, kind.a - layer + 0.22 * (clamp(c.g / 0.162, 0.4, 1.8) - 1)) * shown;
+        c.rgb *= (1 + bed * 0.55) * GU_ROCK * kind.rgb * 2 * (1 - GU_BED_DARK * dark);
         half light = dot(c.rgb, half3(0.3, 0.59, 0.11));
         half k = a.z * (0.12 + 2.6 * light);
         sum += half4(c.rgb, 0.16) * k;
@@ -651,6 +709,7 @@ GuFace GuNear(float3 at, float3 away, half3 normal, half4 a, half4 b)
 
     GuFace face;
     face.gleam = 1;
+    face.roof = a.y;
     face.albedo = sum.rgb / all;
     face.smooth = sum.a / all;
     face.lie = lie / all;
@@ -705,6 +764,8 @@ GuFace GuLandFace(float3 at, float3 away, half3 up, TEXTURE2D(first), TEXTURE2D(
     [branch] if (afar < 0.995)
     {
         face = GuNear(at, away, up, SAMPLE_TEXTURE2D_LOD(first, take, over, 0), SAMPLE_TEXTURE2D_LOD(second, take, over, 0));
+        // In the rain the water lies over its relief.
+        face.lie *= 1 - 0.55 * _GuCover.z;
         turned = normalize(half3(up.x + face.lie.x, up.y, up.z + face.lie.y));
     }
 
@@ -715,6 +776,7 @@ GuFace GuLandFace(float3 at, float3 away, half3 up, TEXTURE2D(first), TEXTURE2D(
         face.albedo = lerp(face.albedo, picture, afar);
         turned = normalize(lerp(turned, lies, afar));
         face.smooth *= 1 - afar;
+        face.roof *= 1 - afar;
         face.gleam = lerp(face.gleam, 1 - 0.7 * GuBog(at), afar);
     }
 
@@ -722,13 +784,17 @@ GuFace GuLandFace(float3 at, float3 away, half3 up, TEXTURE2D(first), TEXTURE2D(
 }
 
 // Rain darkens the ground and stands in its hollows; then the snow over all. `opened`: how much of the ground is dug up here (the snow that lay on it is
-// gone). Returns how deep the snow lies: how much of the relief under it is not seen.
-half GuWeather(float3 at, half3 normal, half opened, inout half3 albedo, inout half smooth)
+// gone); `roof`: how much of a wood's floor it is. Returns how deep the snow lies: how much of the relief under it is not seen.
+half GuWeather(float3 at, half3 normal, half opened, half roof, inout half3 albedo, inout half smooth)
 {
     [branch] if (_GuCover.z > 0.003)
     {
         albedo *= 1 - 0.38 * _GuCover.z;
-        smooth = lerp(smooth, 0.45 + 0.35 * smoothstep(0.55, 0.75, GuPatch(at.xz * 0.6)), _GuCover.z * saturate(normal.y * 1.4 - 0.4));
+        // Water stands only where the land is all but level (full under 2.5 degrees, none beyond 5), in pools with torn edges; a slope is merely wet.
+        half pool = smoothstep(0.58, 0.70, GuPatch(at.xz * 0.6) * 0.72 + GuPatch(at.xz * 2.9 + 4) * 0.28) * smoothstep(0.9962, 0.9990, normal.y);
+        albedo *= 1 - 0.30 * pool * _GuCover.z;
+        // Under the crowns a puddle has little of the sky to mirror: as bright as in the open it looked like old snow.
+        smooth = lerp(smooth, (0.28 + 0.50 * pool) * (1 - 0.45 * pool * roof), _GuCover.z * saturate(normal.y * 1.4 - 0.4));
     }
 
     half spray = GuSpray(at) * (1 - _GuCover.z);

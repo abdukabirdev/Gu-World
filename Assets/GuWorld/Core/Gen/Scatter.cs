@@ -162,7 +162,7 @@ namespace GuWorld.Core.Gen
                 {
                     var p = origin + new Vec2((i + rng.Value()) * Spacing, (j + rng.Value()) * Spacing);
 
-                    if (Math.Abs(p.X) > Regions.Half - 60 || Math.Abs(p.Z) > Regions.Half - 60)
+                    if (Math.Abs(p.X) > Regions.Edge - 60 || Math.Abs(p.Z) > Regions.Edge - 60)
                     {
                         continue;
                     }
@@ -305,7 +305,7 @@ namespace GuWorld.Core.Gen
                     var chance = rng.Value();
 
                     // The densest wood takes four places in ten: the rest need not ask the land.
-                    if (chance > 0.42f || Math.Abs(p.X) > Regions.Half - 60 || Math.Abs(p.Z) > Regions.Half - 60)
+                    if (chance > 0.42f || Math.Abs(p.X) > Regions.Edge - 60 || Math.Abs(p.Z) > Regions.Edge - 60)
                     {
                         continue;
                     }

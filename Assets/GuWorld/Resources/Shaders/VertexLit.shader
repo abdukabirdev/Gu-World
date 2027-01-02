@@ -14,6 +14,7 @@ Shader "GuWorld/VertexLit"
         _Ambient("Ambient share", Range(0, 2)) = 0.9
         _Sway("Sway in the wind (by height)", Range(0, 0.2)) = 0
         [Toggle] _Seen("Vertex colours as the eye sees them (from Blender)", Float) = 0
+        _Through("How much of the light comes through it (a leaf)", Range(0, 1)) = 0
         _Blooms("Petals: from which day of the year to which they are out (x, y); the fruits after them (z, w); nought: always", Vector) = (0, 0, 0, 0)
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
     }
@@ -34,6 +35,7 @@ Shader "GuWorld/VertexLit"
             half _Ambient;
             half _Sway;
             half _Seen;
+            half _Through;
             float4 _Blooms;
         CBUFFER_END
 
@@ -165,6 +167,13 @@ Shader "GuWorld/VertexLit"
                 half wrapped = saturate((lambert + _Wrap) / (1 + _Wrap));
                 half3 light = main.color * main.distanceAttenuation * input.fog.y * wrapped * lerp(0.35, 1, main.shadowAttenuation);
                 half3 ambient = max(half3(0, 0, 0), SampleSH(normal)) * _Ambient;
+
+                // A leaf in the air against the sky: the sun shines through it in its own colour. Lit from its near side alone it was a black speck.
+                [branch] if (_Through > 0.01)
+                {
+                    light += main.color * main.distanceAttenuation * input.fog.y * lerp(0.35, 1, main.shadowAttenuation) * (_Through * saturate(0.25 - lambert));
+                    ambient = max(ambient, _Through * max(half3(0, 0, 0), SampleSH(-normal)) * _Ambient);
+                }
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint pixelLightCount = GetAdditionalLightsCount();

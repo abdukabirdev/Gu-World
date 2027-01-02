@@ -84,6 +84,8 @@ namespace GuWorld.Core.Living
         float? Stream(float x, float z, float reach);
         /// <summary>How fast the stream runs at a point along x and z, metres a second, and how much of a frost's strength makes ice there: all of it on standing water, 0.8 on a brook, 0.6 on a great river, 0.3 under a fall.</summary>
         (float east, float north, float chill) Current(float x, float z);
+        /// <summary>How much earth the river at a place, or within reach of it, carries all the year: 1 the great yellow one, 0 any other.</summary>
+        float Silt(float x, float z, float reach);
         /// <summary>The number of the bed under a place: what lies there, from the top down (<see cref="Beds.All"/>).</summary>
         int Bed(float x, float z);
     }
@@ -160,7 +162,7 @@ namespace GuWorld.Core.Living
             Soil = new Soil(-landHalf, place.Bed) { Broken = (x, z) => Rocks.Over(x, z, Soil.Side).Count > 0 };
             Ice = new Ice(-landHalf);
             // The great river (the one a frost takes six tenths on) is yellow with loess, and what comes out of it is so too.
-            Flow = new Flow(-landHalf, place.Land, Ground, place.Stream, (x, z) => Soil.MatterAt(x, z)) { Carries = (x, z) => Math.Abs(place.Current(x, z).chill - 0.6f) < 0.01f ? 1 : 0 };
+            Flow = new Flow(-landHalf, place.Land, Ground, place.Stream, (x, z) => Soil.MatterAt(x, z)) { Carries = (x, z) => place.Silt(x, z, Flow.Full) };
             Fire = new Fire(Growth);
             Fire.BurntOut += cell =>
             {

@@ -943,7 +943,8 @@ namespace GuWorld.Core.Living
         /// </summary>
         /// <param name="fine">With its fibres standing out and sunk in, and its edges torn (to be seen, not to throw a shadow).</param>
         /// <param name="seared">Lightning ran down it: its middle is charred.</param>
-        public static (CutMesh below, CutMesh back, CutMesh front) Split(CutMesh mesh, bool[] card, TreeShape shape, float from, V3 across, out int grain, bool fine = false, bool seared = false, int seed = 0)
+        /// <param name="off">The halves have torn off their stump: each runs out to the bark's side like a splinter, the heart of it has stayed behind. (Cut level, they looked sawn.)</param>
+        public static (CutMesh below, CutMesh back, CutMesh front) Split(CutMesh mesh, bool[] card, TreeShape shape, float from, V3 across, out int grain, bool fine = false, bool seared = false, int seed = 0, bool off = false)
         {
             var at = Foot(shape, from);
             var (below, above, _) = Through(mesh, card, shape, at, new V3(0, 1, 0));
@@ -965,15 +966,28 @@ namespace GuWorld.Core.Living
             var beside = V3.Cross(new V3(0, 1, 0), across);
             var thick = shape.ThickAt(from);
             // Wood does not split by a ruler: the crack runs after the grain, a finger or two to this side and that.
-            var stray = fine ? Math.Min(0.035f, thick * 0.16f) : 0;
+            var stray = fine ? Math.Min(0.09f, thick * 0.16f) : 0;
             var (back, front, _) = MeshCut.Cut(above, at, plane, card, false, sides, -1, 0, fine
                 ? p => stray * (2 * Waver((p.Y - at.Y) * 1.9f, seed + (V3.Dot(p - at, beside) > 0 ? 7 : 3)) - 1)
                 : (Func<V3, float>)null);
 
+            if (off)
+            {
+                // All that grows on a half stays with it.
+                for (var i = 0; i < sides.Length; i++)
+                {
+                    sides[i] = 1;
+                }
+
+                var root = at + new V3(0, thick * 2.3f, 0);
+                back = MeshCut.Cut(back, root, new V3(0, 0.45f, 0) - plane * 0.9f, card, false, sides, grain, 1).above;
+                front = MeshCut.Cut(front, root, new V3(0, 0.45f, 0) + plane * 0.9f, card, false, sides, grain, 1).above;
+            }
+
             foreach (var half in new[] { back, front })
             {
                 half.Faces = rings;
-                Tuck(half, shape, at, half == front ? plane : plane * -1, fine ? Math.Min(0.085f, thick * 0.4f) : 0.012f);
+                Tuck(half, shape, at, half == front ? plane : plane * -1, fine ? Math.Min(0.15f, thick * 0.4f) : 0.012f);
 
                 if (fine)
                 {
@@ -1072,10 +1086,25 @@ namespace GuWorld.Core.Living
             var old = half.Parts[grain];
             var rims = new HashSet<(int, int)>();
             float left = 0, right = 0, top = 0, foot = 0;
+            // Corners are one by their place: where a second cut went through the face, its triangles do not share them any more.
+            var met = new Dictionary<(float, float, float), int>();
+            var same = new Dictionary<int, int>();
+
+            foreach (var v in old)
+            {
+                var p = half.At[v];
+
+                if (!met.TryGetValue((p.X, p.Y, p.Z), out var first))
+                {
+                    met[(p.X, p.Y, p.Z)] = first = v;
+                }
+
+                same[v] = first;
+            }
 
             for (var i = 0; i < old.Count; i++)
             {
-                int a = old[i], b = old[i - i % 3 + (i + 1) % 3];
+                int a = same[old[i]], b = same[old[i - i % 3 + (i + 1) % 3]];
 
                 if (!rims.Remove((b, a)))
                 {
@@ -1185,7 +1214,7 @@ namespace GuWorld.Core.Living
 
                 for (var c = 0; c < 3; c++)
                 {
-                    int a = old[i + c], b = old[i + (c + 1) % 3];
+                    int a = same[old[i + c]], b = same[old[i + (c + 1) % 3]];
                     rest.Add(new Corner { At = half.At[a], Rim = rims.Contains((a, b)) });
                     var aside = V3.Dot(half.At[a] - at, beside);
                     (from, to) = (Math.Min(from, aside), Math.Max(to, aside));

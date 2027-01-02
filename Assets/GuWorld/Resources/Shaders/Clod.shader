@@ -3,6 +3,12 @@
 // earth's number, how wet and how frozen it is, and a number of its own, by which no two show the same spot of the picture.
 Shader "GuWorld/Clod"
 {
+    Properties
+    {
+        // For what is not drawn by Clods (a hummock in the marsh): the same for all of them.
+        _Lump ("Earth, wet (less than nothing: dried), frozen, number", Vector) = (2, 0, 0, 0)
+    }
+
     SubShader
     {
         Tags { "RenderType" = "Opaque" "RenderPipeline" = "UniversalPipeline" "Queue" = "Geometry" }

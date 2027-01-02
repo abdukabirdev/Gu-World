@@ -31,7 +31,7 @@ Shader "GuWorld/Water"
         _Weed("Duckweed along its edges", Range(0, 1)) = 0
         _WeedTint("The duckweed from afar", Color) = (0.2, 0.26, 0.12, 1)
         _Sparks("How far the sun's sparks are spread", Range(0.02, 0.3)) = 0.098
-        _Muddy("Its foam takes of its own colour", Range(0, 1)) = 0
+        _Muddy("Full of soil: it has the colour and the light of earth, and is seen from any distance", Range(0, 1)) = 0
         [NoScaleOffset] _WeedMap("The duckweed, a metre of it", 2D) = "black" {}
     }
 
@@ -125,6 +125,11 @@ Shader "GuWorld/Water"
                 output.positionCS = position.positionCS;
                 output.positionWS = position.positionWS;
                 output.screen = ComputeScreenPos(position.positionCS);
+
+                // The far land is drawn in ever coarser pieces, and their corners stood out of the great river's face: far off it comes before what lies a hundredth nearer.
+                #if UNITY_REVERSED_Z
+                output.positionCS.z *= 1 + _Muddy * 0.012 * saturate((distance(position.positionWS, _WorldSpaceCameraPos) - 900) / 3000);
+                #endif
                 output.colour = input.colour;
                 output.uv = input.uv;
                 output.lean = half4(TransformObjectToWorldNormal(input.normalOS), ComputeFogFactor(position.positionCS.z));
@@ -132,29 +137,6 @@ Shader "GuWorld/Water"
             }
 
             // ---------------------------------------------------------------- Noise
-
-            // The mountain's own: it holds sixteen kilometres from the middle too. The one that stood here multiplied by hundreds, there was nothing
-            // left of a cell's number behind the point, and far from the middle every ripple and every fleck was drawn out into a stripe.
-            float Hash(float2 p)
-            {
-                return GuCell(p);
-            }
-
-            // Value noise with its gradient (for the surface's slope).
-            float3 NoiseGrad(float2 p)
-            {
-                float2 i = floor(p);
-                float2 f = frac(p);
-                float2 u = f * f * (3.0 - 2.0 * f);
-                float2 du = 6.0 * f * (1.0 - f);
-                float a = Hash(i);
-                float b = Hash(i + float2(1, 0));
-                float c = Hash(i + float2(0, 1));
-                float d = Hash(i + float2(1, 1));
-                float value = a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y;
-                float2 grad = du * (float2(b - a, c - a) + (a - b - c + d) * u.yx);
-                return float3(value, grad);
-            }
 
             // Waves: three octaves turned against each other; returns the slope (dh/dx, dh/dz).
             float2 Waves(float2 p)
@@ -165,8 +147,7 @@ Shader "GuWorld/Water"
 
                 for (int octave = 0; octave < 3; octave++)
                 {
-                    float3 n = NoiseGrad(p);
-                    slope += n.yz * amplitude;
+                    slope += GuPatchLean(p).yz * amplitude;
                     p = mul(turn, p) * 2.03 + 17.1;
                     amplitude *= 0.5;
                 }
@@ -177,8 +158,8 @@ Shader "GuWorld/Water"
             // The white of rapids: streaks torn along the current, winding round what lies in the bed (q: metres across and along).
             float Torn(float2 q)
             {
-                q.x += (NoiseGrad(q * float2(0.60, 0.38) + 3.7).x - 0.5) * 1.1;
-                return NoiseGrad(q * float2(1.25, 0.30)).x * 0.40 + NoiseGrad(q * float2(3.9, 0.95) + 7.7).x * 0.36 + NoiseGrad(q * float2(11.0, 3.1) + 3.1).x * 0.24;
+                q.x += (GuPatch(q * float2(0.60, 0.38) + 3.7) - 0.5) * 1.1;
+                return GuPatch(q * float2(1.25, 0.30)) * 0.40 + GuPatch(q * float2(3.9, 0.95) + 7.7) * 0.36 + GuPatch(q * float2(11.0, 3.1) + 3.1) * 0.24;
             }
 
             half4 Fragment(Varyings input) : SV_Target
@@ -275,6 +256,23 @@ Shader "GuWorld/Water"
                 // The sky's light in it, in its own colour: as it was, its blue put the yellow out.
                 water += SampleSH(normal) * 0.12 * (_Deep.rgb / max(0.001, max(_Deep.r, max(_Deep.g, _Deep.b))));
 
+                [branch] if (_Muddy > 0.5)
+                {
+                    // Water so full of soil gives the light back as the land beside it does, and as what has run out of it into a ditch (GuWorld/Flow); the soil hangs in it in clouds that go with the stream.
+                    half clouds = GuPatch((world.xz - flow * phaseA * run * 2) * 0.043) * weightA + GuPatch((world.xz - flow * phaseB * run * 2) * 0.043 + 3.7) * (1 - weightA);
+                    // And in long threads that lie along it (the picture's place: metres across from the middle, metres down from the spring): from above it was as even as sand.
+                    float along = input.uv.y - _Time.y * 1.5;
+                    half broad = GuPatch(float2(input.uv.x * 0.050 + 21, along * 0.0040 + 21));
+                    half thin = GuPatch(float2(input.uv.x * 0.14 + 3 * broad + 5, along * 0.011 + 5));
+                    // Far off the thin ones are smaller than a dot of the picture.
+                    half threads = broad * 0.6 + lerp(0.5, thin, saturate(1.4 - fine * 0.14)) * 0.4;
+                    // As thick as it is its ripples have a light and a dark side, like those of sand: by what they mirror alone the water at one's feet was as smooth as a floor.
+                    half lean = lerp(1, 4, saturate(1.2 - fine * 6));
+                    half lit = saturate(dot(normalize(half3(normal.x * lean, normal.y, normal.z * lean)), sun.direction));
+                    water = lerp(_Deep.rgb, _Shallow.rgb, saturate(shallowShare + 0.9 * (threads - 0.5))) * (0.74 + 0.30 * clouds + 0.22 * threads)
+                        * (sun.color * lit * lerp(0.25, 1, sun.shadowAttenuation * GuSunAt(world)) + SampleSH(half3(0, 1, 0)));
+                }
+
                 // The sky reflected (Fresnel, Schlick's with the water's 0.02).
                 half fresnel = 0.02 + 0.98 * pow(1 - saturate(dot(normal, view)), 5);
                 float3 reflected = reflect(-view, normal);
@@ -340,7 +338,7 @@ Shader "GuWorld/Water"
                 }
 
                 // Foam: a broken band where the water meets the bank and the stones, and the white of rapids.
-                float foamNoise = NoiseGrad(world.xz * 2.3 + _Time.y * float2(0.21, -0.17)).x;
+                float foamNoise = GuPatch(world.xz * 2.3 + _Time.y * float2(0.21, -0.17));
                 half shore = saturate(1 - depth / max(0.01, _FoamShore)) * smoothstep(0.30, 0.62, foamNoise);
                 half rapids = 0;
                 half body = 0.5;
@@ -353,6 +351,8 @@ Shader "GuWorld/Water"
                     float b = Torn(input.uv - float2(4.1, phaseB * reach + 9.3)) - 0.5;
                     body = 0.5 + (a * weightA + b * (1 - weightA)) / sqrt(max(0.3, weightA * weightA + (1 - weightA) * (1 - weightA)));
                     half least = lerp(0.70, 0.50, saturate((speed - 0.32) * 1.6));
+                    // Where it runs fastest hardly any of it is clear.
+                    least -= 0.16 * smoothstep(0.70, 1.0, speed);
                     rapids = smoothstep(least, least + 0.17, body) * saturate(_FoamRapids) * saturate(middle * 6);
                 }
 
@@ -374,9 +374,30 @@ Shader "GuWorld/Water"
                     colour = lerp(colour, weedy * (sun.color * (0.35 + 0.65 * shadow) * GuSunAt(world) * 0.75 * saturate(sun.direction.y * 1.4 + 0.15) + SampleSH(half3(0, 1, 0))), weed);
                 }
 
+                // Down a steep rock a brook is as white as the great fall (Cascade.shader): torn by the rock's ribs, whiter on its ledges.
+                half drop = smoothstep(0.93, 0.62, fall.y), sheet = 0;
+
+                [branch] if (drop > 0.01)
+                {
+                    // Metres down the slope, whatever its lean: not by dividing by it, or between two rows of the mesh the streaks would be drawn out without end.
+                    float lie = input.uv.y * 0.45 - world.y * 0.9;
+                    float2 q = float2(input.uv.x, lie - _Time.y * 8);
+                    half streak = GuPatch(float2(q.x * 3.1 + 17, q.y * 0.30));
+                    half n = GuPatch(float2(q.x * 0.9, q.y * 0.16)) * 0.45 + streak * 0.35 + GuPatch(float2(q.x * 10 + 41, q.y * 0.62)) * 0.20;
+                    // These stand still: they are the rock's.
+                    half rib = GuPatch(float2(input.uv.x * 0.62 + 9, lie * 0.085 + 4));
+                    half ledge = GuPatch(float2(input.uv.x * 0.33 + 31, lie * 0.27 + GuPatch(float2(input.uv.x * 1.3 + 3, lie * 0.11)) * 1.4));
+                    sheet = smoothstep(0.26, 0.52, n * 0.50 + 0.62 * saturate((middle + (ledge - 0.5) * 0.22) * 2.3) - 0.55 * smoothstep(0.56, 0.84, rib) - 0.14);
+                    half white = saturate(0.34 + (n - 0.5) * 1.7 + 0.30 * smoothstep(0.45, 0.90, ledge));
+                    half3 falls = lerp(half3(0.34, 0.51, 0.60) * (0.30 + 0.6 * streak), _Foam.rgb * 0.92, white);
+                    falls *= sun.color * (0.42 + 0.28 * saturate(sun.direction.y)) * GuSunAt(world) + SampleSH(half3(0, 1, 0));
+                    colour = lerp(colour, falls, drop * sheet);
+                }
+
                 // Seen through where it is shallow, and at the bank it thins out to nothing.
                 half alpha = saturate(lerp(_Opacity, 1, 1 - shallowShare) + fresnel * 0.4 + foam);
-                alpha *= saturate(depth * 4);
+                // On the rock the sheet is thin and yet hides it.
+                alpha = lerp(alpha * saturate(depth * 4), sheet * 0.95 * saturate(depth * 12), drop);
                 alpha = max(alpha, weed);
                 alpha *= _PoolAt.w > 1.5 && its > 0 ? smoothstep(0.86, 1.04, out_) : 1;
 

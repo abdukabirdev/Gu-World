@@ -132,7 +132,7 @@ Shader "GuWorld/Rock"
                 half3 rock = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, at.zy).rgb * share.x + SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, at.xz).rgb * share.y + SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, at.xy).rgb * share.z;
                 half height0 = SAMPLE_TEXTURE2D(_HeightMap, sampler_BaseMap, at.zy).r * share.x + SAMPLE_TEXTURE2D(_HeightMap, sampler_BaseMap, at.xz).r * share.y + SAMPLE_TEXTURE2D(_HeightMap, sampler_BaseMap, at.xy).r * share.z;
                 float broad = GuNoise(input.own * 0.9);
-                rock *= _BaseColor.rgb * (0.78 + 0.44 * broad);
+                rock *= _BaseColor.rgb * (0.78 + 0.44 * broad) * GuRockKind(positionWS).rgb * 2;
                 rock *= 1 + 0.75 * saturate((input.colour.b - 0.53) * 4.5) * _Moss;
 
                 // Moss on the backs and in the hollows, creeping out of the cracks.

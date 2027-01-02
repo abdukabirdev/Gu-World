@@ -28,7 +28,7 @@ namespace GuWorld.Core.Living
         public const int Most = 240;
         const float Pull = 9.81f, Rough = 0.055f, Tallest = 0.6f;
         /// <summary>So far from a river's water the ground is full of it up to the river's height, metres: a pit there keeps what has come into it.</summary>
-        const float Full = 6;
+        internal const float Full = 6;
 
         public sealed class Sheet
         {
@@ -45,6 +45,8 @@ namespace GuWorld.Core.Living
             public readonly float[] Mud = new float[Cells];
             /// <summary>Metres a second the ground drinks; how fast a river near by seeps in (share of the gap a second), and its height.</summary>
             internal readonly float[] Drinks = new float[Cells], Seeps = new float[Cells], Near = new float[Cells];
+            /// <summary>How much earth the river near by carries: what stands in a pit at its level is its own water, and never clears.</summary>
+            internal readonly float[] Silt = new float[Cells];
             /// <summary>Whether the ground was dug here: the river runs only into what was opened to it, and rain gathers there.</summary>
             public readonly bool[] Open = new bool[Cells];
             internal Sheet Right, Left, Ahead, Behind;
@@ -55,8 +57,8 @@ namespace GuWorld.Core.Living
             public int Version = 1, Laid = 1;
             /// <summary>Whether any water but the river's stands in it.</summary>
             public bool Any;
-            /// <summary>Whether a river's bed lies in it; whether its bank was opened here (or a pit lies lower than its water).</summary>
-            public bool Shore, Banks;
+            /// <summary>Whether a river's bed lies in it; whether its bank was opened here (or a pit lies lower than its water); whether any of its ground was opened at all.</summary>
+            public bool Shore, Banks, Dug;
             /// <summary>Between which of its nodes there is any water: nothing else is reckoned.</summary>
             internal int A0, A1 = Nodes - 1, B0, B1 = Nodes - 1;
             internal bool Seeping;
@@ -480,6 +482,7 @@ namespace GuWorld.Core.Living
                     float was = land(x, z), now = ground(x, z);
                     sheet.Ground[k] = now;
                     sheet.Open[k] = now < was - 0.02f;
+                    sheet.Dug |= sheet.Open[k];
                     sheet.Of[k] = of(x, z);
                     sheet.Drinks[k] = Drinks(sheet.Of[k]) / 60;
 
@@ -491,6 +494,7 @@ namespace GuWorld.Core.Living
 
                     sheet.River[k] = float.NaN;
                     sheet.Near[k] = float.NaN;
+                    sheet.Silt[k] = 0;
                     sheet.Seeps[k] = 0;
 
                     if (!near)
@@ -504,7 +508,7 @@ namespace GuWorld.Core.Living
                     if (level != null && was < level.Value)
                     {
                         sheet.River[k] = level.Value;
-                        sheet.Mud[k] = Carries?.Invoke(x, z) ?? 0;
+                        sheet.Mud[k] = sheet.Silt[k] = Carries?.Invoke(x, z) ?? 0;
                         sheet.Deep[k] = Math.Max(0, level.Value - now);
                         sheet.Shore = true;
                     }
@@ -512,12 +516,14 @@ namespace GuWorld.Core.Living
                     {
                         // Through a hand's breadth or two of sand a river comes in a minute or so, through soil in five, through clay in no time one would wait.
                         sheet.Near[k] = side;
+                        sheet.Silt[k] = Carries?.Invoke(x, z) ?? 0;
                         sheet.Seeps[k] = Math.Min(0.02f, 0.0006f + sheet.Drinks[k] * 3);
                         sheet.Seeping = true;
                     }
                     else if (sheet.Open[k] && stream(x, z, Full) is float level2 && level2 > now)
                     {
                         sheet.Near[k] = level2;
+                        sheet.Silt[k] = Carries?.Invoke(x, z) ?? 0;
                     }
                 }
             }
@@ -1043,10 +1049,14 @@ namespace GuWorld.Core.Living
 
                     var (stirs, settles) = Murk(s.Of[k]);
                     mud += ((fast > 0.3f ? (fast - 0.3f) * 0.5f * stirs * (1 - mud) : 0) - mud / settles) * moment;
+                    mud = Yellow(s, k) ? Math.Max(mud, 0.85f * s.Silt[k]) : mud;
                     s.Mud[k] = mud < 0 ? 0 : mud > 1 ? 1 : mud;
                 }
             }
         }
+
+        /// <summary>Whether the water of a node is the great river's own, yellow with loess: in its bed, or in a pit beside it that it has filled to its own height.</summary>
+        public static bool Yellow(Sheet s, int k) => s.Silt[k] > 0 && (!float.IsNaN(s.River[k]) || s.Deep[k] > 0 && Math.Abs(s.Ground[k] + s.Deep[k] - s.Near[k]) < 0.1f);
 
         int looked;
 
@@ -1128,7 +1138,7 @@ namespace GuWorld.Core.Living
                     }
 
                     s.Deep[k] = d;
-                    s.Mud[k] = d > 0 ? s.Mud[k] * Math.Max(0, 1 - seconds / Murk(s.Of[k]).settles) : s.Mud[k];
+                    s.Mud[k] = d > 0 ? Math.Max(Yellow(s, k) ? 0.85f * s.Silt[k] : 0, s.Mud[k] * Math.Max(0, 1 - seconds / Murk(s.Of[k]).settles)) : s.Mud[k];
                     any |= d > 0;
                     woken |= d > was + 0.0005f || d != was && d > 0;
                 }

@@ -82,6 +82,9 @@ namespace GuWorld.Core.Gen.Flora
             new ThingModelled("Fern_Big", 1.47f, 0.42f), new ThingModelled("Fern_Wide", 1.22f, 0.28f), new ThingModelled("Fern_Small", 0.63f, 0.19f),
             new ThingModelled("Grass_Low", 0.46f, 0.14f), new ThingModelled("Grass_Low_B", 0.46f, 0.14f), new ThingModelled("Grass_Mid", 0.77f, 0.69f), new ThingModelled("Grass_Mid_B", 0.77f, 0.69f),
             new ThingModelled("Grass_Silver", 1.08f, 1.2f),
+            // Their nought is the black water's face, not the ground (Forest.Lie).
+            new ThingModelled("Marsh_Hummock_1", 1.23f, 0.58f), new ThingModelled("Marsh_Hummock_2", 1.51f, 0.76f), new ThingModelled("Marsh_Hummock_3", 1.98f, 0.94f), new ThingModelled("Marsh_Hummock_4", 2.02f, 1.06f),
+            new ThingModelled("Marsh_Snag_1", 4.81f, 0.75f), new ThingModelled("Marsh_Snag_2", 2.97f, 1.33f),
         };
 
         /// <summary>The model for a thing this wide: the nearest in size, stirred by the thing's own number; and the scale that brings it there.</summary>

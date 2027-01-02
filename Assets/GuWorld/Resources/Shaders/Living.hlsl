@@ -4,6 +4,7 @@
 // gone), given to the few things that were touched by a property block; everything else has zeros.
 #ifndef GU_LIVING_INCLUDED
 #define GU_LIVING_INCLUDED
+#include "Noise.hlsl"
 
 #define GU_SHOCKS 4
 
@@ -58,16 +59,6 @@ float GuHash(float3 p)
     return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
 }
 
-float GuNoise(float3 p)
-{
-    float3 cell = floor(p);
-    float3 t = frac(p);
-    t = t * t * (3 - 2 * t);
-
-    return lerp(lerp(lerp(GuHash(cell), GuHash(cell + float3(1, 0, 0)), t.x), lerp(GuHash(cell + float3(0, 1, 0)), GuHash(cell + float3(1, 1, 0)), t.x), t.y),
-        lerp(lerp(GuHash(cell + float3(0, 0, 1)), GuHash(cell + float3(1, 0, 1)), t.x), lerp(GuHash(cell + float3(0, 1, 1)), GuHash(cell + 1), t.x), t.y), t.z);
-}
-
 // What has become of the ground round the hero (Scripts/World/Living/GroundMap): burnt, wet, frozen, trodden; the picture's corner (x, z), its size, 1 if there is one.
 TEXTURE2D(_GuGround);
 SAMPLER(sampler_GuGround);
@@ -98,6 +89,13 @@ half4 GuBeside(half4 state, half4 ground, half up, half high)
     return state;
 }
 
+// What of a thing the fire took first, 0-1: in patches nearly a metre long, torn at their edges by a hand's breadth and by a finger's. Smaller patches left
+// black ovals on a pale bough; of these a thin one is black all round.
+float GuTorn(float3 at)
+{
+    return GuNoise(at * 1.1) * 0.46 + GuNoise(at * 6.1) * 0.32 + GuNoise(at * 15.3) * 0.22;
+}
+
 // Charred, soaked, frosted. `at` is a point of the thing's own space, so the marks do not swim.
 half3 GuTouched(half3 albedo, half4 state, float3 at)
 {
@@ -106,7 +104,7 @@ half3 GuTouched(half3 albedo, half4 state, float3 at)
     // Each asks for its own noise and no more: a crown has many leaves over one another, and every one of them pays.
     [branch] if (state.x + state.z > 0.01)
     {
-        float n = GuNoise(at * 2.7) * 0.6 + GuNoise(at * 9.1) * 0.4;
+        float n = GuTorn(at);
         half burnt = saturate((state.x * 1.5 - n * 0.6) * 2);
         half frost = saturate((state.z * 1.4 - n * 0.7) * 1.6);
         // Coal is as black of a bleached snag as of a fir: only the grain of what it was shows, not how light that was. Between the two it is scorched brown: a
@@ -159,7 +157,7 @@ half3 GuEmbers(half4 state, float4 fire, float3 at, half crack)
 
     [branch] if (fire.x > 0.01 && state.x > 0.005)
     {
-        float n = GuNoise(at * 2.7) * 0.6 + GuNoise(at * 9.1) * 0.4;
+        float n = GuTorn(at);
         half burnt = saturate((state.x * 1.5 - n * 0.6) * 2);
         half line_ = saturate(1 - abs(burnt - 0.28) * 7) * saturate(GuNoise(at * 31) * 2.4 - 0.9);
         // They breathe: one brightens as another dims.

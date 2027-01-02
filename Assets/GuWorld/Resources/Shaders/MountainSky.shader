@@ -58,7 +58,9 @@ Shader "GuWorld/MountainSky"
                 float3 way = normalize(input.way);
                 float up = saturate(way.y);
                 float day = _GuSunWay.w;
-                half3 sky = lerp(_GuSkyLow.rgb, _GuSkyTop.rgb, pow(up, 0.48));
+                // Level at the horizon itself: a bare root rises there without end, and from the summit a straight line stood along the sky.
+                float rise = up * up * up / (up * up + 0.0025);
+                half3 sky = lerp(_GuSkyLow.rgb, _GuSkyTop.rgb, pow(rise, 0.48));
 
                 // The sun: its disc, a tight glow, a wide one low over the horizon.
                 float toSun = saturate(dot(way, _GuSunWay.xyz));

@@ -1105,6 +1105,8 @@ namespace GuWorld.World
                 if (shader != null && texture != null)
                 {
                     material = new Material(shader) { name = "Rock " + part.Substring(5) };
+                    // The picture is nearly black: by the water's pebbles the boulders looked like coal. Grey they are, and what is freshly broken is paler than the crust.
+                    material.SetColor("_BaseColor", inner ? new Color(1.25f, 1.25f, 1.25f) : new Color(1.42f, 1.33f, 1.30f));
                     material.SetTexture("_BaseMap", texture);
                     material.SetTexture("_HeightMap", Resources.Load<Texture2D>(inner ? "Trees/qm_rockin_h" : "Trees/qm_rock_h"));
                     material.SetTexture("_MossMap", Resources.Load<Texture2D>("Trees/moss"));
@@ -1117,6 +1119,12 @@ namespace GuWorld.World
                     material = new Material(vertexLit) { name = "Rock (plain)" };
                     material.SetColor("_BaseColor", inner ? new Color(0.54f, 0.53f, 0.5f, 1) : new Color(0.33f, 0.35f, 0.36f, 1));
                 }
+            }
+            else if (part.StartsWith("soil:") && Resources.Load<Shader>("Shaders/Clod") is Shader lumps && System.Enum.TryParse<Core.Living.Matter>(part.Substring(5), out var earth))
+            {
+                // A hummock of peat is drawn as a lump of it: the earth's number, wet, not frozen.
+                material = new Material(lumps) { name = "Earth " + earth };
+                material.SetVector("_Lump", new Vector4(Core.Living.Beds.NumberOf(earth), 0.55f, 0, 3));
             }
             else if (part.StartsWith("ice:"))
             {

@@ -89,6 +89,9 @@ namespace GuWorld.Core
         /// <summary>Half the map's side: the world is 16 × 16 km, the mountain of the story in its middle 8 × 8.</summary>
         public const float Half = 8000;
 
+        /// <summary>Half the side of the world one is in: this one, or the bare mountain.</summary>
+        public static float Edge => Gen.Massif.On ? Gen.Massif.Half : Half;
+
         // ---------------------------------------------------------------- The mountain's shape
 
         /// <summary>The main ridge from west to east, and the height of its crest at each point (the peak is the highest).</summary>

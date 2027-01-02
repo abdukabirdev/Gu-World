@@ -22,6 +22,7 @@ half4 _GuLeafHue;
 #define GU_BROAD 1
 #define GU_WILLOW 2
 #define GU_PLUM 3
+#define GU_BAMBOO 6
 // The plum's blossom, out on the bare wood before its leaves.
 #define GU_BLOSSOM 11
 
@@ -129,12 +130,20 @@ half3 GuAutumn(int kind, float number, half turned)
     return tone;
 }
 
+// The evergreens stand darker in winter; bamboo fades then to a dry yellowish green.
+half3 GuEvergreen(int kind)
+{
+    half cold = _GuYear.x > 20 ? saturate((_GuYear.x - 27) / 4) : saturate((4 - _GuYear.x) / 4);
+
+    return _GuLeafHue.w * lerp(half3(1, 1, 1), half3(1.15, 0.95, 0.90), kind == GU_BAMBOO ? cold : 0);
+}
+
 // The hue of a leaf: what it is multiplied by (rgb), and how much of its own colour is let go for its mere brightness first (a).
 half4 GuLeafHueOf(int kind, float number, GuLeafing of)
 {
     if (_GuLeafFalls[kind].z >= 1)
     {
-        return half4(_GuLeafHue.www, 0);
+        return half4(GuEvergreen(kind), 0);
     }
 
     if (kind == GU_BLOSSOM)

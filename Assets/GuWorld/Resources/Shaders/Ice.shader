@@ -1,6 +1,6 @@
 // Ice on the water (IceSheets, the rules in Core/Living/Ice): clear and bluish, the water and its bed seen through it, cracks that go down
 // into it, bubbles caught in it, white only where rime or snow lies on top. Thin at its edge, where it breaks off raggedly.
-// The mesh's first uv: metres of ice, rime, cracks (0-1), how much of it there is at all (fades its sheet in).
+// The mesh's first uv: metres of ice, rime, cracks (0-1), how many metres it lies over the land (at the bank; 1 elsewhere; below nought the land is over it).
 // _Grain is made by IceGrain once, a tile of four metres: red the great cracks, green the small ones, blue the bubbles, alpha the rime's feathers.
 Shader "GuWorld/Ice"
 {
@@ -88,7 +88,9 @@ Shader "GuWorld/Ice"
                 // Its edge is broken, not drawn with a compass.
                 float torn = GuPatch(p * 3.7) * 0.55 + GuPatch(p * 11) * 0.45;
                 float thick = input.ice.x - 0.016 * torn * saturate(1.4 - input.ice.x * 12);
-                clip(thick - 0.002);
+                // At the bank it is frozen to the stones: it ends on the line where the land comes out of it, a little torn.
+                float over = input.ice.w - 0.012 * torn;
+                clip(min(thick - 0.002, over));
                 half rime = input.ice.y, cracked = input.ice.z;
 
                 // What is seen in the ice lies deeper than its face: sideways by so much for each metre down.
@@ -154,7 +156,7 @@ Shader "GuWorld/Ice"
                 hidden = lerp(hidden, 1, fresnel);
                 colour += sun.color * glint;
                 // The thinnest of it is seen through altogether.
-                half there = saturate(thick * 90) * input.ice.w;
+                half there = saturate(thick * 90) * saturate(over * 70);
                 colour = _GuCover.x == 0 ? colour : lerp(colour, unity_FogColor.rgb * hidden, input.fog);
 
                 return half4(colour * there, hidden * there);

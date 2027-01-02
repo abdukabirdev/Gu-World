@@ -246,11 +246,14 @@ Shader "GuWorld/Soil"
 
                 // Its own face: trodden, burnt, soaked, frosted.
                 albedo *= 1 - 0.28 * input.more.x;
-                // Wet grass and wet earth are dark and have a dull gleam; only where it is level does water stand in the dips and shine.
+                // Wet grass and wet earth are dark and dull: the film of water lies over their relief. With all of it and a gleam besides every facet caught the sun,
+                // and a wet meadow was brighter than a dry one, like crumpled foil. Where water truly stands, it has a face of its own (Flow).
                 half stands = saturate(normal.y * 4 - 2.9);
-                smooth = lerp(smooth, 0.30 + 0.22 * stands, saturate(state.y * 1.5 - rough * 0.7));
+                half film = saturate(state.y * 1.5 - rough * 0.7);
+                smooth = lerp(smooth, 0.22 + 0.04 * stands, film);
                 smooth = lerp(smooth, 0.45, saturate(state.z * 1.4 - rough * 0.5));
-                albedo *= 1 - 0.38 * state.y;
+                albedo *= 1 - 0.44 * state.y;
+                risen = normalize(lerp(risen, normal, 0.55 * film));
 
                 // Hoarfrost: the grass and the stones show through it, and it ends in patches, not in a line.
                 [branch] if (state.z > 0.01)
@@ -272,10 +275,11 @@ Shader "GuWorld/Soil"
 
                     top = past < 0.5 ? top : under;
 
-                    // What lies bare here is rock: fire leaves only soot on it, thinning out by degrees.
+                    // What lies bare here is rock: fire leaves only soot on it. It is licked up the wall and torn at its edge (even all round, it was read as a hole), darker in the cracks.
                     [branch] if (top == 10 || top == 11)
                     {
-                        burnt = smoothstep(0.0, 1.05, state.x * (1.10 + (GuNoise(at * 1.3 + 5) - 0.5) * 0.50 + (rough - 0.5) * 0.25));
+                        half torn = state.x + saturate(state.x * 5) * ((GuNoise(at * float3(1.3, 0.55, 1.3) + 5) - 0.5) * 0.60 + (GuNoise(at * 4.7) - 0.5) * 0.30 + (0.5 - rough) * 0.25);
+                        burnt = smoothstep(0.10, 0.95, torn);
                         albedo *= lerp(half3(1, 1, 1), half3(0.34, 0.325, 0.315), burnt);
                         smooth = lerp(smooth, 0.05, burnt);
                         gleam = lerp(gleam, 0.4, burnt);
@@ -310,6 +314,8 @@ Shader "GuWorld/Soil"
                     wall = normalize(normal * 0.35 + wall * (dot(wall, normal) < 0 ? -1 : 1));
                     // Fresh earth is damp, a fresh break of rock dry.
                     GuEarth earth = GuBedAt(bed, deep, rough, at, px, py, wall, 1, half3(burnt, state.y, state.z), rock);
+                    earth.bump *= 1 - 0.5 * state.y;
+                    earth.albedo *= 1 - 0.15 * state.y;
 
                     #if defined(GU_MOUNTAIN)
                     // A fresh break is the same rock as round it, a little lighter: the weather has not been at it.
@@ -343,7 +349,7 @@ Shader "GuWorld/Soil"
                     earth.albedo *= 1 - 0.22 * input.more.x;
                     albedo = lerp(albedo, earth.albedo, bare);
                     // What is charred is dull: wet earth shines, soot does not.
-                    smooth = lerp(smooth, lerp(min(earth.smooth, 0.36 + 0.24 * stands), 0.05, burnt), bare);
+                    smooth = lerp(smooth, lerp(min(earth.smooth, lerp(0.36 + 0.24 * stands, 0.20 + 0.14 * saturate(1.4 - 2 * earth.high), film)), 0.05, burnt), bare);
                     gleam = lerp(gleam, 1 - 0.7 * burnt, bare);
                     risen = normalize(lerp(risen, normalize(normal + earth.bump), bare));
                     hollow = bare * (1 - 0.35 * earth.high);
@@ -380,7 +386,7 @@ Shader "GuWorld/Soil"
                 normal = risen;
 
                 #if defined(GU_MOUNTAIN)
-                half snow = GuWeather(at, facing, bare, albedo, smooth);
+                half snow = GuWeather(at, facing, bare, own.roof, albedo, smooth);
                 normal = GuDrifts(normalize(lerp(normal, facing, 0.85 * snow)), at, snow);
                 #endif
 
@@ -395,8 +401,11 @@ Shader "GuWorld/Soil"
                 inputData.shadowMask = half4(1, 1, 1, 1);
                 SurfaceData surface = (SurfaceData)0;
                 surface.albedo = albedo;
-                surface.smoothness = smooth;
-                surface.specular = 0.04 * lerp(gleam, 1, saturate(state.y * 1.5) * (0.35 + 0.65 * stands));
+                // Relief finer than a dot of the picture would sparkle: as much of it as the dot holds makes it duller instead.
+                float3 rx = ddx(inputData.normalWS), ry = ddy(inputData.normalWS);
+                float spread = min(0.18, 0.5 * (dot(rx, rx) + dot(ry, ry))), r2 = (1 - smooth) * (1 - smooth);
+                surface.smoothness = 1 - sqrt(sqrt(saturate(r2 * r2 + spread)));
+                surface.specular = 0.04 * lerp(gleam, 0.5, film);
                 surface.occlusion = 1 - 0.55 * saturate(deep * 0.8) * hollow;
                 surface.alpha = 1;
                 half4 colour = UniversalFragmentPBR(inputData, surface);

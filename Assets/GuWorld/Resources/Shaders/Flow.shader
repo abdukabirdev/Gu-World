@@ -89,27 +89,15 @@ Shader "GuWorld/Flow"
                 return GuHash(float3(p.x, 0.37, p.y));
             }
 
-            // Value noise with its slope.
-            float3 NoiseGrad(float2 p)
-            {
-                float2 i = floor(p);
-                float2 f = frac(p);
-                float2 u = f * f * (3 - 2 * f);
-                float2 du = 6 * f * (1 - f);
-                float a = Chance(i), b = Chance(i + float2(1, 0)), c = Chance(i + float2(0, 1)), d = Chance(i + float2(1, 1));
-
-                return float3(a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y, du * (float2(b - a, c - a) + (a - b - c + d) * u.yx));
-            }
-
             // The ripples of its face: three sizes turned against each other.
             float2 Ripples(float2 p)
             {
-                float2 slope = NoiseGrad(p).yz;
+                float2 slope = GuPatchLean(p).yz;
                 p = mul(float2x2(0.8, -0.6, 0.6, 0.8), p) * 2.17 + 17.1;
-                slope += NoiseGrad(p).yz * 0.55;
+                slope += GuPatchLean(p).yz * 0.55;
                 p = mul(float2x2(0.8, -0.6, 0.6, 0.8), p) * 2.31 + 5.3;
 
-                return slope + NoiseGrad(p).yz * 0.30;
+                return slope + GuPatchLean(p).yz * 0.30;
             }
 
             // Small leaves on its face: one in most cells of half a metre, each of its own size, turned its own way, brown or olive. Returns how much of one is there.
@@ -215,7 +203,7 @@ Shader "GuWorld/Flow"
 
                 [branch] if (edge > 0.01)
                 {
-                    foam = max(foam, edge * smoothstep(0.42, 0.66, NoiseGrad(pa * 9).x * share + NoiseGrad(pb * 9).x * (1 - share)) * 0.5);
+                    foam = max(foam, edge * smoothstep(0.42, 0.66, GuPatch(pa * 9) * share + GuPatch(pb * 9) * (1 - share)) * 0.5);
                 }
 
                 half alpha = saturate(hides * (1 - fresnel) + fresnel);

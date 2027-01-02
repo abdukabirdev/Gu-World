@@ -29,6 +29,9 @@ static partial class Program
         public float? Stream(float x, float z, float reach) => Math.Abs(z - 40) < 1 + reach ? 99.9f : (float?)null;
         // It runs east at a walk, and a frost makes four fifths of its ice there.
         public (float east, float north, float chill) Current(float x, float z) => Math.Abs(z - 40) < 1 ? (0.7f, 0, 0.8f) : (0, 0, 1);
+        // No yellow river is near, unless a check says so.
+        public float Silts;
+        public float Silt(float x, float z, float reach) => Math.Abs(z - 40) < 1 + reach ? Silts : 0;
         public Func<float, float, int> Under = (x, z) => Beds.Meadow;
         public int Bed(float x, float z) => Under(x, z);
 

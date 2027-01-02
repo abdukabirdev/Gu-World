@@ -147,7 +147,7 @@ namespace GuWorld.World
 
             foreach (var sheet in flow.Sheets.Values)
             {
-                if (sheet.Banks)
+                if (sheet.Dug)
                 {
                     any = true;
                     now = now * 31 + sheet.Laid + sheet.X * 13L + sheet.Z * 7L;
@@ -172,7 +172,8 @@ namespace GuWorld.World
 
             foreach (var sheet in flow.Sheets.Values)
             {
-                if (!sheet.Banks)
+                // (Not by its bank alone: a great river's face reaches twenty metres into the land, and at the bottom of every pit deeper than its water there it was seen, in a square.)
+                if (!sheet.Dug)
                 {
                     continue;
                 }
@@ -269,11 +270,11 @@ namespace GuWorld.World
             }
         }
 
-        static Vector4 Tint(int seen, float clear)
+        static Vector4 Tint(int seen, float clear, float share = 0.38f)
         {
             // The colours are told as one sees them under the noon sun, which is twice as bright as what is lit by it; and a mesh takes a colour as it is: the shader wants light.
             Color c = new Color32((byte)(seen >> 16), (byte)(seen >> 8), (byte)seen, 255);
-            c = c.linear * 0.38f;
+            c = c.linear * share;
 
             return new Vector4(c.r, c.g, c.b, clear / 2);
         }
@@ -281,8 +282,8 @@ namespace GuWorld.World
         // So many nodes beyond a square's own its water is mixed with, and the square with that rim.
         const int Rim = 4, Broad = Side + 2 * Rim;
         static readonly Vector4[] murks = System.Array.ConvertAll((Matter[])System.Enum.GetValues(typeof(Matter)), Murk);
-        /// <summary>The great river's own colour: yellow loess.</summary>
-        static readonly Vector4 loess = Tint(0x7C683F, 0.5f);
+        /// <summary>The great river's own colour, yellow loess: as light as that river's own face (MountainScene.Water), or what runs out of it into a ditch is grey beside it.</summary>
+        static readonly Vector4 loess = Tint(0x7C683F, 0.36f, 1);
         /// <summary>Of each node its colour by how much it counts; how muddy it is by how deep, how deep, how much it counts.</summary>
         Vector4[] stain = new Vector4[Broad * Broad], load = new Vector4[Broad * Broad], other = new Vector4[Broad * Broad];
 
@@ -347,7 +348,7 @@ namespace GuWorld.World
 
                             var counts = depth * (from.Mud[k] + 0.02f);
                             some |= from.Mud[k] > 0.01f;
-                            stain[v] = (from.Mud[k] > 0.5f && !float.IsNaN(from.River[k]) ? loess : murks[(int)from.Of[k]]) * counts;
+                            stain[v] = (from.Mud[k] > 0.5f && Flow.Yellow(from, k) ? loess : murks[(int)from.Of[k]]) * counts;
                             load[v] = new Vector4(from.Mud[k] * depth, depth, counts, 0);
                         }
                     }

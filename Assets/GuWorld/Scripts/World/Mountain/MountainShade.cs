@@ -11,15 +11,16 @@ namespace GuWorld.World
     /// </summary>
     public sealed class MountainShade : MonoBehaviour
     {
-        const int Size = 1024;
-        const float Cell = Massif.Half * 2 / Size;
+        /// <summary>Dots a side: one for every sixteen metres or a little less.</summary>
+        static int Size => Mathf.NextPowerOfTwo(Mathf.CeilToInt(Massif.Half * 2 / 16));
+        static float Cell => Massif.Half * 2 / Size;
         /// <summary>Hours of the day from one picture to the next (two seconds of play).</summary>
         const float Ahead = 1 / 30f;
 
         static readonly int FirstId = Shader.PropertyToID("_GuShade"), NextId = Shader.PropertyToID("_GuShadeNext"), IsId = Shader.PropertyToID("_GuShadeIs");
 
         float[] land, edge;
-        readonly byte[] lit = new byte[Size * Size];
+        byte[] lit;
         Texture2D first, next, spare;
         float firstHour, nextHour, askedHour;
         Task work;
@@ -28,12 +29,14 @@ namespace GuWorld.World
         /// <summary>The heights it is thrown by (any thread).</summary>
         public static float[] Heights(ParallelOptions few)
         {
-            var heights = new float[Size * Size];
-            Parallel.For(0, Size, few, j =>
+            int size = Size;
+            float half = Massif.Half, cell = Cell;
+            var heights = new float[size * size];
+            Parallel.For(0, size, few, j =>
             {
-                for (var i = 0; i < Size; i++)
+                for (var i = 0; i < size; i++)
                 {
-                    heights[j * Size + i] = Massif.Smooth(-Massif.Half + (i + 0.5f) * Cell, -Massif.Half + (j + 0.5f) * Cell);
+                    heights[j * size + i] = Massif.Smooth(-half + (i + 0.5f) * cell, -half + (j + 0.5f) * cell);
                 }
             });
 
@@ -46,7 +49,8 @@ namespace GuWorld.World
             made.transform.SetParent(parent, false);
             var shade = made.AddComponent<MountainShade>();
             shade.land = heights;
-            shade.edge = new float[Size * Size];
+            shade.edge = new float[heights.Length];
+            shade.lit = new byte[heights.Length];
             shade.first = New();
             shade.next = New();
             shade.spare = New();
@@ -73,6 +77,7 @@ namespace GuWorld.World
         /// <summary>Row after row away from the light: how high the shadow of all that stood before reaches here.</summary>
         void Sweep(Vector3 way)
         {
+            int size = Size;
             var wide = Mathf.Abs(way.x) >= Mathf.Abs(way.z);
             var major = wide ? way.x : way.z;
             var slant = (wide ? way.z : way.x) / Mathf.Max(1e-4f, Mathf.Abs(major));
@@ -81,14 +86,14 @@ namespace GuWorld.World
             // How much the ray to the light rises from one row to the next.
             var rise = Cell * Mathf.Sqrt(1 + slant * slant) * Mathf.Max(way.y, 0.02f) / flat;
 
-            for (var step = 0; step < Size; step++)
+            for (var step = 0; step < size; step++)
             {
-                var row = toward > 0 ? Size - 1 - step : step;
+                var row = toward > 0 ? size - 1 - step : step;
                 var before = row + toward;
 
-                for (var c = 0; c < Size; c++)
+                for (var c = 0; c < size; c++)
                 {
-                    var i = wide ? c * Size + row : row * Size + c;
+                    var i = wide ? c * size + row : row * size + c;
                     var height = land[i];
                     var shadow = -10000f;
 
@@ -97,11 +102,11 @@ namespace GuWorld.World
                         var at = c + slant;
                         var low = Mathf.FloorToInt(at);
 
-                        if (low >= 0 && low < Size - 1)
+                        if (low >= 0 && low < size - 1)
                         {
                             var k = at - low;
-                            var a = edge[wide ? low * Size + before : before * Size + low];
-                            var b = edge[wide ? (low + 1) * Size + before : before * Size + low + 1];
+                            var a = edge[wide ? low * size + before : before * size + low];
+                            var b = edge[wide ? (low + 1) * size + before : before * size + low + 1];
                             shadow = a + (b - a) * k - rise;
                         }
                     }

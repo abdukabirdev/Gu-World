@@ -408,6 +408,30 @@ namespace GuWorld.Core.Living
         }
 
         /// <summary>
+        /// A single leaf that flies, on this day at that height (GuLeafHueOf in Leaves.hlsl, more simply): how many of its plant's leaves are still there to
+        /// come off (0-1), and what the year makes of its summer's green (linear).
+        /// </summary>
+        public static (float left, (float r, float g, float b) colour) Leaf(Leafy kind, float d, float height, float number, (float r, float g, float b) green)
+        {
+            if (leafings[(int)kind].Stays >= 1)
+            {
+                return (1, green);
+            }
+
+            var (left, turned) = Leaves(kind, d, height, number);
+            var fresh = Fresh(kind, d, height);
+            var bright = green.r * 0.3f + green.g * 0.59f + green.b * 0.11f;
+            var young = kind == Leafy.Maple ? (1.43f, 1.94f, 0.23f) : kind == Leafy.Willow ? (1.09f, 1.46f, 0.19f) : (1.34f, 1.95f, 0.26f);
+            var old = kind == Leafy.Willow ? (1.78f, 1.29f, 0.18f) : kind == Leafy.Plum ? (1.97f, 0.81f, 0.21f) : kind != Leafy.Maple ? (2.75f, 1.59f, 0.31f)
+                : turned < 0.46f ? (2.30f, 1.28f, 0.09f) : turned < 0.80f ? (2.46f, 0.86f, 0.075f) : (2.20f, 0.24f, 0.05f);
+            var went = Ramp(0.10f, 0.40f, turned);
+
+            float One(float summer, float spring, float autumn) => (1 - went) * (summer * (1 - fresh) + bright * spring * fresh) + went * bright * autumn;
+
+            return (left, (One(green.r, young.Item1, old.Item1), One(green.g, young.Item2, old.Item2), One(green.b, young.Item3, old.Item3)));
+        }
+
+        /// <summary>
         /// A wood of such trees from afar, where no tree is told from another: what the summer's green of its crowns is multiplied by, and what their
         /// mere brightness is; the sum of the two is its colour (linear). Near by the shader does it for each tree by itself (Leaves.hlsl).
         /// </summary>

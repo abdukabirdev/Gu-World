@@ -52,6 +52,15 @@ namespace GuWorld.Core.Gen
 
         const float WoodLow = 0.43682f, WoodHigh = 0.49993f;
 
+        /// <summary>The trees stand in clumps, their crowns run into one another; between the clumps there is light and grass.</summary>
+        const float ClumpAt = 0.475f;
+
+        /// <summary>Where a clump stands (over <see cref="ClumpAt"/>) and where a glade is, some eighteen metres from the one to the other.</summary>
+        public static float Clump(float x, float z) => Patch(x, z, 18, 60, 2);
+
+        /// <summary>The young, the sprouts and the bushes keep to the clumps' rims: in the dark under the old ones and out in the glades there are few.</summary>
+        static float Rim(Vec2 p) => Math.Abs(Clump(p.X, p.Z) - ClumpAt) < 0.10f ? 1.8f : 0.35f;
+
         // ------------------------------------------------------------------ The patches (the very numbers of Blender's)
 
         static double Chance(int i, int j, int k)
@@ -61,16 +70,20 @@ namespace GuWorld.Core.Gen
             return v - Math.Floor(v);
         }
 
-        /// <summary>Soft patches about `size` metres across, 0–1 (noise_at of qingmao_nature.py).</summary>
-        public static float Patch(float x, float z, float size, int seed)
+        // The net of each finer share of the patches is turned away from the one before: laid all one way they had straight edges, north to south and
+        // west to east, and from the air the woods were a camouflage of squares.
+        static readonly double[] turnedX = { Math.Cos(0.47), Math.Cos(1.62), Math.Cos(2.71) }, turnedZ = { Math.Sin(0.47), Math.Sin(1.62), Math.Sin(2.71) };
+
+        /// <summary>Soft patches about `size` metres across, 0–1 (noise_at of qingmao_nature.py, its nets turned).</summary>
+        public static float Patch(float x, float z, float size, int seed, int shares = 3)
         {
             double sum = 0, all = 0, amp = 1;
 
-            for (var o = 0; o < 3; o++)
+            for (var o = 0; o < shares; o++)
             {
                 var s = size / (1 << o);
                 var k = seed * 10 + o;
-                double v = z / s, u = x / s;
+                double v = (z * turnedX[o] - x * turnedZ[o]) / s, u = (x * turnedX[o] + z * turnedZ[o]) / s;
                 var i = (int)Math.Floor(v);
                 var j = (int)Math.Floor(u);
                 var b = v - i;
@@ -95,12 +108,16 @@ namespace GuWorld.Core.Gen
             public float Height, Steep;
             /// <summary>How much of a wood it is, 0–1, and how near a wood's edge.</summary>
             public float Wood, Edge;
+            /// <summary>How much of a wood's floor lies there, 0–1: under the crowns all of it, in the glades between the clumps grass grows.</summary>
+            public float Floor;
             /// <summary>How thick the wood stands there (thin on the low land).</summary>
             public float Thick;
             /// <summary>How much of a bamboo grove, 0–1.</summary>
             public float Grove;
             /// <summary>Metres to the water's edge; a large number away from it.</summary>
             public float Water;
+            /// <summary>How many times broader than a brook's the strand is there: one by a brook, three to eight along a river of half a kilometre.</summary>
+            public float Shore;
             public float Rock, Scree, Green, Wet, Marsh;
             /// <summary>How far the slope looks north, 0–1.</summary>
             public float North;
@@ -143,7 +160,7 @@ namespace GuWorld.Core.Gen
         /// <summary>What a point of the mountain is like. `height`: the ground's there (the smooth mountain's will do).</summary>
         public static Place Look(Waters waters, float x, float z, float height)
         {
-            var at = new Place { Height = height, Water = 1000, Keep = 1 };
+            var at = new Place { Height = height, Water = 1000, Shore = 1, Keep = 1 };
             Massif.Rise(x, z, out var east, out var north);
             var rise = (float)Math.Sqrt(east * east + north * north);
             at.Steep = (float)(Math.Atan(rise) * 180 / Math.PI);
@@ -153,11 +170,16 @@ namespace GuWorld.Core.Gen
             if (waters != null && waters.Nearest(new Vec2(x, z), out var toWater, out _, out var width, out _))
             {
                 at.Water = toWater - width * 0.5f;
+
+                if (width > 20 && at.Water < 120)
+                {
+                    at.Shore = 1 + 5 * Noise.Smooth(20, 200, width) * (0.35f + 1.1f * Patch(x, z, 70, 61, 2));
+                }
             }
 
             var village = Massif.ToVillage(x, z);
             at.Marsh = Massif.Marsh(x, z, height);
-            var pool = Vec2.Distance(new Vec2(x, z), new Vec2(1110, 4500));
+            var pool = Vec2.Distance(new Vec2(x, z), Massif.PoolAt + new Vec2(8, 8));
 
             if (village < 6 || at.Marsh > 0.4f || pool < 70 || Math.Max(Math.Abs(x), Math.Abs(z)) > Massif.Half - 30)
             {
@@ -165,7 +187,7 @@ namespace GuWorld.Core.Gen
             }
             else
             {
-                at.Keep = Noise.Smooth(0.6f, 2.8f, at.Water);
+                at.Keep = Noise.Smooth(0.6f, 2.8f, at.Water / at.Shore);
 
                 foreach (var cave in Massif.Caves)
                 {
@@ -188,7 +210,10 @@ namespace GuWorld.Core.Gen
                 return at;
             }
 
-            at.Wood = Noise.Smooth(WoodLow, WoodHigh, Patch(x, z, 95, 1)) * Noise.Smooth(46, 38, at.Steep) * Noise.Smooth(1450, 1150, height) * Noise.Smooth(12, 42, village) * at.Keep;
+            // Here the woods run together for a kilometre, there the meadows do: everywhere alike, a land as wide as this had no places in it.
+            // (At 0.34 nineteen squares of 1.5 km in twenty were still half a wood and half a meadow; at 0.60 one in five is the one or the other.)
+            var wide = (Patch(x, z, 1500, 3, 2) - 0.5f) * 0.60f;
+            at.Wood = Noise.Smooth(WoodLow, WoodHigh, Patch(x, z, 95, 1) + wide) * Noise.Smooth(46, 38, at.Steep) * Noise.Smooth(1450, 1150, height) * Noise.Smooth(12, 42, village) * at.Keep;
             at.Edge = 4 * at.Wood * (1 - at.Wood);
 
             if (at.Wood <= 0.01f)
@@ -201,8 +226,10 @@ namespace GuWorld.Core.Gen
             at.Broad = Share(woods[Broad], Broad, x, z, at);
             at.Fir = Share(woods[Fir], Fir, x, z, at) * (0.35f + 0.9f * at.North);
             at.Pine = Share(woods[Pine], Pine, x, z, at) * (0.45f + 1.1f * Noise.Smooth(30, 42, at.Steep));
-            at.Willow = at.Water < 15 ? Share(woods[Willow], Willow, x, z, at) * Noise.Smooth(15, 5, at.Water) : 0;
+            var bank = at.Water / (0.5f + 0.5f * at.Shore);
+            at.Willow = bank < 15 ? Share(woods[Willow], Willow, x, z, at) * Noise.Smooth(15, 5, bank) : 0;
             at.Plum = Share(woods[Plum], Plum, x, z, at) * (0.25f + Noise.Smooth(260, 60, village));
+            at.Floor = at.Grove > 0.35f ? at.Wood : at.Wood * (0.25f + 0.75f * Noise.Smooth(ClumpAt - 0.10f, ClumpAt + 0.02f, Clump(x, z)));
 
             return at;
         }
@@ -473,8 +500,13 @@ namespace GuWorld.Core.Gen
 
         static void Woods(Bed bed)
         {
-            foreach (var (p, r) in bed.Knots(9, 2))
+            foreach (var (p, r) in bed.Knots(18, 2))
             {
+                if (Clump(p.X, p.Z) < ClumpAt)
+                {
+                    continue;
+                }
+
                 var rng = r;
                 var at = Look(bed, p);
 
@@ -492,8 +524,14 @@ namespace GuWorld.Core.Gen
                 }
             }
 
-            foreach (var (p, r) in bed.Knots(78, 3))
+            foreach (var (p, r) in bed.Knots(156, 3))
             {
+                // Half of the knots lie between the clumps: the land is asked only about the others.
+                if (Clump(p.X, p.Z) < ClumpAt)
+                {
+                    continue;
+                }
+
                 var rng = r;
                 var at = Look(bed, p);
 
@@ -541,7 +579,7 @@ namespace GuWorld.Core.Gen
                 var rng = r;
                 var at = Look(bed, p);
 
-                if (at.Grove > 0.35f || rng.Value() > (0.55f * at.Wood + 0.8f * at.Edge) * at.Thick || !bed.Free(p, 1.15f))
+                if (at.Grove > 0.35f || rng.Value() > (0.55f * at.Wood * Rim(p) + 0.8f * at.Edge) * at.Thick || !bed.Free(p, 1.15f))
                 {
                     continue;
                 }
@@ -559,7 +597,7 @@ namespace GuWorld.Core.Gen
                 var rng = r;
                 var at = Look(bed, p);
 
-                if (rng.Value() > (0.4f * at.Wood + 0.9f * at.Edge) * at.Thick || !bed.Free(p, 0.55f))
+                if (rng.Value() > (0.4f * at.Wood * Rim(p) + 0.9f * at.Edge) * at.Thick || !bed.Free(p, 0.55f))
                 {
                     continue;
                 }
@@ -813,13 +851,20 @@ namespace GuWorld.Core.Gen
             foreach (var river in world.Waters.Rivers)
             {
                 number++;
+                // A river's stones lie up to a score of metres from its middle, those of a broad one as far off as its banks are: the points they belong to count too.
+                var broad = Math.Max(river.Def.WidthFrom, river.Def.WidthTo) > 100;
+                var reach = broad ? river.Widest * 0.5f + 22 : 26;
+
+                if (!river.Near(bed.X0, bed.Z0, Scatter.CellSize, reach))
+                {
+                    continue;
+                }
 
                 for (var i = 1; i < river.Points.Count; i++)
                 {
                     var point = river.Points[i];
 
-                    // A river's stones lie up to a score of metres from its middle: those of its points beside the cell count too.
-                    if (point.X < bed.X0 - 26 || point.Z < bed.Z0 - 26 || point.X >= bed.X0 + Scatter.CellSize + 26 || point.Z >= bed.Z0 + Scatter.CellSize + 26)
+                    if (point.X < bed.X0 - reach || point.Z < bed.Z0 - reach || point.X >= bed.X0 + Scatter.CellSize + reach || point.Z >= bed.Z0 + Scatter.CellSize + reach)
                     {
                         continue;
                     }
@@ -828,14 +873,18 @@ namespace GuWorld.Core.Gen
                     var half = river.Widths[i] * 0.5f;
                     var along = (point - river.Points[i - 1]).Normalized;
                     var brook = river.Widths[i] < 7;
+                    // A middling stream has stones all over its bed as well, not two rows along its banks.
+                    var stream = brook || river.Widths[i] < 24;
                     // White water runs over more and greater stones.
                     var rush = Noise.Clamp01((river.Levels[i - 1] - river.Levels[i]) / 1.2f);
-                    var many = brook ? 4 + (int)(4 * rush) : 5;
+                    // They lie in heaps with bare stretches between, a score of metres from one to the next.
+                    var heap = Noise.Lerp(Noise.Hash01(i / 5, number, 7411), Noise.Hash01(i / 5 + 1, number, 7411), Noise.Smooth(0, 1, i % 5 / 5f));
+                    var many = (int)Math.Round((brook ? 4 + 4 * rush : 5) * (0.3f + 1.7f * Noise.Smooth(0.30f, 0.75f, heap)));
 
                     for (var k = 0; k < many; k++)
                     {
                         var side = rng.Chance(0.5f) ? 1 : -1;
-                        var off = brook ? side * half * rng.Range(0.25f, 1) + side * rng.Range(0f, 1.6f) * rng.Value() : side * (half * rng.Range(0.9f, 1) + rng.Range(0f, 3.5f));
+                        var off = stream ? side * half * rng.Range(0.05f, 1.05f) + side * rng.Range(0f, 1.6f) * rng.Value() : broad ? side * (half + rng.Range(-4f, 18f)) : side * (half * rng.Range(0.9f, 1) + rng.Range(0f, 3.5f));
                         var p = point + along * rng.Range(-2f, 2f) + along.Right * off;
                         var roll = rng.Value();
                         var inBed = Math.Abs(off) < half;
@@ -878,7 +927,7 @@ namespace GuWorld.Core.Gen
             {
                 var rng = r;
                 var at = Look(bed, p);
-                var good = (0.22f * at.Wood + 0.75f * at.Edge + 0.35f * Noise.Smooth(14, 1, at.Water)) * at.Keep * Noise.Smooth(43, 35, at.Steep) * Noise.Smooth(0.5f, 0.15f, at.Rock);
+                var good = (0.22f * at.Wood * Rim(p) + 0.75f * at.Edge + 0.35f * Noise.Smooth(14, 1, at.Water)) * at.Keep * Noise.Smooth(43, 35, at.Steep) * Noise.Smooth(0.5f, 0.15f, at.Rock);
 
                 if (rng.Value() < good && bed.Free(p, 0.7f))
                 {
@@ -909,6 +958,7 @@ namespace GuWorld.Core.Gen
         }
 
         static readonly int sedge = Array.FindIndex(Authored.Bushes, m => m.Name == "Sedge_Hummock"), mound = Array.FindIndex(Authored.Bushes, m => m.Name == "Moss_Mound");
+        static readonly int hummock = Array.FindIndex(Authored.Bushes, m => m.Name == "Marsh_Hummock_1"), sunken = Array.FindIndex(Authored.Bushes, m => m.Name == "Marsh_Snag_1");
 
         /// <summary>The black marsh: hummocks of sedge and mounds of moss on its peat, and the trees that died in it, standing in the water.</summary>
         static void Marsh(Bed bed)
@@ -927,6 +977,29 @@ namespace GuWorld.Core.Gen
                 {
                     var sort = Pick(dead, ref rng);
                     Tree(bed, p, ref rng, deadNumber, sort.Height, sort.Lean, 1);
+                }
+            }
+
+            // Out in the shallow water hummocks of peat stand close, in fields, with channels between them; and trunks that fell long ago lie in it.
+            foreach (var (p, r) in bed.Knots(1400, 26))
+            {
+                var rng = r;
+                var deep = Massif.MarshLevel - Massif.Relief(p.X, p.Z);
+
+                if (deep > 0.03f && deep < 0.8f && Massif.InMarsh(p.X, p.Z) && Patch(p.X, p.Z, 17, 79) + 0.12f * rng.Value() > 0.53f && bed.Free(p, 0.4f))
+                {
+                    Bush(bed, p, ref rng, hummock + rng.Range(0, 4), rng.Range(0.7f, 1.05f));
+                }
+            }
+
+            foreach (var (p, r) in bed.Knots(40, 27))
+            {
+                var rng = r;
+                var deep = Massif.MarshLevel - Massif.Relief(p.X, p.Z);
+
+                if (deep > 0.12f && deep < 1.6f && Massif.InMarsh(p.X, p.Z) && bed.Free(p, 1.5f))
+                {
+                    Bush(bed, p, ref rng, sunken + rng.Range(0, 2), rng.Range(0.8f, 1.25f));
                 }
             }
 

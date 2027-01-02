@@ -439,14 +439,32 @@ namespace GuWorld.Core.Gen
             /// <summary>Which line it belongs to, and which segment of that line.</summary>
             public int Line;
             public int Index;
+            /// <summary>Half of how broad the line is at its two ends (none, unless it was told).</summary>
+            public float HalfA, HalfB;
+        }
+
+        /// <summary>A segment in plain numbers, as it is asked for.</summary>
+        struct Quick
+        {
+            public float AX, AZ, WayX, WayZ, Long, Half, Wider;
+        }
+
+        /// <summary>A circle round eight segments of a line that follow each other, edges and all.</summary>
+        struct Eight
+        {
+            public float X, Z, Far;
         }
 
         readonly float cell;
         readonly float reach;
         readonly float min;
         readonly int size;
-        readonly List<int>[] cells;
-        public readonly List<Segment> Segments = new List<Segment>();
+        /// <summary>Of each cell: which eights have segments near it, and in the lowest eight bits which of their eight.</summary>
+        readonly int[][] cells;
+        Segment[] segments = new Segment[64];
+        Quick[] quick = new Quick[64];
+        Eight[] eights = new Eight[8];
+        int count;
 
         /// <param name="half">The map's half size: the grid covers −half…half.</param>
         /// <param name="cellSize">A cell's side.</param>
@@ -457,16 +475,35 @@ namespace GuWorld.Core.Gen
             this.reach = reach;
             min = -half;
             size = Math.Max(1, (int)Math.Ceiling(half * 2 / cellSize));
-            cells = new List<int>[size * size];
+            cells = new int[size * size][];
         }
 
-        public void Add(IList<Vec2> line, int lineId)
+        /// <summary>How far from a segment it is still found: a broad one from well beyond its edge too.</summary>
+        float Reach(in Segment s) => Math.Max(reach, Math.Max(s.HalfA, s.HalfB) + reach * 0.6f);
+
+        /// <param name="widths">How broad the line is at each of its points, if that counts: then the nearest segment is the one whose edge is nearest.</param>
+        public void Add(IList<Vec2> line, int lineId, IList<float> widths = null)
         {
+            // Every line begins an eight of its own.
+            count = (count + 7) & ~7;
+            var first = count;
+
             for (var i = 0; i < line.Count - 1; i++)
             {
-                var segment = new Segment { A = line[i], B = line[i + 1], Line = lineId, Index = i };
-                var id = Segments.Count;
-                Segments.Add(segment);
+                var segment = new Segment { A = line[i], B = line[i + 1], Line = lineId, Index = i, HalfA = widths == null ? 0 : widths[i] * 0.5f, HalfB = widths == null ? 0 : widths[i + 1] * 0.5f };
+                var id = count++;
+                var reach = Reach(segment);
+
+                if (segments.Length <= id)
+                {
+                    Array.Resize(ref segments, segments.Length * 2);
+                    Array.Resize(ref quick, quick.Length * 2);
+                    Array.Resize(ref eights, eights.Length * 2);
+                }
+
+                var way = segment.B - segment.A;
+                segments[id] = segment;
+                quick[id] = new Quick { AX = segment.A.X, AZ = segment.A.Z, WayX = way.X, WayZ = way.Z, Long = way.LengthSquared, Half = segment.HalfA, Wider = segment.HalfB - segment.HalfA };
                 var x0 = Cell(Math.Min(segment.A.X, segment.B.X) - reach);
                 var x1 = Cell(Math.Max(segment.A.X, segment.B.X) + reach);
                 var z0 = Cell(Math.Min(segment.A.Z, segment.B.Z) - reach);
@@ -484,10 +521,32 @@ namespace GuWorld.Core.Gen
                             continue;
                         }
 
-                        var list = cells[z * size + x] ?? (cells[z * size + x] = new List<int>(4));
-                        list.Add(id);
+                        ref var near = ref cells[z * size + x];
+                        var last = near == null ? -1 : near.Length - 1;
+
+                        if (last < 0 || near[last] >> 8 != id >> 3)
+                        {
+                            Array.Resize(ref near, ++last + 1);
+                            near[last] = id >> 3 << 8;
+                        }
+
+                        near[last] |= 1 << (id & 7);
                     }
                 }
+            }
+
+            for (var from = first; from < count; from += 8)
+            {
+                var to = Math.Min(from + 8, count);
+                var middle = (segments[from].A + segments[to - 1].B) * 0.5f;
+                var far = 0f;
+
+                for (var i = from; i < to; i++)
+                {
+                    far = Math.Max(far, Math.Max(Vec2.Distance(middle, segments[i].A), Vec2.Distance(middle, segments[i].B)) + Math.Max(segments[i].HalfA, segments[i].HalfB));
+                }
+
+                eights[from >> 3] = new Eight { X = middle.X, Z = middle.Z, Far = far + 0.01f };
             }
         }
 
@@ -499,27 +558,78 @@ namespace GuWorld.Core.Gen
             distance = float.MaxValue;
             segment = default;
             t = 0;
-            var list = cells[Cell(p.Z) * size + Cell(p.X)];
+            var near = cells[Cell(p.Z) * size + Cell(p.X)];
 
-            if (list == null)
+            if (near == null)
             {
                 return false;
             }
 
-            foreach (var id in list)
-            {
-                var s = Segments[id];
-                var d = Lines.ToSegment(p, s.A, s.B, out var along);
+            // By a river half a kilometre broad a cell has two hundred segments, and every point of the land asks for the nearest five times over: the places there were forty seconds in the making.
+            // So the eight whose middle is nearest goes first, and after it most of the others are put aside by one look.
+            double x = p.X, z = p.Z, least = double.MaxValue;
+            var first = 0;
 
-                if (d < distance)
+            for (var i = 0; i < near.Length; i++)
+            {
+                ref var eight = ref eights[near[i] >> 8];
+                double dx = x - eight.X, dz = z - eight.Z, far = dx * dx + dz * dz;
+
+                if (far < least)
                 {
-                    distance = d;
-                    segment = s;
-                    t = along;
+                    least = far;
+                    first = i;
                 }
             }
 
-            return distance <= reach;
+            // From the line's edge: in such a river the middle of a brook that runs into it may be nearer than its own.
+            var nearest = double.MaxValue;
+            var best = -1;
+            Ask(near[first], x, z, ref nearest, ref best, ref distance, ref t);
+
+            for (var i = 0; i < near.Length; i++)
+            {
+                ref var eight = ref eights[near[i] >> 8];
+                double dx = x - eight.X, dz = z - eight.Z, most = nearest + eight.Far;
+
+                if (i != first && most > 0 && dx * dx + dz * dz < most * most)
+                {
+                    Ask(near[i], x, z, ref nearest, ref best, ref distance, ref t);
+                }
+            }
+
+            segment = segments[best];
+
+            return distance <= Reach(segment);
+        }
+
+        void Ask(int eight, double x, double z, ref double nearest, ref int best, ref float distance, ref float t)
+        {
+            for (int id = eight >> 8 << 3, bits = eight & 255; bits != 0; id++, bits >>= 1)
+            {
+                if ((bits & 1) == 0)
+                {
+                    continue;
+                }
+
+                ref var s = ref quick[id];
+                double ax = x - s.AX, az = z - s.AZ;
+                var along = s.Long > 1e-9f ? (ax * s.WayX + az * s.WayZ) / s.Long : 0;
+                along = along < 0 ? 0 : along > 1 ? 1 : along;
+                ax -= s.WayX * along;
+                az -= s.WayZ * along;
+                var far = Math.Sqrt(ax * ax + az * az);
+                var off = far - (s.Half + s.Wider * along);
+
+                // Of two that are as near the one that comes first in its line, whichever was asked first.
+                if (off < nearest || off == nearest && id < best)
+                {
+                    nearest = off;
+                    best = id;
+                    distance = (float)far;
+                    t = (float)along;
+                }
+            }
         }
 
         public float Distance(Vec2 p) => Nearest(p, out var d, out _, out _) ? d : float.MaxValue;
@@ -527,16 +637,15 @@ namespace GuWorld.Core.Gen
         /// <summary>Every segment near a point (within the reach), for a caller that wants them all.</summary>
         public IEnumerable<Segment> Near(Vec2 p)
         {
-            var list = cells[Cell(p.Z) * size + Cell(p.X)];
-
-            if (list == null)
+            foreach (var eight in cells[Cell(p.Z) * size + Cell(p.X)] ?? Array.Empty<int>())
             {
-                yield break;
-            }
-
-            foreach (var id in list)
-            {
-                yield return Segments[id];
+                for (var k = 0; k < 8; k++)
+                {
+                    if ((eight >> k & 1) != 0)
+                    {
+                        yield return segments[(eight >> 8 << 3) + k];
+                    }
+                }
             }
         }
     }

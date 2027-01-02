@@ -96,7 +96,7 @@ Shader "GuWorld/TreeLeaf"
 
                     if (evergreen)
                     {
-                        hue = _GuLeafHue.www;
+                        hue = GuEvergreen(kind);
                     }
                     else
                     {
@@ -363,7 +363,8 @@ Shader "GuWorld/TreeLeaf"
                     // Seen from its edge a card is a blade hanging in the air: it thins out as it turns.
                     float3 flat = cross(ddx(input.away), ddy(input.away));
                     half face = abs(dot(flat, input.away)) * rsqrt(max(1e-20, dot(flat, flat))) / max(0.01, far);
-                    clip(texel.a - _Cutoff - saturate(0.30 - face) * 2.2);
+                    // (Right before the eye sooner: there even a card turned half away is a bundle of long stripes.)
+                    clip(texel.a - _Cutoff - saturate(lerp(0.50, 0.30, saturate((far - 1.8) / 1.2)) - face) * 2.2);
                 }
 
                 // Leaves blown off, burnt off, frozen off: whole sprays go, each by its own number. Where the fire climbs, they go as it comes to them.

@@ -6,10 +6,11 @@ using System.IO.Compression;
 namespace GuWorld.Core.Gen
 {
     /// <summary>
-    /// Mount Qing Mao as it was made in Blender (qingmao_v015): 16 × 16 km of heights every 8 metres, what lies on the
-    /// ground (rock, scree, green, wet), its ten rivers, its waterfall and the land round it to the horizon. The files are
-    /// written by assets/scripts/unity_map.py of the mountain's own folder and lie in Resources/Mountain; the engine
-    /// hands their bytes in (<see cref="Hold"/>), a worker thread reads them (<see cref="Read"/>).
+    /// Mount Qing Mao as it was made in Blender (qingmao_v016, "the three mountains"): 32 × 32 km of heights every 8 metres,
+    /// what lies on the ground (rock, scree, green, wet), its rivers and brooks, its waterfall and the land round it to the
+    /// horizon. The files are written by assets/scripts/unity_map.py of the mountain's own folder and lie in Resources/Mountain;
+    /// the engine hands their bytes in (<see cref="Hold"/>), a worker thread reads them (<see cref="Read"/>). How large the
+    /// map is the file of heights says: nothing else in the game has that number.
     ///
     /// Blender's x, y, z are the game's x, z, y. Between the samples the mountain is a smooth surface
     /// (<see cref="Smooth"/>); what a person sees at his feet — ribs, ledges and cracks of the rock, bumps of the soil —
@@ -20,9 +21,11 @@ namespace GuWorld.Core.Gen
         /// <summary>The world is this mountain and nothing else: no valley of the plan, no roads, no settlements, no people. Set before the world is made.</summary>
         public static bool On;
 
-        public const float Half = 8000;
-        public const float Cell = 8;
-        const int N = 2001;
+        /// <summary>Half the map's side and how far apart its samples are, metres; known as soon as the file of heights is handed in.</summary>
+        public static float Half { get; private set; } = 16000;
+        public static float Cell { get; private set; } = 8;
+        /// <summary>Samples along a side.</summary>
+        static int N = 4001;
         static ushort[] heights;
         static byte[] bare, soft;
         static float low, step;
@@ -38,9 +41,38 @@ namespace GuWorld.Core.Gen
             {
                 files[name] = file;
             }
+
+            if (name == "height" && !Ready)
+            {
+                // Everything is laid out by the map's size, long before its heights are read.
+                using (var from = new DeflateStream(new MemoryStream(file), CompressionMode.Decompress))
+                {
+                    var head = new byte[16];
+                    Fill(from, head, 0, head.Length);
+                    N = BitConverter.ToInt32(head, 4);
+                    Half = -BitConverter.ToSingle(head, 8);
+                    Cell = BitConverter.ToSingle(head, 12);
+                }
+            }
         }
 
         public static readonly string[] Files = { "height", "mask", "rivers", "ring", "fall", "sea", "dens" };
+
+        static void Fill(Stream from, byte[] to, int at, int many)
+        {
+            while (many > 0)
+            {
+                var got = from.Read(to, at, many);
+
+                if (got <= 0)
+                {
+                    throw new EndOfStreamException("a file of the mountain ends too soon");
+                }
+
+                at += got;
+                many -= got;
+            }
+        }
 
         /// <summary>A file unpacked (raw Deflate); its four letters are checked.</summary>
         public static byte[] Open(string name, string mark)
@@ -73,6 +105,40 @@ namespace GuWorld.Core.Gen
             }
         }
 
+        /// <summary>One of the two great files as a stream, its letters checked and its head read: unpacked whole it would take as much memory again as what is made of it. It is let go: nobody reads it twice.</summary>
+        static DeflateStream Pour(string name, string mark, byte[] head)
+        {
+            byte[] packed;
+
+            lock (files)
+            {
+                if (!files.TryGetValue(name, out packed))
+                {
+                    throw new FileNotFoundException("the mountain's file " + name + " was not handed in");
+                }
+
+                files.Remove(name);
+            }
+
+            var from = new DeflateStream(new MemoryStream(packed), CompressionMode.Decompress);
+            Fill(from, head, 0, head.Length);
+
+            for (var i = 0; i < 4; i++)
+            {
+                if (head[i] != mark[i])
+                {
+                    throw new InvalidDataException(name + " is not a " + mark + " file");
+                }
+            }
+
+            if (BitConverter.ToInt32(head, 4) != N)
+            {
+                throw new InvalidDataException(name + " is " + BitConverter.ToInt32(head, 4) + " samples a side, not " + N);
+            }
+
+            return from;
+        }
+
         /// <summary>The heights and what lies on them (any thread, once).</summary>
         public static void Read()
         {
@@ -81,42 +147,57 @@ namespace GuWorld.Core.Gen
                 return;
             }
 
-            var bytes = Open("height", "QMH1");
-            var n = BitConverter.ToInt32(bytes, 4);
+            ushort[] made;
+            var head = new byte[24];
 
-            if (n != N)
+            using (var from = Pour("height", "QMH1", head))
             {
-                throw new InvalidDataException("the mountain is " + n + " samples a side, not " + N);
+                low = BitConverter.ToSingle(head, 16);
+                step = BitConverter.ToSingle(head, 20);
+                made = Unfold(from, N);
             }
 
-            low = BitConverter.ToSingle(bytes, 16);
-            step = BitConverter.ToSingle(bytes, 20);
-            var made = Unfold(bytes, 24, n);
-            var mask = Open("mask", "QMM1");
-            var first = new byte[n * n];
-            var second = new byte[n * n];
-            Buffer.BlockCopy(mask, 8, first, 0, n * n);
-            Buffer.BlockCopy(mask, 8 + n * n, second, 0, n * n);
+            var first = new byte[N * N];
+            var second = new byte[N * N];
+
+            using (var from = Pour("mask", "QMM1", new byte[8]))
+            {
+                Fill(from, first, 0, first.Length);
+                Fill(from, second, 0, second.Length);
+            }
+
             bare = first;
             soft = second;
             Dens.Read();
             heights = made;
         }
 
-        /// <summary>Two planes of bytes back into heights: each is told by how it differs from the plane through its three neighbours.</summary>
-        public static ushort[] Unfold(byte[] bytes, int at, int n)
+        /// <summary>Two planes of bytes, the low ones and the high ones, back into heights: each is told by how it differs from the plane through its three neighbours.</summary>
+        static ushort[] Unfold(Stream from, int n)
         {
             var made = new ushort[n * n];
+            var row = new byte[n];
 
             for (var j = 0; j < n; j++)
             {
+                Fill(from, row, 0, n);
+
+                for (var i = 0; i < n; i++)
+                {
+                    made[j * n + i] = row[i];
+                }
+            }
+
+            for (var j = 0; j < n; j++)
+            {
+                Fill(from, row, 0, n);
                 var left = 0;
                 var corner = 0;
 
                 for (var i = 0; i < n; i++)
                 {
                     var k = j * n + i;
-                    var z = bytes[at + k] | (bytes[at + n * n + k] << 8);
+                    var z = made[k] | (row[i] << 8);
                     var off = (z & 1) == 0 ? z >> 1 : -((z + 1) >> 1);
                     var up = j > 0 ? made[k - n] : 0;
                     var value = off + left + up - corner;
@@ -274,11 +355,12 @@ namespace GuWorld.Core.Gen
         }
 
         /// <summary>The great muddy river at the mountain's foot, by its name in the file.</summary>
-        public const string Great = "Foot";
+        public const string Great = "Dragon";
 
+        /// <summary>The names of the rivers that had letters of their own; the brooks are named in the file as they are called.</summary>
         static readonly Dictionary<string, string> names = new Dictionary<string, string>
         {
-            ["Foot"] = "Приток реки Жёлтого Дракона", ["Upper"] = "Верхняя река", ["Branch"] = "Приток Верхней реки", ["Bai"] = "Река Бай", ["Cave"] = "Ручей от тайной пещеры",
+            ["Dragon"] = "Река Жёлтого Дракона", ["Foot"] = "Приток реки Жёлтого Дракона", ["Upper"] = "Верхняя река", ["Branch"] = "Приток Верхней реки", ["Bai"] = "Река Бай", ["Cave"] = "Ручей от тайной пещеры",
             ["Dry"] = "Сухой рукав", ["GuYue"] = "Ручей Гу Юэ", ["Swamp"] = "Ручей из болота", ["Xiong"] = "Ручей Сюн", ["West"] = "Западный ручей",
         };
 
@@ -312,11 +394,11 @@ namespace GuWorld.Core.Gen
         }
 
         /// <summary>The great fall of the Upper river: its lip, where it strikes, its pool.</summary>
-        public static readonly Vec2 Lip = new Vec2(1088, 4432), Foot = new Vec2(1091, 4444.7f), PoolAt = new Vec2(1102, 4492);
+        public static readonly Vec2 Lip = new Vec2(-2352, 7952), Foot = new Vec2(-2349, 7964.7f), PoolAt = new Vec2(-2338, 8012);
         public const float LipLevel = 536, PoolLevel = 396.1f, PoolRadius = 60, FallWidth = 15;
 
         /// <summary>The marsh: black water that stands wherever the land inside its rim is lower. The half axes are only for what is drawn by an oval.</summary>
-        public static readonly Vec2 MarshAt = new Vec2(5000, 3900);
+        public static readonly Vec2 MarshAt = new Vec2(5608, 5900);
         public const float MarshLevel = 166.92f, MarshHalfX = 330, MarshHalfZ = 230, MarshReach = 345;
 
         /// <summary>How far the rim stands from the middle, every five degrees from the north by the clock. Beyond it the land falls away at once: by a wider oval the water hung in the air over the slope.</summary>
@@ -366,20 +448,34 @@ namespace GuWorld.Core.Gen
         }
 
         /// <summary>Where nothing stands and nothing grows: the villages' and the caves' places, kept for later.</summary>
-        public static readonly (Vec2 at, float radius)[] Villages = { (new Vec2(3000, 1800), 300), (new Vec2(800, 4950), 220), (new Vec2(5000, -4000), 180) };
+        public static readonly (Vec2 at, float radius)[] Villages = { (new Vec2(248, 1144), 300), (new Vec2(-2640, 8470), 220), (new Vec2(3592, -9296), 180) };
         public static readonly Vec2[] Caves =
         {
-            new Vec2(2960, 1830), new Vec2(640, 4900), new Vec2(4880, -3960), new Vec2(2832, 3312), new Vec2(2300, 900), new Vec2(-4900, 300), new Vec2(-5600, 3300), new Vec2(-5200, -2100),
+            new Vec2(208, 1174), new Vec2(-2800, 8420), new Vec2(3472, -9256), new Vec2(80, 2656), new Vec2(-452, 244), new Vec2(-9168, 3720), new Vec2(-11208, 1208), new Vec2(-7288, -3792),
         };
 
-        /// <summary>How far it is to the nearest village's edge, metres (less than nothing inside).</summary>
+        /// <summary>
+        /// How far it is to the edge of the nearest village's glade, metres (less than nothing inside). Until the villages stand the woods come into
+        /// their places in bays, and here and there a clump stands by itself: cut round, the glades were three plates on the map. Nothing grows within
+        /// 28 m of the middle, for one looks about from there.
+        /// </summary>
         public static float ToVillage(float x, float z)
         {
             var nearest = float.MaxValue;
 
             foreach (var (at, radius) in Villages)
             {
-                nearest = Math.Min(nearest, Vec2.Distance(at, new Vec2(x, z)) - radius);
+                var far = Vec2.Distance(at, new Vec2(x, z));
+                var off = far - radius;
+
+                if (off < 45)
+                {
+                    var bay = off + radius * 0.70f * Noise.Smooth(0.22f, 0.72f, MountainWoods.Patch(x, z, radius * 0.7f, 71, 2));
+                    var clump = far > 28 ? 60 * Noise.Smooth(0.66f, 0.73f, MountainWoods.Patch(x, z, 42, 72)) - 20 : -20;
+                    off = Math.Min(45, Math.Max(bay, clump));
+                }
+
+                nearest = Math.Min(nearest, off);
             }
 
             return nearest;
@@ -409,7 +505,7 @@ namespace GuWorld.Core.Gen
                 var from = BitConverter.ToSingle(bytes, at + 12);
                 var each = BitConverter.ToSingle(bytes, at + 16);
                 at += 20;
-                var steps = Unfold(bytes, at, n);
+                var steps = Unfold(new MemoryStream(bytes, at, 2 * n * n), n);
                 at += 2 * n * n;
 
                 for (var i = 0; i < steps.Length; i++)

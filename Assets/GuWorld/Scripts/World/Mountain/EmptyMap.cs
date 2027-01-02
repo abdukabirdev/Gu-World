@@ -22,10 +22,11 @@ namespace GuWorld.World
         /// <summary>Places worth a look: where one stands, which way one looks (degrees from north, up).</summary>
         public static readonly (string name, float x, float z, float turn, float up)[] Spots =
         {
-            ("Поляна против водопада", 760, 5480, 176, 11), ("Великий водопад", 1160, 4520, 223, 18), ("Луг под вершиной", 1840, 3520, 221, 12), ("Опушка старого леса", 2000, -520, 317, 8),
-            ("Ручей на восточном склоне", 2797, 1020, 0, 3), ("Чёрное болото", 4790, 3790, 62, -4), ("Река у подножия", 5560, 5790, 60, -4),
-            ("Ивы у ручья", 2300, 1049, 100, -3), ("Западные скалы", -1500, -500, 200, -4), ("Под самой вершиной", 260, 1420, 320, 6), ("Склон над лесом", 2215, 1085, 100, -10),
-            ("Клёны", 2656, 3424, 120, -8), ("Волчье логово", -4915.4f, 285.4f, 51, 14), ("Северное логово", -5617.9f, 3288.6f, 62, 12), ("Южное логово", -5207.8f, -2119.8f, 26, 2),
+            ("Великий водопад", -2280, 8040, 223, 18), ("Склон Гу Юэ", 248, 1144, 269, 25), ("Клёны", -269, 5013, 15, 4), ("Склон Бай", -2640, 8470, 151, 8),
+            ("Чёрный порог", 559, 46, 219, -20), ("Чёрное болото", 5398, 5790, 62, -4), ("Приток у подножия", 7649, 1011, 173, -4), ("Река Жёлтого Дракона", -11604, -10832, 155, -4),
+            ("Ивы у ручья", -2723, 6374, 60, -3), ("Подножие Сюн", 3592, -9296, 314, 18), ("Водопад на Тенистом ручье", -10095, -4803, 301, -13), ("Водопад на Орлином ручье", 11908, -1262, 117, -20),
+            ("Вершина", -3040, 1080, 135, -8), ("Равнина под горами", -7895, 6972, 142, 12),
+            ("Волчье логово", -9183.4f, 3705.4f, 51, 14), ("Северное логово", -11225.9f, 1196.6f, 62, 12), ("Южное логово", -7295.8f, -3811.8f, 26, 2),
         };
 
         readonly struct Force
@@ -142,9 +143,8 @@ namespace GuWorld.World
             Game.Rig.transform.SetPositionAndRotation(new Vector3(start.x, Massif.Smooth(start.x, start.z) + 2, start.z), Quaternion.Euler(-start.up, start.turn, 0));
             yield return null;
 
-            for (var i = 0; i < 24; i++)
+            while (scene.Fit(16) > 0)
             {
-                scene.Fit(16);
                 yield return null;
             }
 
@@ -192,7 +192,7 @@ namespace GuWorld.World
             while (Time.realtimeSinceStartup - began < 60)
             {
                 yield return null;
-                var left = Streamer.Instance.Missing * 40 + Forest.Missing + FarWoods.Waiting;
+                var left = Streamer.Instance.Missing * 40 + Forest.Missing + FarWoods.Waiting + MountainScene.Waiting;
                 most = Mathf.Max(most, left);
                 tell?.Invoke(1 - left / most);
 

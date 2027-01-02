@@ -31,7 +31,7 @@ namespace GuWorld.World
             switch (sky)
             {
                 case Sky.Cloudy: return new Weathered { Cover = 0.74f, Dark = 0.25f, Sun = 0.62f, Reach = 9000, Shade = 0.45f, Fill = 0.62f };
-                case Sky.Rain: return new Weathered { Cover = 1, Dark = 0.62f, Sun = 0.16f, Reach = 2300, Wet = 1 };
+                case Sky.Rain: return new Weathered { Cover = 1, Dark = 0.45f, Sun = 0.24f, Reach = 2300, Wet = 1 };
                 case Sky.Storm: return new Weathered { Cover = 1, Dark = 1, Sun = 0.09f, Reach = 1800, Wet = 1 };
                 case Sky.Fog: return new Weathered { Cover = 0.85f, Dark = 0.05f, Sun = 0.34f, Reach = 210, Wet = 0.3f };
                 case Sky.Snow: return new Weathered { Cover = 1, Dark = 0.1f, Sun = 0.17f, Reach = 1500, Snow = 1 };

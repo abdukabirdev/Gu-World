@@ -25,12 +25,12 @@ namespace GuWorld
     {
         static readonly string[] usual =
         {
-            "view 01_start 760 5480 176 11", "view 01_brook 2797 1020 0 3", "view 01_meadow 1840 3520 221 12", "view 01_edge 2000 -520 317 8", "view 02_forest 2251 1041 0 1", "view 03_wood 2853 1034 140 -8", "view 04_willow 2300 1049 100 -3", "view 05_fall 1151 4530 214 24", "view 06_pool 1124 4560 196 6",
-            "view 07_marsh 4790 3790 62 -4", "view 08_river 5560 5790 60 -4", "view 09_west -1500 -500 200 -4", "view 10_slope 2215 1085 100 -14 h=60", "view 11_peak 260 1420 320 6",
-            "view 12_from_afar 5600 -4200 318 6 h=40", "view 13_top 112 1536 135 -8 h=30", "fly 14_flight 2797 1020 20 -6 h=45 speed=60 secs=10",
-            "view 15_dawn 2797 1020 100 3 hour=6.6", "view 16_evening 2797 1020 260 4 hour=18.3", "view 17_night 2797 1020 0 6 hour=23", "view 18_cloudy 2734 1020 300 6 sky=Cloudy hour=12", "view 19_rain 2251 1041 0 1 sky=Rain hour=12",
-            "view 20_storm 1151 4530 214 24 sky=Storm hour=15", "view 21_fog 2293 1069 260 6 sky=Fog hour=8", "view 22_snow 2797 1020 0 3 sky=Snow hour=11", "view 23_snow_slope 2215 1085 100 -14 h=60 sky=Snow hour=11",
-            "strike 24_fell 2797 1020 kind=Cut at=0.3,1.2,2.4,6", "strike 25_split 2797 1020 kind=Blow at=0.15,0.6,2", "strike 26_crater 2820 1050 kind=Blast power=18 radius=3 at=0.1,0.5,3", "strike 27_fire 2820 1050 kind=Fire power=6 radius=1.7 at=3,12",
+            "view 01_start -2280 8040 223 18", "view 01_guyue 248 1144 269 25", "view 01_bai -2640 8470 151 8 h=6", "view 01_xiong 3592 -9296 314 18", "view 02_forest -11360 -3200 0 1", "view 03_maples -269 5013 15 4", "view 04_willow -2723 6374 60 -3", "view 05_fall -2289 8050 214 24", "view 06_pool -2316 8080 196 6",
+            "view 07_marsh 5398 5790 62 -4", "view 08_foot 7649 1011 173 -4", "view 08_dragon -11604 -10832 155 -4", "view 09_fall1 -10095 -4803 301 -13", "view 09_fall2 559 46 219 -20", "view 09_fall3 11908 -1262 117 -20", "view 10_plain -7895 6972 142 12",
+            "view 11_peak 3600 -1500 300 -6 h=700", "view 12_front 5200 -11200 318 -3 h=260", "view 12_dragon -12800 -9300 150 -8 h=420", "view 12_crest 13400 1200 340 -8 h=500", "view 13_top -3040 1080 135 -8 h=30", "fly 14_flight 248 1144 90 -6 h=45 speed=60 secs=10",
+            "view 15_dawn 248 1144 100 3 hour=6.6", "view 16_evening 248 1144 260 4 hour=18.3", "view 17_night 248 1144 0 6 hour=23", "view 18_cloudy 248 1144 300 6 sky=Cloudy hour=12", "view 19_rain -501 385 0 1 sky=Rain hour=12",
+            "view 20_storm -2289 8050 214 24 sky=Storm hour=15", "view 21_fog -459 413 260 6 sky=Fog hour=8", "view 22_snow -452 393 0 3 sky=Snow hour=11", "view 23_snow_slope 248 1144 269 -8 h=60 sky=Snow hour=11",
+            "strike 24_fell -501 385 kind=Cut at=0.3,1.2,2.4,6", "strike 25_split -501 385 kind=Blow at=0.15,0.6,2", "strike 26_crater -440 420 kind=Blast power=18 radius=3 at=0.1,0.5,3", "strike 27_fire -440 420 kind=Fire power=6 radius=1.7 at=3,12",
         };
 
         static string folder;
@@ -268,25 +268,35 @@ namespace GuWorld
             // Snow that has begun to fall lies already; so does what is asked for by hours of its falling.
             var hours = line.Number("snow", sky == Sky.Snow ? 14 : 0);
             Atmosphere.Hour = hour;
+            var high = 0;
 
-            if (stands == (day, hour, sky, hours))
+            // Snow asked for brings as much frost along as the place looked at needs: the eye must be there before it is laid.
+            if (line.X != 0 || line.Z != 0)
+            {
+                var eye = Eye(line);
+                CameraRig.Photo = (eye, CameraRig.Photo.HasValue ? CameraRig.Photo.Value.Item2 : Quaternion.identity);
+                high = sky == Sky.Snow ? Mathf.RoundToInt(eye.y / 100) : 0;
+            }
+
+            if (stands == (day, hour, sky, hours, high))
             {
                 return;
             }
 
-            stands = (day, hour, sky, hours);
+            stands = (day, hour, sky, hours, high);
             Atmosphere.Forced = sky;
             Seasons.To(day + 1);
+            // The sky first: what lies has fallen from this one, not from the one of the view before.
+            Atmosphere.Settle();
 
             if (hours > 0)
             {
                 Seasons.Lie(hours);
+                Atmosphere.Settle();
             }
-
-            Atmosphere.Settle();
         }
 
-        static (int day, float hour, Sky sky, float snow) stands = (-1, 0, Sky.Clear, 0);
+        static (int day, float hour, Sky sky, float snow, int high) stands = (-1, 0, Sky.Clear, 0, 0);
 
         static IEnumerator Ready(string name, float least)
         {
@@ -294,14 +304,14 @@ namespace GuWorld
             yield return null;
             yield return null;
 
-            while (Time.realtimeSinceStartup - began < 60 && (Streamer.Instance.Missing > 0 || Forest.Missing > 0 || FarWoods.Waiting > 0 || Time.realtimeSinceStartup - began < least))
+            while (Time.realtimeSinceStartup - began < 60 && (Streamer.Instance.Missing > 0 || Forest.Missing > 0 || FarWoods.Waiting > 0 || MountainScene.Waiting > 0 || Time.realtimeSinceStartup - began < least))
             {
                 yield return null;
             }
 
             if (Time.realtimeSinceStartup - began > least + 0.5f)
             {
-                Note($"{name}: stood after {Time.realtimeSinceStartup - began:0.0} s (tiles {Streamer.Instance.Missing}, woods {Forest.Missing}, far {FarWoods.Waiting} still missing)");
+                Note($"{name}: stood after {Time.realtimeSinceStartup - began:0.0} s (tiles {Streamer.Instance.Missing}, woods {Forest.Missing}, far {FarWoods.Waiting}, slopes {MountainScene.Waiting} still missing)");
             }
         }
 

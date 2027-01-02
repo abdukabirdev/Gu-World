@@ -425,6 +425,9 @@ namespace GuWorld.Core.Gen
 
         // ------------------------------------------------------------------ Water
 
+        /// <summary>How far past its bed a river's face reaches into each bank. A wide one needs more: on the inner side of a bend its edge is nearer to the middle line than it is to its own point of it.</summary>
+        public static float Beyond(float width) => 2.5f + Math.Max(0, width - 24) * 0.042f;
+
         /// <summary>
         /// A river's surface from sample `from` to `to` (exclusive): a ribbon at the water's level, as
         /// wide as the bed plus the banks' wet edge, its texture running along the flow in metres (u from
@@ -451,15 +454,21 @@ namespace GuWorld.Core.Gen
                 var forward = (points[after] - points[before]).Normalized;
                 var lean = Math.Max(0, levels[before] - levels[after]) / Math.Max(0.1f, Vec2.Distance(points[before], points[after]));
                 var up = new V3(forward.X * lean, 1, forward.Z * lean).Normalized;
-                var half = widths[i] * 0.5f + 2.5f;
+                var half = widths[i] * 0.5f + Beyond(widths[i]);
 
                 if (i > from)
                 {
                     along += Vec2.Distance(points[i], points[i - 1]);
                 }
 
-                var fall = i + 1 < levels.Count ? Math.Max(0, levels[i] - levels[i + 1]) : 0;
-                var speed = Noise.Clamp01(0.25f + fall * 0.6f);
+                // White water runs on past the foot of a step and dies down within some fifteen metres.
+                var speed = 0f;
+
+                for (var k = 0; k < 5 && i - k >= 0; k++)
+                {
+                    var down = i - k + 1 < levels.Count ? Math.Max(0, levels[i - k] - levels[i - k + 1]) : 0;
+                    speed = Math.Max(speed, Noise.Clamp01(0.25f + down * 0.6f) - k * 0.20f);
+                }
 
                 for (var c = 0; c < across; c++)
                 {

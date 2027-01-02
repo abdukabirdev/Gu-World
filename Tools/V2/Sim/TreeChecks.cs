@@ -250,6 +250,30 @@ static class TreeChecks
                     return sum;
                 }
 
+                // Fallen apart: each half runs out to its bark like a splinter, and hardly anything of it is left that looks sawn across.
+                var (_, left3, right3) = TreeCut.Split(mesh, card, shape, height, new V3(1, 0, 0.4f), out fibres, true, true, 5, true);
+                var girth = shape.ThickAt(height);
+                float whole3 = 0, across3 = 0, low3 = float.MaxValue;
+
+                foreach (var half in new[] { left3, right3 })
+                {
+                    var rings3 = half.Parts[half.Faces];
+
+                    for (var i = 0; i < rings3.Count; i += 3)
+                    {
+                        across3 += V3.Cross(half.At[rings3[i + 1]] - half.At[rings3[i]], half.At[rings3[i + 2]] - half.At[rings3[i]]).Length * 0.5f;
+                    }
+
+                    whole3 += Open(half);
+
+                    foreach (var v in half.Parts[fibres])
+                    {
+                        low3 = Math.Min(low3, half.At[v].Y);
+                    }
+                }
+
+                check(across3 < Math.PI * girth * girth * 0.30f && whole3 > girth && low3 > height - 0.2f, $"trees: {name} at level {level}: fallen in two, {across3 / (Math.PI * girth * girth) * 100:0} % of its section look sawn, {whole3:0.00} m² lie open from {low3 - height:0.00} m over the stump");
+
                 float plain = 0, torn = Open(left2);
 
                 for (var i = 0; i < one.Parts[grain].Count; i += 3)
@@ -622,6 +646,7 @@ static class TreeChecks
         public Fuel Growth(float x, float z) => Burns;
         public float? Stream(float x, float z, float reach) => null;
         public (float east, float north, float chill) Current(float x, float z) => (0, 0, 1);
+        public float Silt(float x, float z, float reach) => 0;
         public int Bed(float x, float z) => Beds.Forest;
         public void TreesNear(V3 at, float radius, List<TreeNear> into) => into.AddRange(Grove.Where(t => new V3(t.Foot.X - at.X, 0, t.Foot.Z - at.Z).Length < radius + 1.5f));
         public void StonesNear(V3 at, float radius, List<StoneNear> into) { }

@@ -96,6 +96,24 @@ static class WaterChecks
         brown.Run(300);
         check(fresh > 0.5f && Mud(7) < fresh * 0.5f, $"water in a fresh pit in the soil is muddy and clears by and by: {fresh:0.00}, five minutes later {Mud(7):0.00}");
 
+        // 1c. Beside the great river, yellow with loess all the year, the pit it has filled to its own height is as yellow as it, and stays so; one filled from elsewhere is not.
+        foreach (var fed in new[] { true, false })
+        {
+            var yellow = new Place { Land = one.Land, Stream = one.Stream, Dug = fed ? one.Dug : (x, z) => x < 0 ? 0 : Pit(x, z, 5, 0, 2, 0.7f), Of = (x, z) => fed ? Matter.Pebble : Matter.RockLight };
+            yellow.Flow.Carries = (x, z) => x < 6 ? 1 : 0.9f;
+            yellow.Flow.Again(4, 0, 5);
+
+            if (!fed)
+            {
+                yellow.Flow.Pour(new V3(5, 100.5f, 0), 1, 5200, new V3(0, -1, 0), 0);
+            }
+
+            yellow.Run(240);
+            var sheet = yellow.Flow.Of(yellow.Flow.SquareOf(5), yellow.Flow.SquareOf(0));
+            var k = (int)Math.Round((5 - yellow.Flow.CornerOf(sheet.X)) / Flow.Step);
+            check(sheet.Deep[k] > 0.02f && (fed ? sheet.Mud[k] > 0.8f && Flow.Yellow(sheet, k) : sheet.Mud[k] < 0.3f && !Flow.Yellow(sheet, k)), $"by the yellow river a pit filled {(fed ? "by it" : "from a jet")} is {(fed ? "yellow" : "clear")} after four minutes: mud {sheet.Mud[k]:0.00}, its face at {sheet.Ground[k] + sheet.Deep[k]:0.00}");
+        }
+
         // 2. The same ditch with a bank of earth across it.
         var bank = new Place { Land = one.Land, Stream = one.Stream };
         bank.Dug = (x, z) => x > 3 && x < 3.8f ? 0.1f : one.Dug(x, z);

@@ -81,9 +81,10 @@ namespace GuWorld.World
         {
             Texture2DArray all = null;
 
-            for (var i = 0; i < Beds.Earths.Length; i++)
+            // Over them all, sand as it lies level: its own picture is of a cut through its layers.
+            for (var i = 0; i <= Beds.Earths.Length; i++)
             {
-                var name = "Ground/" + Beds.Earths[i].Matter + which;
+                var name = "Ground/" + (i < Beds.Earths.Length ? Beds.Earths[i].Matter.ToString() : "SandTop") + which;
                 var one = Resources.Load<Texture2D>(name);
 
                 if (one == null)
@@ -94,7 +95,7 @@ namespace GuWorld.World
 
                 if (all == null)
                 {
-                    all = new Texture2DArray(one.width, one.height, Beds.Earths.Length, one.graphicsFormat, UnityEngine.Experimental.Rendering.TextureCreationFlags.MipChain)
+                    all = new Texture2DArray(one.width, one.height, Beds.Earths.Length + 1, one.graphicsFormat, UnityEngine.Experimental.Rendering.TextureCreationFlags.MipChain)
                     {
                         name = "Earths" + which, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4, hideFlags = HideFlags.DontSave,
                     };

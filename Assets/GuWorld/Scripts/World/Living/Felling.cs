@@ -40,6 +40,7 @@ namespace GuWorld.World
             public Vector4 State, Fire;
             /// <summary>How far it leans now, radians.</summary>
             public float Leans;
+            public Tinder Tinder;
         }
 
         /// <summary>What came down of a tree: it turns about its hinge, strikes, settles, lies.</summary>
@@ -72,6 +73,14 @@ namespace GuWorld.World
             public Vector4 State, Fire;
             /// <summary>Its solid, given to it when it lies.</summary>
             public Mesh Solid;
+            public Tinder Tinder;
+        }
+
+        /// <summary>Where a piece of a tree can carry a flame: some places on its leaves and on its wood, from the lowest to the highest (its own space; w: how thick the trunk is there, 0 on a bough).</summary>
+        sealed class Tinder
+        {
+            public Mesh Of;
+            public Vector4[] Leaves, Wood;
         }
 
         /// <summary>Pieces being made on a worker.</summary>
@@ -145,7 +154,8 @@ namespace GuWorld.World
             switch (h.Kind)
             {
                 case Happening.What.TreeShook:
-                    field.Fx.Leaves(at + Vector3.up * 3, h.Amount, wood);
+                    var known = Forest.Find(h.Key, true, out var shaken);
+                    field.Fx.Leaves(at + Vector3.up * 3, h.Amount, wood, wounds?.Kind ?? (known ? shaken.Tree.Model.Name : null), known ? shaken.Scale : 1);
 
                     if (h.Amount > 0.25f)
                     {
@@ -639,7 +649,7 @@ namespace GuWorld.World
             Drop(one.End);
             one.End = null;
 
-            if (job.Wounds.Down && job.Wounds.Torn && !job.Wounds.Halves)
+            if (job.Wounds.Down && job.Wounds.Torn)
             {
                 one.End = new GameObject("End");
                 one.End.transform.SetParent(one.Object.transform, false);
@@ -770,7 +780,7 @@ namespace GuWorld.World
 
                 if (k < 8)
                 {
-                    field.Fx.Leaves(middle, 0.25f * job.Wounds.Leaves, wood);
+                    field.Fx.Leaves(middle, 0.25f * job.Wounds.Leaves, wood, job.Wounds.Kind, job.Stand.Scale);
                 }
 
                 if (k >= most)
@@ -1021,7 +1031,7 @@ namespace GuWorld.World
                 var at = foot + one.Way * one.Length * s;
                 at.y = field.Rules.Ground(at.x, at.z) + 0.3f;
                 field.Fx.Dust(at, 0.8f + one.Thick * 3 + one.Crown * s * 0.5f);
-                field.Fx.Leaves(at + Vector3.up, 0.5f * one.Wounds.Leaves, one.Wounds.Wood);
+                field.Fx.Leaves(at + Vector3.up, 0.5f * one.Wounds.Leaves, one.Wounds.Wood, one.Wounds.Kind, one.Stand.Scale);
             }
 
             // Whoever stood under it (decided for the game: by its weight and speed, no more than three palms' worth for a giant).
@@ -1560,9 +1570,10 @@ namespace GuWorld.World
         }
 
         /// <summary>
-        /// A place on a burning tree where a flame stands now, wherever the piece lies. Where its leaves burn, some metres under the front of
-        /// the fire, the whole crown is a torch: great sheets as broad as itself and tongues before them. Below that only the wood burns on:
-        /// small ones on the bark, out along the boughs the fire has passed.
+        /// A place on a burning tree where a flame stands now, wherever the piece lies: on a leaf or on the bark of what is really there (told by
+        /// its trunk's line and its crown's breadth alone, half of them hung in the air about a tree that had fallen apart). Where its leaves
+        /// burn, some metres under the front of the fire, the whole crown is a torch: great sheets as broad as itself and tongues before them.
+        /// Below that only the wood burns on: small ones on the bark, out along the boughs the fire has passed.
         /// </summary>
         /// <param name="sheet">A great one is asked for: there is none when no leaf burns.</param>
         public bool Flame(TreeWounds tree, bool sheet, out Vector3 at, out float size)
@@ -1579,8 +1590,6 @@ namespace GuWorld.World
             var high = Mathf.Max(0.4f, tree.FireHigh);
             var low = Mathf.Min(tree.FireLow, high - 0.3f);
             var leafy = tree.Leaves > 0.05f && tree.Wood != Matter.DeadWood && high > tree.CrownBase + 0.3f;
-            Matrix4x4 to;
-            Forest.Stand stand;
 
             if (sheet && !leafy)
             {
@@ -1591,17 +1600,14 @@ namespace GuWorld.World
             {
                 var deep = Mathf.Clamp((tree.Height - tree.CrownBase) * 0.36f, 1.2f, 7.5f);
                 var under = Mathf.Pow(Random.value, sheet ? 1.1f : 1.2f);
-                var foot_ = Mathf.Max(low, tree.CrownBase * 0.8f, high - deep * (under + (sheet ? 0.15f : 0)));
+                var foot = Mathf.Max(low, tree.CrownBase * 0.8f, high - deep * (under + (sheet ? 0.15f : 0)));
 
-                if (!Holder(tree, foot_, out to, out stand))
+                if (!On(tree, true, foot, out at, out _, out var whose, out var half, sheet ? 0.6f : 1))
                 {
                     return false;
                 }
 
-                var wide = Around(tree, stand, foot_);
-                var aside = Random.insideUnitCircle * (sheet ? Mathf.Max(wide * 0.35f, wide - 2.6f) : wide * 0.95f) / stand.Scale;
-                var trunk = LivingField.NearOf(stand).Shape.Trunk;
-                at = to.MultiplyPoint3x4(LivingField.From(trunk.At(Mathf.Clamp01(foot_ / Mathf.Max(0.1f, trunk.Tip.Y * stand.Scale)), out _, out _)) + new Vector3(aside.x, 0, aside.y));
+                var wide = Around(tree, whose, foot) * (half ? 0.65f : 1);
                 size = sheet ? Mathf.Clamp(wide * 2, 0.9f, 6) * (1 - 0.35f * under) : Mathf.Clamp(0.5f + wide * 0.35f, 0.4f, 2.1f) * (1 - 0.45f * under);
 
                 return true;
@@ -1609,42 +1615,198 @@ namespace GuWorld.World
 
             var up = !leafy && Random.value < 0.5f ? Mathf.Max(low, high - Random.value * 2.5f) : Random.Range(low, high);
 
-            if (!Holder(tree, up, out to, out stand))
+            if (!On(tree, false, up, out at, out var thick, out var stand, out _, 1))
             {
                 return false;
             }
 
-            var near = LivingField.NearOf(stand);
-            var shape = near.Shape;
+            size = thick > 0 ? 0.3f + thick * stand.Scale * 1.9f : Random.Range(0.35f, 0.55f);
 
-            if (shape.Limbs.Count > 0 && Random.value < 0.45f)
+            return true;
+        }
+
+        /// <summary>A place on what there is of a tree at a height: on its leaves or on its wood, of all its pieces those the sooner that have the more of it there.</summary>
+        /// <param name="out_">How far out from its trunk's line: 1 on the very leaf, 0 on the line.</param>
+        bool On(TreeWounds tree, bool leaves, float high, out Vector3 at, out float thick, out Forest.Stand stand, out bool half, float out_)
+        {
+            var most = 0;
+            Vector4 found = default;
+            var to = Matrix4x4.identity;
+            var lies = false;
+            stand = default;
+            half = false;
+
+            foreach (var piece in fallen)
             {
-                // It runs out along a bough as it climbs past it.
-                for (var tries = 0; tries < 3; tries++)
+                if (piece.Key != tree.Key || piece.Body == null)
                 {
-                    var number = Random.Range(0, shape.Limbs.Count);
-                    var limb = shape.Limbs[number];
-                    var start = limb.Start.Y * stand.Scale;
-                    var out_ = (high - start) / Mathf.Max(0.5f, limb.Long * stand.Scale * 0.8f);
+                    continue;
+                }
 
-                    if (out_ <= 0 || start < low - 0.5f || !Timber.Has(tree, near, number) || !Holder(tree, start, out to, out _))
+                var mesh = piece.Body.GetComponent<MeshFilter>().sharedMesh;
+
+                if (piece.Tinder == null || piece.Tinder.Of != mesh)
+                {
+                    piece.Tinder = Gather(mesh, piece.Body.GetComponent<MeshRenderer>().sharedMaterials, ShapeOf(piece.Stand));
+                }
+
+                if (Some(leaves ? piece.Tinder.Leaves : piece.Tinder.Wood, high / piece.Stand.Scale, ref most, ref found))
+                {
+                    (to, stand, half, lies) = (piece.Body.transform.localToWorldMatrix, piece.Stand, piece.Halves, true);
+                }
+            }
+
+            if (standing.TryGetValue(tree.Key, out var one))
+            {
+                if (one.Tinder == null || one.Tinder.Of != one.Filter.sharedMesh)
+                {
+                    one.Tinder = Gather(one.Filter.sharedMesh, one.Renderer.sharedMaterials, ShapeOf(one.Stand));
+                }
+
+                if (Some(leaves ? one.Tinder.Leaves : one.Tinder.Wood, high / one.Stand.Scale, ref most, ref found))
+                {
+                    (to, stand, half, lies) = (one.Object.transform.localToWorldMatrix, one.Stand, false, false);
+                }
+            }
+            else if (most == 0 && !Forest.Hidden.Contains(tree.Key) && Forest.Find(tree.Key, true, out var whole))
+            {
+                // One the woods draw: all trees of its look have the same places.
+                var mesh = whole.Tree.Lods[1];
+
+                if (!kinds.TryGetValue(mesh, out var tinder))
+                {
+                    kinds[mesh] = tinder = Gather(mesh, whole.Tree.Materials[1], ShapeOf(whole));
+                }
+
+                if (Some(leaves ? tinder.Leaves : tinder.Wood, high / whole.Scale, ref most, ref found))
+                {
+                    (to, stand) = (whole.Matrix, whole);
+                }
+            }
+
+            thick = found.w;
+            at = default;
+
+            if (most == 0)
+            {
+                return false;
+            }
+
+            Vector3 own = found;
+
+            if (out_ < 1)
+            {
+                var trunk = ShapeOf(stand).Trunk;
+                own = Vector3.Lerp(LivingField.From(trunk.At(Mathf.Clamp01(own.y / Mathf.Max(0.1f, trunk.Tip.Y)), out _, out _)), own, out_);
+            }
+
+            at = to.MultiplyPoint3x4(own);
+
+            if (lies)
+            {
+                // What is pressed into the ground burns along it.
+                at.y = Mathf.Max(at.y, field.Rules.Ground(at.x, at.z) + 0.04f);
+            }
+
+            return true;
+        }
+
+        readonly Dictionary<Mesh, Tinder> kinds = new Dictionary<Mesh, Tinder>();
+        static readonly List<Vector3> corners = new List<Vector3>();
+        static readonly List<int> threes = new List<int>();
+
+        /// <summary>One of the places that lie about a height, if there are any: the more of them, the sooner it is taken instead of one found before.</summary>
+        static bool Some(Vector4[] places, float high, ref int most, ref Vector4 found)
+        {
+            for (var wide = 0.35f; wide < 1.5f; wide *= 3)
+            {
+                int from = Below(places, high - wide), n = Below(places, high + wide) - from;
+
+                if (n > 0)
+                {
+                    most += n;
+
+                    if (Random.Range(0, most) >= n)
                     {
-                        continue;
+                        return false;
                     }
 
-                    at = to.MultiplyPoint3x4(LivingField.From(limb.At(Mathf.Min(1, out_) * Random.value, out var bough, out _))) + Random.insideUnitSphere * 0.05f;
-                    size = 0.25f + bough * stand.Scale * 4;
+                    found = places[from + Random.Range(0, n)];
 
                     return true;
                 }
             }
 
-            var foot = shape.Trunk.At(Mathf.Clamp01(up / Mathf.Max(0.1f, shape.Trunk.Tip.Y * stand.Scale)), out var thick, out _);
-            var round = Random.insideUnitCircle.normalized * thick;
-            at = to.MultiplyPoint3x4(LivingField.From(foot) + new Vector3(round.x, 0, round.y));
-            size = 0.3f + thick * stand.Scale * 1.9f;
+            return false;
+        }
 
-            return true;
+        /// <summary>How many of the places lie lower.</summary>
+        static int Below(Vector4[] places, float high)
+        {
+            int a = 0, b = places.Length;
+
+            while (a < b)
+            {
+                var middle = (a + b) / 2;
+                (a, b) = places[middle].y < high ? (middle + 1, b) : (a, middle);
+            }
+
+            return a;
+        }
+
+        /// <summary>Some hundreds of places of a mesh, spread evenly over its leaves and over its wood.</summary>
+        static Tinder Gather(Mesh mesh, Material[] worn, TreeShape shape)
+        {
+            mesh.GetVertices(corners);
+            var tinder = new Tinder { Of = mesh, Leaves = Places(mesh, worn, true, 240, shape), Wood = Places(mesh, worn, false, 160, shape) };
+            corners.Clear();
+            threes.Clear();
+
+            return tinder;
+        }
+
+        static Vector4[] Places(Mesh mesh, Material[] worn, bool leaves, int many, TreeShape shape)
+        {
+            long all = 0;
+
+            for (var p = 0; p < mesh.subMeshCount && p < worn.Length; p++)
+            {
+                all += Leaves(worn[p]) == leaves ? mesh.GetIndexCount(p) / 3 : 0;
+            }
+
+            var places = new Vector4[Mathf.Min(many, (int)all)];
+            var n = 0;
+            long before = 0;
+
+            for (var p = 0; p < mesh.subMeshCount && p < worn.Length && n < places.Length; p++)
+            {
+                if (Leaves(worn[p]) != leaves)
+                {
+                    continue;
+                }
+
+                mesh.GetIndices(threes, p);
+                long here = threes.Count / 3;
+
+                for (; n < places.Length && (long)n * all / places.Length < before + here; n++)
+                {
+                    var three = (int)((long)n * all / places.Length - before) * 3;
+                    var at = (corners[threes[three]] + corners[threes[three + 1]] + corners[threes[three + 2]]) / 3;
+                    places[n] = at;
+
+                    if (!leaves)
+                    {
+                        var trunk = shape.Trunk.At(Mathf.Clamp01(at.y / Mathf.Max(0.1f, shape.Trunk.Tip.Y)), out var thick, out _);
+                        places[n].w = new Vector2(at.x - trunk.X, at.z - trunk.Z).magnitude < thick * 1.6f ? thick : 0;
+                    }
+                }
+
+                before += here;
+            }
+
+            System.Array.Sort(places, (a, b) => a.y.CompareTo(b.y));
+
+            return places;
         }
 
         /// <summary>The middle of a tree's fire, for the light it gives.</summary>

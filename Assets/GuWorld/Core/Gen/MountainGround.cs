@@ -23,7 +23,7 @@ namespace GuWorld.Core.Gen
                 return Biome.Rock;
             }
 
-            if (at.Water < 3)
+            if (at.Water < 3 * at.Shore)
             {
                 return Biome.Riverbank;
             }
@@ -63,8 +63,8 @@ namespace GuWorld.Core.Gen
             if (at.Wood > 0.02f)
             {
                 var needles = biome == Biome.PineForest || biome == Biome.Fir;
-                Mix(weights, Surface.ForestFloor, Noise.Smooth(0.05f, 0.6f, at.Wood) * (0.72f + 0.26f * grain));
-                Mix(weights, Surface.Moss, at.Wood * (biome == Biome.Bamboo ? 0.45f : needles ? 0.32f : 0.22f) * Noise.Smooth(0.35f, 0.75f, fine));
+                Mix(weights, Surface.ForestFloor, Noise.Smooth(0.05f, 0.6f, at.Floor) * (0.72f + 0.26f * grain));
+                Mix(weights, Surface.Moss, at.Floor * (biome == Biome.Bamboo ? 0.45f : needles ? 0.32f : 0.22f) * Noise.Smooth(0.35f, 0.75f, fine));
             }
 
             Mix(weights, Surface.Gravel, Noise.Smooth(0.2f, 0.75f, at.Scree) * (0.6f + 0.4f * grain));
@@ -78,10 +78,14 @@ namespace GuWorld.Core.Gen
                 Mix(weights, Surface.Moss, at.Marsh * 0.5f * Noise.Smooth(0.45f, 0.8f, fine) * Noise.Smooth(Massif.MarshLevel, Massif.MarshLevel + 0.5f, height));
             }
 
-            if (at.Water < 9)
+            var strand = at.Water / at.Shore;
+
+            if (strand < 9)
             {
-                Mix(weights, Surface.Mud, (1 - Noise.Smooth(1.5f, 6, at.Water)) * 0.55f * grain);
-                Mix(weights, Surface.Gravel, (1 - Noise.Smooth(0.2f, 3.2f, at.Water)) * (0.72f + 0.28f * fine));
+                // Mud, and with it sand and pebbles, settle where the water runs quietly: on a steep course it is broken stone that lies there (GuNear tells them apart by the mud).
+                Mix(weights, Surface.Mud, (1 - Noise.Smooth(1.5f, 6, strand)) * 0.55f * grain * Noise.Smooth(24, 12, at.Steep));
+                // (In the water itself hardly anything but pebbles: where less of them was laid they were taken for dry ones, and the bed shone pale through the water.)
+                Mix(weights, Surface.Gravel, (1 - Noise.Smooth(0.2f, 3.2f, strand)) * Noise.Lerp(0.72f + 0.28f * fine, 0.95f, Noise.Smooth(0.5f, 0, strand)) * (1 - 0.9f * Noise.Smooth(36, 46, steep)));
             }
 
             // Before a den the wolves have trodden all that grew into dark earth; here and there the old floor shows.
@@ -134,8 +138,12 @@ namespace GuWorld.Core.Gen
         /// <summary>The ground with the streams' beds cut in: a shallow stony bed, banks easing up to the land as it was within a few metres.</summary>
         public static float Carve(Waters waters, Vec2 p, float h)
         {
+            // How far a place is in the bed of a stream that runs out of the pool: its rim is open there.
+            var leaves = 0f;
+
             if (waters.Nearest(p, out var distance, out var level, out var width, out _))
             {
+                leaves = level < Massif.PoolLevel + 0.5f ? Noise.Smooth(width * 0.5f + 3.4f + width * 0.32f, width * 0.5f, distance) : 0;
                 var half = width * 0.5f;
                 var bank = 3.4f + width * 0.32f;
                 var beyond = distance - half;
@@ -172,7 +180,8 @@ namespace GuWorld.Core.Gen
 
                 if (h < Massif.PoolLevel + 9)
                 {
-                    h = Noise.Lerp(Math.Min(h, bed), Math.Max(h, Massif.PoolLevel + 0.1f * rim), rim);
+                    // All round it stands a little higher than the spring's water does.
+                    h = Noise.Lerp(Math.Min(h, bed), Math.Max(h, Noise.Lerp(Massif.PoolLevel + 0.3f * rim, h, leaves)), rim);
                 }
             }
 

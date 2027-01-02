@@ -151,7 +151,7 @@ namespace GuWorld.Core.Living
                 return Marsh;
             }
 
-            if (at.Water < 3.5f)
+            if (at.Water < 3.5f * at.Shore)
             {
                 return Bank;
             }
@@ -174,7 +174,7 @@ namespace GuWorld.Core.Living
                 return Summit + (down > 0.5f ? 0 : down > 0.3f ? 1 : down > 0.08f ? 2 : 3);
             }
 
-            return at.Steep > 30 ? Slope : at.Grove > 0.35f ? Bamboo : at.Wood > 0.35f ? Forest : Meadow;
+            return at.Steep > 30 ? Slope : at.Grove > 0.35f ? Bamboo : at.Floor > 0.35f ? Forest : Meadow;
         }
 
         /// <summary>The beds lie here deeper, there shallower, by a quarter.</summary>

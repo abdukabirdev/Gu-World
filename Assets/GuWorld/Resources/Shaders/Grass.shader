@@ -166,9 +166,20 @@ Shader "GuWorld/Grass"
                 half4 ground = GuGroundAt(foot.xz);
                 float3 stands = TransformObjectToWorld(input.positionOS.xyz);
                 half3 time = Time();
+                float own = frac(sin(dot(foot.xz, float2(12.9898, 78.233))) * 43758.5453);
+                // A fern is last year's, brown and laid low, or this year's, and each has its own day to rise and to wither.
+                half fern = _GuYear.w > 0.5 && _Grows > 1.5 && _Grows < 2.5 ? 1 : 0;
+                half fresh = fern * step(own, smoothstep(0.26, 0.80, _GuEarthHue.w));
+                time.y = fern < 0.5 ? time.y : fresh > 0.5 ? max(0.5, _GuEarthHue.w) : 0.28;
+                // The snow stands round them as deep as it lies: of low growth nothing is seen, tall grass looks out of it.
+                half buried, lain = GuSnowLand(foot, 1, buried);
+                // Of the fallen leaves most are under it, and a few on it, blown there since.
+                half litter = _Grows > 3.5 && _Grows < 5.5 ? 1 : 0;
+                time.x *= 1 - 0.75 * litter * lain;
                 // They come and go one by one.
-                stands = frac(sin(dot(foot.xz, float2(12.9898, 78.233))) * 43758.5453) < time.x ? stands : foot - float3(0, 0.1, 0);
+                stands = own < time.x ? stands : foot - float3(0, 0.1, 0);
                 stands.y = foot.y + (stands.y - foot.y) * time.y;
+                stands.y -= lain > 0.01 ? GuSnowAt(foot.y + GuSnowEdge(foot.xz)).x * lain : 0;
                 // The nearer the fire came, the less of a stem is left.
                 stands.y = foot.y + (stands.y - foot.y) * lerp(1, 0.38, smoothstep(0.35, 0.75, ground.r));
                 output.positionWS = Bowed(stands, foot, input.colour.a * (1 - 0.8 * ground.b), ground.a);
@@ -201,7 +212,9 @@ Shader "GuWorld/Grass"
                 // What fell in autumn lies through the winter and is brown by spring; a fern withers where it stands, until its new fronds are up.
                 [branch] if (_GuYear.w > 0.5)
                 {
-                    half old = _Grows > 3.5 && _Grows < 5.5 ? (_GuYear.x > 20 ? saturate((_GuYear.x - 30) / 6) * 0.9 : 0.9) : _Grows > 1.5 && _Grows < 2.5 ? saturate((1 - _GuEarthHue.w) * 1.2) * 0.9 : 0;
+                    half old = litter > 0.5 ? (_GuYear.x > 20 ? saturate((_GuYear.x - 29) / 5) * 0.95 : 0.95) : fern * (1 - fresh) * 0.9;
+                    // New fronds are lighter than the summer's.
+                    colour *= lerp(half3(1, 1, 1), half3(1.25, 1.35, 0.80), fresh * saturate((11 - _GuYear.x) / 4));
                     Lay(colour, over, _Grows < 2.5 ? half3(0.104, 0.070, 0.040) : half3(0.096, 0.058, 0.034), old);
                 }
 
@@ -211,8 +224,7 @@ Shader "GuWorld/Grass"
                 colour *= 1 - 0.25 * ground.g;
                 Lay(colour, over, half3(0.56, 0.64, 0.73), max(saturate(ground.b * 1.3), 0.75 * GuRimed(foot)) * (0.3 + 0.55 * input.colour.a));
                 colour *= 1 - 0.22 * _GuCover.z;
-                half buried;
-                Lay(colour, over, GuSnowy(0.86), GuSnowLand(foot, 1, buried) * (0.35 + 0.6 * input.colour.a));
+                Lay(colour, over, GuSnowy(0.86), lain * (0.35 + 0.6 * input.colour.a) * (1 - 0.85 * litter));
                 output.colour = colour;
                 #if defined(_ALPHATEST_ON)
                 output.over = over;

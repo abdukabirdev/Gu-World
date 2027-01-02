@@ -110,7 +110,7 @@ Shader "GuWorld/MountainFar"
                 #endif
 
                 // Under deep snow the far rock has no ribs.
-                normal = normalize(lerp(normal, half3(0, 1, 0), 0.35 * GuWeather(at, normal, 0, albedo, smooth)));
+                normal = normalize(lerp(normal, half3(0, 1, 0), 0.35 * GuWeather(at, normal, 0, 0, albedo, smooth)));
                 Light sun = GetMainLight();
                 half lit = saturate(dot(normal, sun.direction)) * GuSunAt(at);
                 half3 colour = albedo * (sun.color * lit + max(0, SampleSH(normal)));

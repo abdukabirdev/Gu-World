@@ -122,7 +122,7 @@ namespace GuWorld.Core.Living
             var rng = new Rng(cx, cz, 4409);
             var middle = new Vec2((cx + 0.5f) * CellSize, (cz + 0.5f) * CellSize);
 
-            if (Math.Abs(middle.X) > Regions.Half - 80 || Math.Abs(middle.Z) > Regions.Half - 80)
+            if (Math.Abs(middle.X) > Regions.Edge - 80 || Math.Abs(middle.Z) > Regions.Edge - 80)
             {
                 return;
             }
@@ -180,7 +180,7 @@ namespace GuWorld.Core.Living
                 number++;
 
                 // Nothing is seen in the yellow water of the river at the foot.
-                if (river.Def.Id == Massif.Great)
+                if (river.Def.Id == Massif.Great || !river.Near(x0, z0, CellSize, 0))
                 {
                     continue;
                 }
@@ -321,7 +321,7 @@ namespace GuWorld.Core.Living
                 {
                     // Before one who comes from the south-west, twenty or thirty steps off.
                     var way = rng.Range(48f, 76f) * Math.PI / 180;
-                    middle = new Vec2(4790, 3790) + new Vec2((float)Math.Sin(way), (float)Math.Cos(way)) * rng.Range(17f, 30f);
+                    middle = new Vec2(5398, 5790) + new Vec2((float)Math.Sin(way), (float)Math.Cos(way)) * rng.Range(17f, 30f);
                 }
                 else
                 {
@@ -367,7 +367,7 @@ namespace GuWorld.Core.Living
         {
             var into = new List<BeastHome>();
 
-            foreach (var (x, z, high) in new[] { (2830f, 1030f, 95f), (112f, 1536f, 70f), (-4900f, 200f, 80f), (5000f, 3900f, 110f), (1100f, 4500f, 160f) })
+            foreach (var (x, z, high) in new[] { (248f, 1144f, 95f), (-3040f, 1080f, 70f), (-9168f, 3620f, 80f), (5608f, 5900f, 110f), (-2340f, 8020f, 160f) })
             {
                 into.Add(new BeastHome(Beast.Kite, new V3(x, world.Land.Height(x, z) + high, z), 1.15f + 0.003f * into.Count, 0));
             }

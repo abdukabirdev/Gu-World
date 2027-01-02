@@ -51,7 +51,7 @@ namespace GuWorld.World
             var field = root.AddComponent<LivingField>();
             field.plan = plan;
             EarthLook.Tell();
-            field.Rules = new LivingWorld(field, Regions.Half);
+            field.Rules = new LivingWorld(field, Regions.Edge);
 
             if (Massif.On)
             {
@@ -437,7 +437,8 @@ namespace GuWorld.World
 
             foreach (var pool in plan.Waters.Pools)
             {
-                if (Vec2.Distance(p, pool.At) < pool.Radius + reach)
+                // (Its land eases up so slowly that it comes out of the water nine metres past its radius.)
+                if (Vec2.Distance(p, pool.At) < pool.Radius + (reach > 1 ? Mathf.Max(reach, Waters.Pool.Rim) : reach))
                 {
                     return pool.Level + Seasons.Brook;
                 }
@@ -455,6 +456,11 @@ namespace GuWorld.World
             }
 
             return Marshy(x, z) ? Massif.MarshLevel : (float?)null;
+        }
+
+        public float Silt(float x, float z, float reach)
+        {
+            return Massif.On && plan.Waters.Nearest(new Vec2(x, z), out var far, out _, out var wide, out var which) && far < wide * 0.5f + reach && plan.Waters.Rivers[which].Def.Id == Massif.Great ? 1 : 0;
         }
 
         /// <summary>Within the hollow of the black marsh: wherever the land there is lower than its water, it is under it.</summary>
